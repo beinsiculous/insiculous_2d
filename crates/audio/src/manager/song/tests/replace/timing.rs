@@ -21,7 +21,7 @@ fn chicken_coop_is_prepared_off_the_frame_and_its_preparation_time_printed() {
     for relative in [
         "ai/music/ai_chicken_coop.mid",
         "ai/music/ai_chicken_coop.mid.ron",
-        "soundfonts/chicken_coop.sf2",
+        "soundfonts/ai_chicken_coop.sf2",
     ] {
         let bytes = std::fs::read(frogger.join(relative)).expect("frogger's file reads");
         assets.write(relative, &bytes);
