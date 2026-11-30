@@ -100,6 +100,12 @@ pub struct WidgetPersistentState {
     pub edit: TextEditState,
     /// In-flight drag-scrub gesture on a numeric input, if any
     pub scrub: Option<ScrubState>,
+    /// Whether the edit buffer still holds the value seeded on focus without
+    /// any editing mutation (typed characters, deletion, or arrow nudge).
+    /// Cleared on programmatic focus and on any text edit so a float field
+    /// whose two-decimal display rounds the underlying value commits untouched
+    /// when navigated through without typing.
+    pub(crate) edit_buffer_untouched: bool,
 }
 
 /// A drag-scrub gesture on a numeric input: armed on press, activated once

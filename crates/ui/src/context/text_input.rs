@@ -175,8 +175,10 @@ impl UIContext {
                 let dir = if input.up_pressed { 1.0 } else { -1.0 };
                 let nudged = (current + dir * step).clamp(opts.min, opts.max);
                 let text = format!("{:.2}", nudged);
-                self.interaction.get_state(id).edit.set_text_select_all(&text);
-                let edit = self.interaction.get_state(id).edit.clone();
+                let state = self.interaction.get_state(id);
+                state.edit.set_text_select_all(&text);
+                state.edit_buffer_untouched = false;
+                let edit = state.edit.clone();
                 self.draw_text_input_editing_invalid(bounds, &edit, false, font);
                 return FloatInputResult {
                     value: nudged,
@@ -193,8 +195,8 @@ impl UIContext {
             EditFieldEvent::Editing { invalid, .. } => {
                 FloatInputResult { invalid, ..FloatInputResult::unchanged(value) }
             }
-            EditFieldEvent::Committed(text) => {
-                self.commit_float_input(value, &text, &opts, bounds, font)
+            EditFieldEvent::Committed { text, untouched } => {
+                self.commit_float_input(value, &text, untouched, &opts, bounds, font)
             }
         }
     }
@@ -327,7 +329,7 @@ impl UIContext {
         let id = id.into();
         let font = self.resolve_font(None);
         match self.edit_field(id, bounds, font, value, || value.to_string(), is_valid) {
-            EditFieldEvent::Committed(new_text) => {
+            EditFieldEvent::Committed { text: new_text, .. } => {
                 self.draw_text_input_box(bounds, &new_text, false, font);
                 self.note_edit_commit();
                 Some(new_text)
@@ -336,17 +338,37 @@ impl UIContext {
         }
     }
 
-    /// Commit the edit buffer of a float input: parse, clamp only under
+    /// Commit the edit buffer of a float input: an untouched buffer keeps
+    /// `fallback` at full precision with `changed: false` (clamping only under
+    /// `hard_clamp` so hard invariants match across mouse, Tab, and
+    /// programmatic focus) so two-decimal display rounding never rewrites
+    /// authored values on navigation; otherwise parse, clamp only under
     /// `hard_clamp`, unfocus, and draw the committed value. A parse failure
     /// reverts to the pre-edit value — never a silent half-result.
     fn commit_float_input(
         &mut self,
         fallback: f32,
         text: &str,
+        untouched: bool,
         opts: &FloatFieldOpts,
         bounds: Rect,
         font: Option<FontHandle>,
     ) -> FloatInputResult {
+        if untouched {
+            let new_value = if opts.hard_clamp {
+                fallback.clamp(opts.min, opts.max)
+            } else {
+                fallback
+            };
+            self.draw_float_value(bounds, new_value, opts.suffix, false, font);
+            self.note_edit_commit();
+            return FloatInputResult {
+                value: new_value,
+                changed: (new_value - fallback).abs() > f32::EPSILON,
+                committed: true,
+                ..FloatInputResult::default()
+            };
+        }
         let parsed = text
             .parse::<f32>()
             .ok()

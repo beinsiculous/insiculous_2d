@@ -299,7 +299,9 @@ impl UIContext {
         let id = id.into();
         self.interaction.set_pending_focus_target(None);
         self.interaction.set_focus(id);
-        self.interaction.get_state(id).edit.set_text_select_all(initial);
+        let state = self.interaction.get_state(id);
+        state.edit.set_text_select_all(initial);
+        state.edit_buffer_untouched = false;
     }
 
     // ================== Overlays ==================

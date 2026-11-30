@@ -5,7 +5,7 @@
 use glam::Vec2;
 use input::prelude::{KeyCode, MouseButton};
 
-use crate::test_support::{focus_field, frame, move_to, press_at, release, type_key};
+use crate::test_support::{focus_field, frame, idle, move_to, press_at, release, type_key};
 use crate::{DrawCommand, FloatFieldOpts, FloatInputResult, Rect, UIContext};
 
 const BOUNDS: Rect = Rect { x: 100.0, y: 100.0, width: 80.0, height: 20.0 };
@@ -320,4 +320,110 @@ fn test_an_armed_scrub_survives_the_pointer_crossing_a_chrome_scope() {
 
     let released = release(&mut ui, &mut input, field_behind_chrome);
     assert!(released.committed, "release seals it, as it always did");
+}
+
+// ================== Precision preservation ==================
+
+#[test]
+fn test_float_focus_and_leave_untouched_preserves_full_precision_across_every_commit_path() {
+    let mut ui = UIContext::new();
+    let mut input = input::InputHandler::new();
+
+    for value in [1.234_f32, 0.004_f32] {
+        focus_field(&mut ui, &mut input, BOUNDS, field(value, opts()));
+        let enter_result = type_key(&mut ui, &mut input, KeyCode::Enter, field(value, opts()));
+        assert!(enter_result.committed && !enter_result.changed);
+        assert_eq!(enter_result.value, value, "Enter untouched keeps full precision");
+
+        focus_field(&mut ui, &mut input, BOUNDS, field(value, opts()));
+        let left_outside = press_at(&mut ui, &mut input, Vec2::new(500.0, 400.0), field(value, opts()));
+        assert!(left_outside.committed && !left_outside.changed);
+        assert_eq!(left_outside.value, value, "left press outside untouched keeps full precision");
+        release(&mut ui, &mut input, field(value, opts()));
+
+        focus_field(&mut ui, &mut input, BOUNDS, field(value, opts()));
+        input.update();
+        input.mouse_mut().update_position(500.0, 400.0);
+        input.mouse_mut().handle_button_press(MouseButton::Right);
+        let right_outside = frame(&mut ui, &input, field(value, opts()));
+        input.mouse_mut().handle_button_release(MouseButton::Right);
+        assert!(right_outside.committed && !right_outside.changed);
+        assert_eq!(right_outside.value, value, "right press outside untouched keeps full precision");
+
+        focus_field(&mut ui, &mut input, BOUNDS, field(value, opts()));
+        for key in [KeyCode::Home, KeyCode::Backspace, KeyCode::End, KeyCode::Delete] {
+            type_key(&mut ui, &mut input, key, field(value, opts()));
+        }
+        let moved_result = type_key(&mut ui, &mut input, KeyCode::Enter, field(value, opts()));
+        assert!(moved_result.committed && !moved_result.changed);
+        assert_eq!(moved_result.value, value, "cursor moves and boundary no-op deletes stay untouched");
+    }
+
+    let first_bounds = Rect::new(100.0, 100.0, 80.0, 20.0);
+    let second_bounds = Rect::new(100.0, 130.0, 80.0, 20.0);
+    let stacked = |ui: &mut UIContext| -> [FloatInputResult; 2] {
+        [
+            ui.float_input("first_precise", 1.234, opts(), first_bounds),
+            ui.float_input("second_precise", 0.004, opts(), second_bounds),
+        ]
+    };
+
+    focus_field(&mut ui, &mut input, first_bounds, stacked);
+    idle(&mut ui, &mut input, stacked);
+
+    let first_tab = type_key(&mut ui, &mut input, KeyCode::Tab, stacked);
+    assert!(first_tab[0].committed && !first_tab[0].changed && !first_tab[0].out_of_range);
+    assert_eq!(first_tab[0].value, 1.234);
+
+    idle(&mut ui, &mut input, stacked);
+    assert!(ui.is_focused("second_precise"));
+    let second_tab = type_key(&mut ui, &mut input, KeyCode::Tab, stacked);
+    assert!(second_tab[1].committed && !second_tab[1].changed && !second_tab[1].out_of_range);
+    assert_eq!(second_tab[1].value, 0.004);
+
+    idle(&mut ui, &mut input, stacked);
+    assert!(ui.is_focused("first_precise"));
+    input.keyboard_mut().handle_key_press(KeyCode::ShiftLeft);
+    let shift_tab = type_key(&mut ui, &mut input, KeyCode::Tab, stacked);
+    input.keyboard_mut().handle_key_release(KeyCode::ShiftLeft);
+    assert!(shift_tab[0].committed && !shift_tab[0].changed && !shift_tab[0].out_of_range);
+    assert_eq!(shift_tab[0].value, 1.234);
+
+    let soft = FloatFieldOpts::range(0.0, 10.0);
+    let out_of_range_untouched = type_and_commit(&mut ui, &mut input, 500.004, soft, &[]);
+    assert!(out_of_range_untouched.committed && !out_of_range_untouched.changed);
+    assert!(!out_of_range_untouched.out_of_range);
+    assert_eq!(out_of_range_untouched.value, 500.004);
+}
+
+#[test]
+fn test_float_explicitly_typing_the_rounded_display_value_still_commits_a_change() {
+    let mut ui = UIContext::new();
+    let mut input = input::InputHandler::new();
+    let keys = [KeyCode::Digit1, KeyCode::Period, KeyCode::Digit2, KeyCode::Digit3];
+
+    let result = type_and_commit(&mut ui, &mut input, 1.234, opts(), &keys);
+    assert!(result.committed && result.changed);
+    assert!((result.value - 1.23).abs() < f32::EPSILON);
+}
+
+#[test]
+fn test_float_hard_range_untouched_preserves_in_range_precision_and_clamps_out_of_range_on_every_focus_path() {
+    let mut ui = UIContext::new();
+    let mut input = input::InputHandler::new();
+
+    let unit = FloatFieldOpts::hard(0.0, 1.0);
+    let in_range_untouched = type_and_commit(&mut ui, &mut input, 0.504, unit, &[]);
+    assert!(in_range_untouched.committed && !in_range_untouched.changed && !in_range_untouched.out_of_range);
+    assert_eq!(in_range_untouched.value, 0.504);
+
+    let gain = FloatFieldOpts::hard(0.0, 8.0);
+    let mouse_out_of_range = type_and_commit(&mut ui, &mut input, 10.0, gain, &[]);
+    assert!(mouse_out_of_range.committed && mouse_out_of_range.changed && !mouse_out_of_range.out_of_range);
+    assert_eq!(mouse_out_of_range.value, 8.0);
+
+    ui.focus_text_input("scrub_field", "10");
+    let keyboard_out_of_range = type_key(&mut ui, &mut input, KeyCode::Enter, field(10.0, gain));
+    assert!(keyboard_out_of_range.committed && keyboard_out_of_range.changed && !keyboard_out_of_range.out_of_range);
+    assert_eq!(keyboard_out_of_range.value, 8.0);
 }

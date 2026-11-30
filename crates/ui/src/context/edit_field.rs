@@ -18,13 +18,15 @@ const FOCUS_RING_OFFSET: f32 = 2.0;
 pub(crate) enum EditFieldEvent {
     Idle { hovered: bool },
     Editing { text: String, invalid: bool },
-    Committed(String),
+    Committed { text: String, untouched: bool },
     Cancelled,
 }
 
 /// Apply cursor navigation, deletion, and typed character edits to `state`
-/// from the input state.
-pub(crate) fn apply_edit_keys(state: &mut TextEditState, input: &InputState) {
+/// from the input state. Returns `true` when the buffer text actually changed
+/// (insertion or a deletion that removed at least one character); cursor and
+/// selection moves leave it `false`.
+pub(crate) fn apply_edit_keys(state: &mut TextEditState, input: &InputState) -> bool {
     if input.left_pressed {
         state.move_left(input.shift_down);
     }
@@ -37,15 +39,22 @@ pub(crate) fn apply_edit_keys(state: &mut TextEditState, input: &InputState) {
     if input.end_pressed {
         state.end(input.shift_down);
     }
+    let mut mutated = false;
     if input.backspace_pressed {
+        let before_len = state.text.len();
         state.backspace();
+        mutated |= state.text.len() != before_len;
     }
     if input.delete_pressed {
+        let before_len = state.text.len();
         state.delete();
+        mutated |= state.text.len() != before_len;
     }
-    for ch in &input.typed_chars {
-        state.insert_char(*ch);
+    for character in &input.typed_chars {
+        state.insert_char(*character);
+        mutated = true;
     }
+    mutated
 }
 
 /// One frame's inputs to the shell: the widget's interaction result and
@@ -133,7 +142,9 @@ impl UIContext {
             // Enter edit mode with the whole value selected — typing replaces it
             self.interaction.set_focus(id);
             let text = seed_on_focus();
-            self.interaction.get_state(id).edit.set_text_select_all(&text);
+            let state = self.interaction.get_state(id);
+            state.edit.set_text_select_all(&text);
+            state.edit_buffer_untouched = true;
             return;
         }
         if !params.result.clicked {
@@ -163,6 +174,7 @@ impl UIContext {
         if self.interaction.is_focused(id) {
             // Cancel on Escape
             if input.escape_pressed {
+                self.interaction.get_state(id).edit_buffer_untouched = false;
                 self.interaction.clear_focus();
                 self.draw_text_input_box(params.bounds, params.display_text, false, params.font);
                 return EditFieldEvent::Cancelled;
@@ -175,7 +187,10 @@ impl UIContext {
                 || input.tab_pressed
                 || ((input.mouse_just_pressed || input.mouse_right_just_pressed) && !mouse_in_bounds)
             {
-                let text = self.interaction.get_state(id).edit.text.clone();
+                let state = self.interaction.get_state(id);
+                let text = state.edit.text.clone();
+                let untouched = state.edit_buffer_untouched;
+                state.edit_buffer_untouched = false;
                 self.interaction.clear_focus();
                 // Tab keeps going: name the neighbouring field, which a later
                 // frame claims (never this one — see `edit_field_click`).
@@ -184,10 +199,13 @@ impl UIContext {
                         self.interaction.traversal_neighbour(id, input.shift_down);
                     self.interaction.set_pending_focus_target(neighbour);
                 }
-                return EditFieldEvent::Committed(text);
+                return EditFieldEvent::Committed { text, untouched };
             }
 
-            apply_edit_keys(&mut self.interaction.get_state(id).edit, &input);
+            let state = self.interaction.get_state(id);
+            if apply_edit_keys(&mut state.edit, &input) {
+                state.edit_buffer_untouched = false;
+            }
 
             let edit = self.interaction.get_state(id).edit.clone();
             let invalid = !is_valid(&edit.text);

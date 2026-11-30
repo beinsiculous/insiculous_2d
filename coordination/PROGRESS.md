@@ -847,3 +847,7 @@ shortcuts and their menu hints: shifted plus and number-pad keys now step the UI
 and View → UI Scale names Larger text, Smaller text and Follow with their shortcuts.
 The executor's gates, stills and scope details
 are recorded in `review/editor-ux/report-3.md`; no executor commit is made.
+
+2026-11-30 — Untouched `float_input` precision (`beinsiculous/insiculous_2d#234`) & Chicken Coop timing test path:
+Updated `crates/audio/src/manager/song/tests/replace/timing.rs` to read `soundfonts/ai_chicken_coop.sf2` matching `games/frogger/assets/ai/music/ai_chicken_coop.mid.ron`.
+Tracked `edit_buffer_untouched` across `WidgetPersistentState`, `UIContext::focus_text_input`, `edit_field`, and `float_input` so focusing and leaving a float field without editing keeps the full-precision fallback (while `hard_clamp` still clamps out-of-invariant values consistently across mouse, Tab, and programmatic focus, and explicit typing commits normally). Adversarial review by `kimi` (`Mergeable after addressing F1.`): accepted F1 (`hard_clamp` parity on untouched commits) with Jesse and verified with three contract tests in `crates/ui/src/context/scrub_tests.rs`, `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `scripts/check_guide_tests.sh`, and `scripts/check_features.sh`.
