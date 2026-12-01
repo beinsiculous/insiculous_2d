@@ -73,7 +73,7 @@ impl<G: Game> EditorGame<G> {
                         world,
                         selection: &self.editor.selection,
                         scene_path: self.editor.scene_path(),
-                        dirty: self.command_history.is_dirty(),
+                        dirty: self.is_scene_dirty(),
                         play_state: self.editor.play_state(),
                         song: self.song.as_ref(),
                         status_bar: Some(&self.editor.status_bar),
@@ -178,11 +178,6 @@ impl<G: Game> EditorGame<G> {
                 }))
             }
             HostedWrite::Save { path } => {
-                if self.api.batch.is_some() {
-                    return Err(ApiError::Refused(
-                        "a batch is open — `batch end` or `batch abort` before saving".to_string(),
-                    ));
-                }
                 // Same default-path logic as save_scene, through the same
                 // mandatory choke point.
                 let target = match path {

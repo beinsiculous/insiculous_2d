@@ -224,6 +224,17 @@ impl<G: Game> EditorGame<G> {
     }
 
 
+    /// Whether the open scene has unsaved edits — recorded in the history or
+    /// applied to the world inside a non-empty open command-API batch.
+    pub(super) fn is_scene_dirty(&self) -> bool {
+        let has_open_batch_edits = self
+            .api
+            .batch
+            .as_ref()
+            .is_some_and(|batch| !batch.commands.is_empty());
+        self.command_history.is_dirty() || has_open_batch_edits
+    }
+
     /// Mirror the dirty flags from their sources of truth: a command was
     /// recorded in the history ⇒ the scene changed; the song's own history (or
     /// a song never saved) ⇒ the song did. The single place the mirrors are
@@ -235,8 +246,7 @@ impl<G: Game> EditorGame<G> {
     /// to the world and stay out of the history until `batch end`.
     pub(super) fn sync_dirty_mirror(&mut self) {
         self.editor.conductor.reconcile_active_track(self.song.as_ref());
-        let has_open_batch_edits = self.api.batch.as_ref().is_some_and(|batch| !batch.commands.is_empty());
-        let is_command_dirty = self.command_history.is_dirty() || has_open_batch_edits;
+        let is_command_dirty = self.is_scene_dirty();
         let is_song_dirty = self.song.as_ref().is_some_and(editor::SongDocument::is_dirty);
         let is_persist_pending = self
             .persist_pending

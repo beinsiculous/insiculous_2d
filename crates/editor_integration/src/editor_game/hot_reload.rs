@@ -378,7 +378,7 @@ impl<G: Game> EditorGame<G> {
             return;
         }
         self.hot_reload.waiting_scene = None;
-        if self.command_history.is_dirty() {
+        if self.is_scene_dirty() {
             self.scene_confirm.pending_action = Some(PendingSceneAction::ReloadFromDisk(path));
             return;
         }

@@ -132,7 +132,7 @@ impl<G: Game> EditorGame<G> {
     pub(super) fn affected_document_label(&self, tile: &TileId, family: &[String]) -> String {
         let affected = self.affected_documents(tile, family);
         let dirty = affected.iter().find(|(song, _)| {
-            if *song { self.song.as_ref().is_some_and(editor::SongDocument::is_dirty) } else { self.command_history.is_dirty() }
+            if *song { self.song.as_ref().is_some_and(editor::SongDocument::is_dirty) } else { self.is_scene_dirty() }
         });
         dirty.or(affected.first()).map_or_else(|| tile.path.clone(), |(_, path)| self.document_label(path))
     }
@@ -142,7 +142,7 @@ impl<G: Game> EditorGame<G> {
     /// A document that cannot be rendered is `None`, which the scan counts as a reference.
     pub(super) fn unsaved_document_texts(&mut self, world: &ecs::World, texture_path_fn: &dyn Fn(u32) -> String) -> Vec<rename::LiveText> {
         let mut texts = Vec::new();
-        if self.command_history.is_dirty() {
+        if self.is_scene_dirty() {
             texts.push(match self.scene_snapshot(world, texture_path_fn) {
                 Ok(snapshot) => ("the open scene (unsaved)".to_string(), Some(snapshot.ron)),
                 Err(error) => (format!("the open scene (unsaved, not scanned: {error})"), None),
@@ -187,7 +187,7 @@ impl<G: Game> EditorGame<G> {
         // refuses as the primary would.
         if let Some(error) = self.asset_rename_refusal(&request.tile, &family) { self.rename_error(&request, error); return; }
         let dirty = self.affected_documents(&request.tile, &family).iter().any(|(song, _)| {
-            if *song { self.song.as_ref().is_some_and(editor::SongDocument::is_dirty) } else { self.command_history.is_dirty() }
+            if *song { self.song.as_ref().is_some_and(editor::SongDocument::is_dirty) } else { self.is_scene_dirty() }
         });
         if dirty {
             self.editor.asset_prompt.close();

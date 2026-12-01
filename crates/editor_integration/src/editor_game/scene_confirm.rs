@@ -130,7 +130,7 @@ impl<G: Game> EditorGame<G> {
 
     fn is_document_dirty(&self, document: Document) -> bool {
         match document {
-            Document::Scene => self.command_history.is_dirty(),
+            Document::Scene => self.is_scene_dirty(),
             Document::Song => self.song.as_ref().is_some_and(editor::SongDocument::is_dirty),
         }
     }

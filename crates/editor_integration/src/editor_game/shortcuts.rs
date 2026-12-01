@@ -264,7 +264,7 @@ impl<G: Game> EditorGame<G> {
         ));
     }
 
-    fn report_save_result(&mut self, result: Result<(), super::scene_io::SceneIoError>) {
+    pub(super) fn report_save_result(&mut self, result: Result<(), super::scene_io::SceneIoError>) {
         if let Err(error) = result {
             self.editor.status_bar.show_error(format!("Save failed: {error}"));
             log::error!("Failed to save: {error}");

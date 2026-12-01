@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use ecs::World;
 
-use super::test_support::dirty_editor;
+use super::hot_reload_tests::Session;
+use super::test_support::{api_line, assert_ok, dirty_editor};
 
 fn flag() -> Arc<AtomicBool> {
     Arc::new(AtomicBool::new(false))
@@ -99,4 +100,50 @@ fn test_an_open_api_batch_holding_an_edit_reads_dirty_and_an_empty_one_does_not(
     super::test_support::assert_ok(&super::test_support::api_line(&mut editor, &mut world, "batch abort"));
     editor.sync_dirty_mirror();
     assert!(!reads(&history_only), "an aborted batch undid its edit");
+}
+
+#[test]
+fn test_open_api_batch_guards_confirm_hot_reload_and_reference_scan() {
+    use crate::panel_renderer::asset_browser::rename::RenameRequest;
+    use super::scene_confirm::PendingSceneAction;
+    let mut session = Session::new();
+    session.save_scene("scenes/level.scene.ron");
+    session.watch_now();
+    session.write("scripts/mover.rhai", "fn update(me, view, params, cmd, dt) {}");
+    assert_ok(&api_line(&mut session.editor, &mut session.world, "batch begin empty"));
+    assert!(session.editor.request_document_action(PendingSceneAction::NewScene));
+    assert!(session.editor.unsaved_document_texts(&session.world, &engine_core::test_support::test_texture_path).is_empty());
+    assert_ok(&api_line(&mut session.editor, &mut session.world, "create empty Marker"));
+    let mut script = ecs::script::ScriptRef::new("mover");
+    script.source_path = "scripts/mover.rhai".into();
+    session.world.add_component(&session.world.entities()[0], ecs::script::Scripts(vec![script])).ok();
+    assert!(!session.editor.request_document_action(PendingSceneAction::NewScene));
+    assert_eq!(session.editor.scene_confirm.pending_action, Some(PendingSceneAction::NewScene));
+    session.editor.scene_confirm.pending_action = None;
+    assert!(!session.editor.request_document_action(PendingSceneAction::OpenScene(session.path("scenes/other.scene.ron"))));
+    let live = session.editor.unsaved_document_texts(&session.world, &engine_core::test_support::test_texture_path);
+    assert!(live.iter().any(|(_, text)| text.as_deref().is_some_and(|ron| ron.contains("scripts/mover.rhai"))));
+    session.editor.scene_confirm.pending_action = None;
+    session.editor.request_asset_rename(RenameRequest { tile: editor::TileId::file("scripts/mover.rhai"), name: "player".into(), kind: editor::AssetKind::Script }, false, live);
+    assert!(matches!(session.editor.scene_confirm.pending_action, Some(PendingSceneAction::RenameAsset(..))));
+    session.editor.scene_confirm.pending_action = None;
+    session.changed("scenes/level.scene.ron");
+    assert_eq!(session.editor.scene_confirm.pending_action, Some(PendingSceneAction::ReloadFromDisk(session.path("scenes/level.scene.ron"))));
+}
+
+#[test]
+fn test_gui_save_refuses_open_batch_and_abort_stays_consistent() {
+    let mut session = Session::new();
+    let target = session.path("scenes/batched.scene.ron");
+    session.editor.editor.set_scene_path(Some(target.clone()));
+    assert_ok(&api_line(&mut session.editor, &mut session.world, "batch begin draft"));
+    assert_ok(&api_line(&mut session.editor, &mut session.world, "create empty Marker"));
+    let result = session.editor.save_scene(&mut session.world, &session.assets);
+    assert!(matches!(result, Err(super::scene_io::SceneIoError::OpenBatch)));
+    session.editor.report_save_result(result);
+    assert!(session.editor.editor.status_bar.message().is_some_and(|message| message.contains("batch")));
+    assert!(!target.exists());
+    assert_ok(&api_line(&mut session.editor, &mut session.world, "batch abort"));
+    session.editor.sync_dirty_mirror();
+    assert!(session.world.entities().is_empty() && !target.exists() && !session.editor.editor.is_dirty());
 }

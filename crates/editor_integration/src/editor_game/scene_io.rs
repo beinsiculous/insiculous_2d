@@ -12,6 +12,7 @@ use super::EditorGame;
 #[derive(Debug)]
 pub enum SceneIoError {
     MidSimulation,
+    OpenBatch,
     Write(String),
     Load(SceneLoadError),
     /// The scene sits outside the project's asset base, so it has no archive
@@ -23,6 +24,7 @@ impl std::fmt::Display for SceneIoError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SceneIoError::MidSimulation => write!(f, "scene is mid-simulation — stop Play first"),
+            SceneIoError::OpenBatch => write!(f, "a batch is open — `batch end` or `batch abort` before saving"),
             SceneIoError::Write(err) => write!(f, "{err}"),
             SceneIoError::Load(err) => write!(f, "Failed to load scene: {err}"),
             SceneIoError::OutsideProject(path) => {
@@ -85,7 +87,8 @@ impl<G: Game> EditorGame<G> {
     ///
     /// Refuses while a play session is active (Playing or Paused): the world
     /// is mid-simulation, and saving it would overwrite the authored scene
-    /// with runtime state.
+    /// with runtime state. Also refuses while an API batch is open: its edits
+    /// are applied to the world without entering history yet.
     pub(super) fn save_scene_with(
         &mut self,
         world: &mut World,
@@ -94,6 +97,9 @@ impl<G: Game> EditorGame<G> {
     ) -> Result<(), SceneIoError> {
         if self.editor.in_play_session() {
             return Err(SceneIoError::MidSimulation);
+        }
+        if self.api.batch.is_some() {
+            return Err(SceneIoError::OpenBatch);
         }
 
         // Scripts persist Entity params by NAME: give referenced unnamed
@@ -164,7 +170,7 @@ impl<G: Game> EditorGame<G> {
             return Err(SceneIoError::MidSimulation);
         }
 
-        if self.command_history.is_dirty() {
+        if self.is_scene_dirty() {
             log::warn!("Current scene has unsaved changes. Save first to avoid losing work.");
         }
 
@@ -219,10 +225,10 @@ impl<G: Game> EditorGame<G> {
     fn reset_session(&mut self, world: &mut World) {
         ecs::request_transform_hierarchy_reset(world);
         self.command_history = editor::CommandHistory::new();
-        self.sync_dirty_mirror();
         // A stale API batch would hold commands referencing the replaced
-        // world — drop it with the history.
+        // world — drop it before mirroring so the frame reads clean.
         self.api.batch = None;
+        self.sync_dirty_mirror();
         self.editor.selection.clear();
         self.gizmo_drag = None;
         self.editor.gizmo.cancel();
@@ -326,7 +332,7 @@ impl<G: Game> EditorGame<G> {
             return;
         }
 
-        if self.command_history.is_dirty() {
+        if self.is_scene_dirty() {
             log::warn!("Current scene has unsaved changes. Save first to avoid losing work.");
         }
 
