@@ -94,12 +94,14 @@ rm -f "$REVIEW_DIR"/plan.md "$REVIEW_DIR"/plan-v*.md "$REVIEW_DIR"/review-*.md \
 # invoke <claude|kimi>: prompt on stdin, response text on stdout. The prompt lands in a file on
 # the way through, because past a certain size it can no longer be passed to kimi as an argv
 # argument and the library hands it over on disk instead.
-trap 'rm -f "$REVIEW_DIR"/.driver-prompt.$$' EXIT
+# One exclusively created prompt file per driver. Invocations are sequential, so each can replace
+# its contents without making the path reusable by a driver with the same namespace PID.
+DRIVER_PROMPT_TMP="$(mktemp "$REVIEW_DIR/.driver-prompt.$$.XXXXXXXXXX")"
+trap 'rm -f "$DRIVER_PROMPT_TMP"' EXIT
 invoke() {
-    local prompt_tmp="$REVIEW_DIR/.driver-prompt.$$" status=0
-    cat > "$prompt_tmp"
-    if run_headless_agent "$1" "$prompt_tmp" "$REVIEW_DIR" "$REPO_ROOT"; then status=0; else status=$?; fi
-    rm -f "$prompt_tmp"
+    local status=0
+    cat > "$DRIVER_PROMPT_TMP"
+    if run_headless_agent "$1" "$DRIVER_PROMPT_TMP" "$REVIEW_DIR" "$REPO_ROOT"; then status=0; else status=$?; fi
     return "$status"
 }
 

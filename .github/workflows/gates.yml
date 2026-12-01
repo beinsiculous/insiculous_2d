@@ -1,0 +1,41 @@
+# The engine's non-wasm checks (guide test citations, audio provenance + its test, and
+# --no-default-features compilation/clippy).
+#
+# Every script runs verbatim so CI and local commands cannot drift.
+# `scripts/check_games.sh` stays hand-run because it builds and tests the sibling
+# `../games/*` working-set checkouts, which are separate repositories outside this clone.
+name: gates
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: gates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: guide tests gate
+        run: scripts/check_guide_tests.sh
+
+      - name: audio provenance gate
+        run: |
+          scripts/check_audio_provenance.sh
+          scripts/tests/check_audio_provenance_test.sh
+
+      - name: features gate (no-default-features check + clippy)
+        run: scripts/check_features.sh

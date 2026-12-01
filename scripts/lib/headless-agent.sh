@@ -339,7 +339,7 @@ headless_read_scope_note() {
 # read-only arrangement is the same for both, since neither may change files.
 run_headless_agent() {
     local agent="$1" prompt_file="$2" scope_dir="$3" repo_dir="$4"
-    local prompt_bytes kimi_binary kimi_dialect handover_name status
+    local prompt_bytes kimi_binary kimi_dialect handover_name handover_path status
     local agy_binary ndjson agy_status agy_response
     local codex_binary codex_output codex_log image codex_args
     local deepseek_key
@@ -376,12 +376,14 @@ run_headless_agent() {
                 # would be worse than one that failed — at least a failure is visible.
                 echo "note: prompt is $prompt_bytes bytes, over the ${HEADLESS_AGENT_ARGV_LIMIT}-byte argv limit;" >&2
                 echo "      handing it to kimi as a file to read instead of inline." >&2
-                # Named for THIS process. A fixed name collided between the two concurrent
-                # sessions this tooling is built for — one review reading the other's prompt, or
-                # having it deleted mid-read — which is the same race the review-N claim in
-                # request-review.sh was fixed to avoid, reopened one file away.
-                handover_name=".headless-prompt.$$.txt"
-                cp "$prompt_file" "$scope_dir/$handover_name"
+                # Create the handover exclusively: separate PID namespaces can give concurrent
+                # reviewers the same PID while they share this directory.
+                handover_path="$(mktemp --suffix=.txt "$scope_dir/.headless-prompt.$$.XXXXXXXXXX")" || return 1
+                handover_name="${handover_path##*/}"
+                if ! cp "$prompt_file" "$handover_path"; then
+                    rm -f "$handover_path"
+                    return 1
+                fi
                 ( cd "$scope_dir" && timeout "$HEADLESS_AGENT_TIMEOUT" \
                     "$kimi_binary" --agent-file "$HEADLESS_KIMI_AGENT" --add-dir "$repo_dir" \
                     --output-format text -p \
@@ -405,8 +407,9 @@ run_headless_agent() {
             headless_agy_ripgrep_warning
             write_agy_gate "$scope_dir" "$repo_dir"
             headless_read_scope_note "gemini (agy, $HEADLESS_AGY_MODEL; gate written to $scope_dir/.agents/)" "$repo_dir"
-            # Named for THIS process, for the same reason as kimi's handover file above.
-            ndjson="$scope_dir/.agy-output.$$.ndjson"
+            # Create the raw output exclusively: PID identity alone is not unique across
+            # namespaces that share the subject directory.
+            ndjson="$(mktemp --suffix=.ndjson "$scope_dir/.agy-output.$$.XXXXXXXXXX")" || return 1
             # The outer watchdog gets a margin over agy's own --print-timeout, so agy times out
             # first and still emits its result event instead of being killed mid-stream.
             (
@@ -470,10 +473,13 @@ run_headless_agent() {
                 [ -f "$image" ] || { echo "error: image not found: $image" >&2; return 1; }
                 codex_args+=(-i "$(realpath -m -- "$image")")
             done
-            # Named for THIS process, for the same reason as kimi's handover file above. The
+            # Create both files exclusively, for the same reason as kimi's handover above. The
             # event log goes to its own file: on failure it is the record, on success it is noise.
-            codex_output="$scope_dir/.codex-output.$$.md"
-            codex_log="$scope_dir/.codex-log.$$.txt"
+            codex_output="$(mktemp --suffix=.md "$scope_dir/.codex-output.$$.XXXXXXXXXX")" || return 1
+            if ! codex_log="$(mktemp --suffix=.txt "$scope_dir/.codex-log.$$.XXXXXXXXXX")"; then
+                rm -f "$codex_output"
+                return 1
+            fi
             # --ephemeral: no session written to ~/.codex for a review. --skip-git-repo-check:
             # the subject directory is gitignored transients, not a repo of its own. --strict-config:
             # a permissions key this Codex does not know must fail loud, not fence nothing.
@@ -483,10 +489,12 @@ run_headless_agent() {
                         "${codex_args[@]}" -o "$codex_output" - < "$prompt_file" > "$codex_log" 2>&1 ); then
                 echo "error: codex exited non-zero; its event log is kept at $codex_log" >&2
                 tail -n 5 "$codex_log" >&2
+                rm -f "$codex_output"
                 return 1
             fi
             if [ ! -s "$codex_output" ]; then
                 echo "error: codex produced no review; its event log is kept at $codex_log" >&2
+                rm -f "$codex_output"
                 return 1
             fi
             cat "$codex_output"

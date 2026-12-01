@@ -133,7 +133,9 @@ echo "==> reviewer ($REVIEWER) critiquing $ARTIFACT -> $OUT" >&2
 
 # The prompt goes to a file rather than a variable: past a certain size it can no longer be
 # passed to kimi as an argv argument, and the library needs it on disk to hand over instead.
-PROMPT_TMP="$SUBJECT_DIR/.request-prompt.$$"
+# mktemp creates it exclusively: a PID alone is not unique when separate PID namespaces share
+# this subject directory.
+PROMPT_TMP="$(mktemp "$SUBJECT_DIR/.request-prompt.$$.XXXXXXXXXX")"
 trap 'rm -f "$PROMPT_TMP"' EXIT
 {
     cat "$PROMPT_FILE"
