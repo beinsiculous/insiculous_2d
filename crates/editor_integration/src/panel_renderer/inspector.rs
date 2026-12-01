@@ -36,7 +36,20 @@ pub(super) fn render_inspector(
     let entity_id = match editor.selection.primary() {
         Some(id) => id,
         None => {
-            ui.label("No selection", Vec2::new(content_x, bounds.y + padding));
+            let empty_rect = common::Rect::new(
+                content_x,
+                bounds.y + padding,
+                (bounds.width - 2.0 * padding).max(0.0),
+                line_height,
+            );
+            ui.label_in_bounds_styled(
+                "No selection",
+                empty_rect,
+                ui::TextAlign::Left,
+                editor.theme.text_muted,
+                editor.theme.fonts.body,
+                0.0,
+            );
             return;
         }
     };

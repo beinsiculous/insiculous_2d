@@ -8,7 +8,6 @@
 use std::collections::HashSet;
 
 use ecs::{EntityId, Name, Scripts, World, WorldHierarchyExt};
-use glam::Vec2;
 
 use crate::drag_drop::{DragDropState, DragPayload};
 pub use script_open::{open_from_script_rows, ScriptRowButton, ScriptRowPress, ScriptRowPresses};
@@ -373,7 +372,7 @@ impl HierarchyPanel {
         }
 
         let label = script_display_label(script);
-        ctx.ui.label(&label, Vec2::new(x, y + ROW_HEIGHT - 4.0));
+        draw_row_label(ctx.ui, ctx.theme, &label, common::Rect::new(x, y, (bounds.right() - x).max(0.0), ROW_HEIGHT));
     }
 
     fn render_row(
@@ -437,9 +436,8 @@ impl HierarchyPanel {
                 }
             }
 
-            // Draw arrow (baseline near bottom of row)
             let arrow = if is_expanded { "▼" } else { "▶" };
-            ctx.ui.label(arrow, Vec2::new(x, y + ROW_HEIGHT - 4.0));
+            draw_row_label(ctx.ui, ctx.theme, arrow, common::Rect::new(x, y, ARROW_WIDTH, ROW_HEIGHT));
         }
 
         let name_x = x + if has_children { ARROW_WIDTH } else { 0.0 };
@@ -515,9 +513,9 @@ impl HierarchyPanel {
             ctx.ui.rect(row.row_rect, ctx.theme.hover_fill);
         }
 
-        // Entity name (baseline near bottom of row)
         let name = crate::entity_names::entity_display_name(ctx.world, entity);
-        ctx.ui.label(&name, Vec2::new(row.name_x, row.row_rect.y + ROW_HEIGHT - 4.0));
+        let name_rect = common::Rect::new(row.name_x, row.row_rect.y, (bounds.right() - row.name_x).max(0.0), ROW_HEIGHT);
+        draw_row_label(ctx.ui, ctx.theme, &name, name_rect);
     }
 
     fn render_children(
@@ -547,6 +545,11 @@ struct RowGeometry {
     row_rect: common::Rect,
     has_children: bool,
     is_selected: bool,
+}
+
+/// Draw a hierarchy row's label vertically centred in `bounds` so glyph tops stay inside the row.
+fn draw_row_label(ui: &mut ui::UIContext, theme: &EditorTheme, text: &str, bounds: common::Rect) {
+    ui.label_in_bounds_styled(text, bounds, ui::TextAlign::Left, theme.text_primary, theme.fonts.body, 0.0);
 }
 
 fn script_display_label(script: &ecs::ScriptRef) -> String {

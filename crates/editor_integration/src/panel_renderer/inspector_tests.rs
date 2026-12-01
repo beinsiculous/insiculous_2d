@@ -260,3 +260,35 @@ fn test_a_scroll_offset_near_the_maximum_survives_editing_to_play_and_back() {
     inspector_frame(&mut editor, &mut world, &input);
     assert_eq!(editor.inspector_scroll.offset(), at_maximum, "Stop kept the offset");
 }
+
+#[test]
+fn test_inspector_first_row_glyph_tops_stay_inside_content_bounds_at_100_and_200_percent() {
+    let bounds = common::Rect::new(0.0, 24.0, 300.0, 600.0);
+    let input = input::InputHandler::new();
+
+    for scale in [1.0_f32, 2.0_f32] {
+        for has_selection in [false, true] {
+            let mut editor = EditorContext::new();
+            let mut world = if has_selection { world_with_selection(&mut editor) } else { World::new() };
+            let mut ui = UIContext::new();
+            let regular = ui.load_font(editor::fonts::EDITOR_FONT_REGULAR).expect("regular loads");
+            let bold = ui.load_font(editor::fonts::EDITOR_FONT_BOLD).expect("bold loads");
+            ui.set_default_font(regular);
+            editor.fonts = editor::fonts::EditorFonts { regular: Some(regular), bold: Some(bold), mono: None };
+            ui.set_pixels_per_point(scale);
+            ui.begin_frame(&input, WINDOW);
+            let mut command_history = CommandHistory::new();
+            render_inspector(&mut editor, &mut ui, &mut world, &|_| None, bounds, &mut command_history);
+            ui.end_frame();
+
+            let first_text = ui.draw_list().commands().iter().find_map(|command| match command {
+                ui::DrawCommand::Text { data, .. } => Some(data),
+                _ => None,
+            }).expect("first inspector text command");
+            assert!(!first_text.glyphs.is_empty());
+            for glyph in &first_text.glyphs {
+                assert!(first_text.position.y + glyph.y >= bounds.y * scale, "glyph top clipped at {scale}");
+            }
+        }
+    }
+}

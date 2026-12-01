@@ -488,3 +488,35 @@ fn test_a_rename_in_a_panel_the_dock_does_not_render_ends_after_the_grace() {
     assert_eq!(panel.renaming(), None, "a panel the dock keeps leaving out ends the rename");
     assert!(!ui.wants_keyboard(), "and releases the keyboard");
 }
+
+#[test]
+fn test_hierarchy_first_row_glyph_tops_stay_inside_content_bounds_at_100_and_200_percent() {
+    let bounds = common::Rect::new(0.0, 24.0, 250.0, 400.0);
+    let theme = EditorTheme::default();
+    let input = input::InputHandler::new();
+
+    for scale in [1.0_f32, 2.0_f32] {
+        let mut world = World::new();
+        let entity = world.create_entity();
+        world.add_component(&entity, Name::new("backdrop")).ok();
+        let mut panel = HierarchyPanel::new();
+        let mut selection = Selection::new();
+        let mut drag_drop = DragDropState::new();
+        let mut ui = ui::UIContext::new();
+        let regular = ui.load_font(crate::fonts::EDITOR_FONT_REGULAR).expect("regular loads");
+        ui.set_default_font(regular);
+        ui.set_pixels_per_point(scale);
+        ui.begin_frame(&input, glam::Vec2::new(800.0, 600.0));
+        panel.render(&mut ui, &world, &mut selection, bounds, &theme, &mut drag_drop);
+        ui.end_frame();
+
+        let first_text = ui.draw_list().commands().iter().find_map(|command| match command {
+            ui::DrawCommand::Text { data, .. } => Some(data),
+            _ => None,
+        }).expect("first hierarchy text command");
+        assert!(!first_text.glyphs.is_empty());
+        for glyph in &first_text.glyphs {
+            assert!(first_text.position.y + glyph.y >= bounds.y * scale, "glyph top clipped at {scale}");
+        }
+    }
+}
