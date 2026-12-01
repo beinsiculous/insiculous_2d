@@ -314,6 +314,71 @@ changed_lines() {
     git diff ${1:-} --numstat 2>/dev/null | awk '{a += $1 + $2} END {print a + 0}'
 }
 
+combined_merge_lines() {
+    local merge_head_path merge_head head_commit merge_tree virtual_merge branch reference trusted=0
+    local index_path temporary_index measurement
+    merge_head_path=$(git rev-parse --git-path MERGE_HEAD 2>/dev/null) || return 1
+    [ -f "$merge_head_path" ] || return 1
+    [ "$(wc -l < "$merge_head_path")" -eq 1 ] || return 1
+    IFS= read -r merge_head < "$merge_head_path" || return 1
+    head_commit=$(git rev-parse --verify HEAD 2>/dev/null) || return 1
+    merge_head=$(git rev-parse --verify "$merge_head^{commit}" 2>/dev/null) || return 1
+    [ "$head_commit" != "$merge_head" ] || return 1
+
+    # The house integration branches are trusted to carry commits that already faced review.
+    # A feature branch has no such provenance, so it keeps index-vs-HEAD sizing.
+    for branch in main dev m jesse; do
+        for reference in "refs/heads/$branch" "refs/remotes/origin/$branch"; do
+            if git merge-base --is-ancestor "$merge_head" "$reference" 2>/dev/null; then
+                trusted=1
+                break 2
+            fi
+        done
+    done
+    [ "$trusted" -eq 1 ] || return 1
+
+    if [ "${1:-}" = "staged" ]; then
+        # The hook runs before a same-command add. Stage the working tree in a temporary index,
+        # matching the existing conservative whole-tree rule without changing the real index.
+        index_path=$(git rev-parse --git-path index 2>/dev/null) || return 1
+        temporary_index=$(mktemp "$index_path.XXXXXXXXXX") || return 1
+        if ! cp -- "$index_path" "$temporary_index"; then
+            rm -f "$temporary_index"
+            return 1
+        fi
+        if ! GIT_INDEX_FILE="$temporary_index" git add -A; then
+            rm -f "$temporary_index"
+            return 1
+        fi
+        if ! merge_tree=$(GIT_INDEX_FILE="$temporary_index" git write-tree 2>/dev/null); then
+            rm -f "$temporary_index"
+            return 1
+        fi
+        rm -f "$temporary_index"
+    else
+        merge_tree=$(git write-tree 2>/dev/null) || return 1
+    fi
+
+    # The pending merge has no commit for `show --cc` yet. An unreferenced commit-tree object
+    # gives Git both parents without moving a ref. Every failure keeps the conservative size.
+    virtual_merge=$(printf 'commit-review-hook virtual merge\n' | \
+        git -c user.name=commit-review-hook -c user.email=commit-review-hook@invalid \
+        commit-tree "$merge_tree" -p "$head_commit" -p "$merge_head" 2>/dev/null) || return 1
+
+    # Combined numstat includes files taken wholesale from one parent even though the combined
+    # patch omits them. Count both prefix columns only inside combined hunks. One-parent lines in
+    # such a hunk are counted too: conservative over-counting is safer than losing a deletion.
+    measurement=$(git show --cc --format= --no-color --no-ext-diff --no-textconv "$virtual_merge" 2>/dev/null | \
+        awk '
+            /^diff --cc / { in_hunk = 0; next }
+            /^diff --git / { invalid = 1; exit 1 }
+            /^@@@/ { in_hunk = 1; next }
+            in_hunk && substr($0, 1, 2) ~ /[-+]/ { changed++ }
+            END { print changed + 0; if (invalid) exit 1 }
+        ') || return 1
+    printf '%s %s\n' "$measurement" "$virtual_merge"
+}
+
 # Does this command name paths? A commit that names paths takes the WORKING TREE version of
 # them, whatever the index holds — so sizing the index finds 0 and lets any amount of unstaged
 # work land. Reproduced at 800 changed lines before this was written, and naming a path is a
@@ -364,17 +429,35 @@ names_paths() {
 }
 
 lines=$(changed_lines --cached)
+merge_sized=0
+merge_object=""
+stages_worktree=0
+case "$stripped" in
+    *"git add"* | *" -a"* | *"--all"*) stages_worktree=1 ;;
+esac
+if [ "$stages_worktree" -eq 1 ]; then
+    if merge_measurement=$(combined_merge_lines staged); then merge_sized=1; fi
+else
+    if merge_measurement=$(combined_merge_lines); then merge_sized=1; fi
+fi
+if [ "$merge_sized" -eq 1 ]; then
+    lines="${merge_measurement%% *}"
+    merge_object="${merge_measurement#* }"
+fi
 # When this command also stages (`commit -a` or a `git add` in the same
 # compound), what lands is the whole working tree vs HEAD — so size exactly
 # that (`git diff HEAD`), not the max of staged-vs-HEAD and unstaged-vs-index,
 # which undercounts when both exist (deion_assets review-1 F1, FortKnight
-# review-1 F1). Without such staging, a pathspec/--only commit with unrelated
-# local changes must not be gated by working-tree size (review-3 F2) — if we
-# can't size what is being committed, pass silently.
+# review-1 F1). A successful merge measurement already included that working
+# tree through its temporary index. Without such staging, a pathspec/--only
+# commit with unrelated local changes must not be gated by working-tree size
+# (review-3 F2) — if we can't size what is being committed, pass silently.
 case "$stripped" in
     *"git add"* | *" -a"* | *"--all"*)
-        wt=$(changed_lines HEAD)
-        [ "${wt:-0}" -gt "${lines:-0}" ] && lines=$wt
+        if [ "$merge_sized" -eq 0 ]; then
+            wt=$(changed_lines HEAD)
+            [ "${wt:-0}" -gt "${lines:-0}" ] && lines=$wt
+        fi
         ;;
 esac
 # A named path is sized against the whole working tree, not just that path. Picking the paths
@@ -389,12 +472,17 @@ fi
 [ "${lines:-0}" -eq 0 ] && exit 0
 [ "${lines:-0}" -lt "$THRESHOLD" ] && exit 0
 
+diff_instructions="git diff --cached > review/<subject>/draft.diff; use git diff if staging happens in the same command"
+if [ -n "$merge_object" ]; then
+    diff_instructions="git show --cc --format= --no-color --no-ext-diff --no-textconv $merge_object > review/<subject>/draft.diff"
+fi
+
 skip_door="A developer can skip the review, in writing, in the last lines of the commit message: 'Adversarial-Review-Skipped: <reason>' (more than ${SKIP_REASON_MINIMUM} characters — any reason qualifies, even 'just because') and 'Skip-Signed-Off-By: <their name>', passed with -m or -F <file> so this hook can read them (already typed them in an editor? retry with -F .git/COMMIT_EDITMSG; message files are read from $(pwd), so run the commit from there rather than through git -C). This hook cannot tell who typed those lines, which is exactly why you must not type them: writing them yourself forges a person's name into the permanent record of a review that never happened. Ask the user, use their words and their name, or run the review."
 
 if [ -n "$skip_problem" ]; then
     reason="Skip rejected: ${skip_problem} The pending diff is ${lines} changed lines (threshold ${THRESHOLD}). ${skip_door} Or run the review: scripts/request-review.sh code review/<subject>/draft.diff --reviewer=${REVIEWER} (or --reviewer=gemini if ${REVIEWER} is out of credits or not on PATH; add --reviewer=codex, the artist, for a plan or diff with a screen or an asset in it), adjudicate every finding with the user, then retry prefixed ADV_REVIEWED=1."
 else
-    reason="Blocked by project convention: big commits get an adversarial CODE review before landing. The pending diff is ${lines} changed lines (threshold ${THRESHOLD}). Claim a subject directory — one review conversation — with mkdir review/<subject> (no -p: an existing one belongs to another session and is never touched), write the diff (git diff --cached > review/<subject>/draft.diff; use git diff if staging happens in the same command), run scripts/request-review.sh code review/<subject>/draft.diff --reviewer=${REVIEWER} (or --reviewer=gemini if ${REVIEWER} is out of credits or not on PATH; add --reviewer=codex, the artist, for a plan or diff with a screen or an asset in it), present and adjudicate every finding with the user, apply accepted fixes — then retry the commit with the command prefixed ADV_REVIEWED=1, which asserts the review HAPPENED and nothing else (if this exact diff was already reviewed this session, that counts). ${skip_door}"
+    reason="Blocked by project convention: big commits get an adversarial CODE review before landing. The pending diff is ${lines} changed lines (threshold ${THRESHOLD}). Claim a subject directory — one review conversation — with mkdir review/<subject> (no -p: an existing one belongs to another session and is never touched), write the diff ($diff_instructions), run scripts/request-review.sh code review/<subject>/draft.diff --reviewer=${REVIEWER} (or --reviewer=gemini if ${REVIEWER} is out of credits or not on PATH; add --reviewer=codex, the artist, for a plan or diff with a screen or an asset in it), present and adjudicate every finding with the user, apply accepted fixes — then retry the commit with the command prefixed ADV_REVIEWED=1, which asserts the review HAPPENED and nothing else (if this exact diff was already reviewed this session, that counts). ${skip_door}"
 fi
 
 deny "$reason"
