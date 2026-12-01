@@ -237,6 +237,18 @@ impl UIContext {
         self.interaction.input().scroll_delta
     }
 
+    /// Temporarily clear mouse button and wheel state on the UI context (for
+    /// example while running an inner game whose pointer gesture belongs to
+    /// editor chrome), returning the saved snapshot for [`Self::restore_mouse_input`].
+    pub fn mask_mouse_input(&mut self) -> crate::input_state::MaskedMouseInput {
+        self.interaction.mask_mouse()
+    }
+
+    /// Restore mouse button and wheel state saved by [`Self::mask_mouse_input`].
+    pub fn restore_mouse_input(&mut self, saved: crate::input_state::MaskedMouseInput) {
+        self.interaction.restore_mouse(saved);
+    }
+
     /// Whether a widget (e.g. a text input being edited) currently has
     /// keyboard focus, OR a Tab/Shift-Tab commit has handed focus onward to
     /// a field that is still reachable soon (not sitting behind an overlay,

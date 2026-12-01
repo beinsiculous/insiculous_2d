@@ -360,6 +360,18 @@ impl InputHandler {
             || self.gamepads.iter().any(|(_, pad)| !pad.just_pressed_buttons().is_empty())
     }
 
+    /// Return a frame snapshot with all mouse buttons and wheel delta cleared,
+    /// keeping keyboard, gamepad, and pointer coordinates intact.
+    pub fn without_mouse_buttons(&self) -> Self {
+        Self {
+            keyboard: self.keyboard.clone(),
+            mouse: self.mouse.without_buttons(),
+            gamepads: self.gamepads.clone(),
+            event_queue: VecDeque::new(),
+            pointer_scale: self.pointer_scale,
+        }
+    }
+
     // ================== Device Accessors ==================
 
     /// Get a reference to the keyboard state

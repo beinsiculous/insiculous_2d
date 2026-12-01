@@ -141,6 +141,10 @@ struct EditorGame<G: Game> {
     launcher: external_tools::Launcher,
     /// The watched project files, and what their changes on disk wait on.
     hot_reload: hot_reload::HotReload,
+    /// True from a mouse press on editor chrome until every mouse button is released,
+    /// keeping the entire chrome gesture (including a drag onto the scene view) masked
+    /// from the Playing inner game.
+    chrome_mouse_gesture: bool,
 }
 
 impl<G: Game> EditorGame<G> {
@@ -189,6 +193,7 @@ impl<G: Game> EditorGame<G> {
             song_import: None,
             launcher: external_tools::Launcher::new(),
             hot_reload: hot_reload::HotReload::default(),
+            chrome_mouse_gesture: false,
         }
     }
 

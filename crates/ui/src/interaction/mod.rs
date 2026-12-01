@@ -517,6 +517,16 @@ impl InteractionManager {
         }
     }
 
+    /// Temporarily clear UI mouse button and wheel flags, returning the saved state
+    /// to pass back to [`Self::restore_mouse`].
+    pub fn mask_mouse(&mut self) -> crate::input_state::MaskedMouseInput {
+        self.input.mask_mouse()
+    }
+
+    /// Restore UI mouse button and wheel flags saved by [`Self::mask_mouse`].
+    pub fn restore_mouse(&mut self, saved: crate::input_state::MaskedMouseInput) {
+        self.input.restore_mouse(saved);
+    }
 }
 
 #[cfg(test)]

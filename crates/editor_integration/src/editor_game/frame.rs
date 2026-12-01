@@ -153,9 +153,32 @@ impl<G: Game> EditorGame<G> {
     /// Delegate the frame to the inner game — only while Playing, clipped to
     /// the scene view and rendered in the game's (or active locale's) font.
     pub(super) fn update_inner_game(&mut self, ctx: &mut GameContext) {
+        // Track chrome mouse gestures across Editing/Paused frames as well as
+        // Playing so a press begun on chrome before Play/Resume stays masked
+        // until release. Evaluated before switching UI scale to 1.0 so mouse
+        // position, overlay blocking rects, and scene_view_bounds share editor
+        // points. Only blocking regions are checked for overlays (not
+        // `wants_mouse`), so an inner-game active widget is not misclassified
+        // as chrome on a multi-button press.
+        let pointer_on_chrome = ctx.ui.is_input_blocked_at(ctx.ui.mouse_pos())
+            || !self
+                .editor
+                .scene_view_bounds()
+                .is_some_and(|bounds| bounds.contains(ctx.ui.mouse_pos()));
+        let mouse = ctx.input.mouse();
+        if mouse.any_button_just_pressed() && pointer_on_chrome {
+            self.chrome_mouse_gesture = true;
+        }
+        let mask_mouse =
+            self.chrome_mouse_gesture || (pointer_on_chrome && mouse.wheel_delta() != 0.0);
+        if !mouse.any_button_pressed() {
+            self.chrome_mouse_gesture = false;
+        }
+
         if !self.editor.is_playing() {
             return;
         }
+
         if let Some(scene_bounds) = self.editor.scene_view_bounds() {
             ctx.ui.push_clip_rect(ui::Rect::new(
                 scene_bounds.x, scene_bounds.y, scene_bounds.width, scene_bounds.height,
@@ -168,7 +191,14 @@ impl<G: Game> EditorGame<G> {
             ctx.ui.set_default_font(game_font);
         }
         ctx.ui.set_pixels_per_point(1.0);
-        self.inner.update(ctx);
+        if mask_mouse {
+            let masked_input = ctx.input.without_mouse_buttons();
+            let saved_ui_mouse = ctx.ui.mask_mouse_input();
+            ctx.with_input(&masked_input, |inner_ctx| self.inner.update(inner_ctx));
+            ctx.ui.restore_mouse_input(saved_ui_mouse);
+        } else {
+            self.inner.update(ctx);
+        }
         ctx.ui.set_pixels_per_point(self.resolved_ui_scale);
         if let Some(editor_font) = self.editor_font {
             ctx.ui.set_default_font(editor_font);

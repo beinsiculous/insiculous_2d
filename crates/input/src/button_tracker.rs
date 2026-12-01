@@ -87,6 +87,16 @@ impl<T: Copy + Eq + Hash> ButtonTracker<T> {
         &self.just_pressed
     }
 
+    /// True while any tracked button is currently held
+    pub fn any_pressed(&self) -> bool {
+        !self.pressed.is_empty()
+    }
+
+    /// True if any tracked button transitioned to pressed this frame
+    pub fn any_just_pressed(&self) -> bool {
+        !self.just_pressed.is_empty()
+    }
+
     /// Clear the one-shot just-pressed / just-released sets for the next frame;
     /// also snapshots the held set into `previous` (what `was_pressed` reads).
     pub fn clear_frame_state(&mut self) {
