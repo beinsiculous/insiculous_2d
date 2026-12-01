@@ -331,6 +331,12 @@ insiculous_2d (root) ──→ editor_integration (optional, behind "editor" fea
 
 Notes: Escape is NOT a hard-coded exit — it flows to `Game::on_key_pressed()`. `editor_demo.rs` wraps the full PlatformerGame (shares `examples/hello_world/platformer.rs` with `hello_world.rs`). A standalone editor binary exists: `cargo run --bin editor --features editor -- /path/to/project`.
 
+## Review workflow
+
+Approved plans and ≥100-changed-line commits get an adversarial review by a different vendor's CLI (`.claude/skills/adversarial-review/SKILL.md`, `.kimi-code/skills/adversarial-review/SKILL.md`, `.agents/skills/adversarial-review/SKILL.md`; hooks in `.claude/settings.json` running `scripts/plan-review-hook.sh` and `scripts/commit-review-hook.sh`). Put each review conversation in its own `review/<subject>/` directory (gitignored transients; claim with plain `mkdir review/<subject>`).
+
+**`ADV_REVIEWED=1` is an assertion, not a skip.** Retrying a denied commit with `ADV_REVIEWED=1` asserts the review actually happened — it is not a way to skip one. Skipping is the developer's call, made in the last lines of the commit message (`Adversarial-Review-Skipped: <reason over 10 characters>` and `Skip-Signed-Off-By: <name>`); the hook cannot tell who typed them, so an agent never writes those trailers — it asks instead.
+
 ## Quick Reference
 
 **Commands:**
