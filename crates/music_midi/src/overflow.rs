@@ -154,6 +154,23 @@ impl PendingEvents {
         });
     }
 
+    /// At a loop wrap, drop note-offs and earlier starts, and re-aim quantized starts
+    /// waiting on or past `end_sample` onto sample 0 of the next pass.
+    pub(crate) fn retain_starts_at_wrap(&mut self, end_sample: u64) {
+        self.waiting_starts.fill(0);
+        let waiting_starts = &mut self.waiting_starts;
+        self.events.retain_mut(|event| {
+            if !matches!(event.action, PendingAction::Start { .. }) || event.due_sample < end_sample {
+                return false;
+            }
+            event.due_sample = 0;
+            if let Some(waiting) = waiting_starts.get_mut(event.slot) {
+                *waiting += 1;
+            }
+            true
+        });
+    }
+
     /// Drop every event; the caller releases the notes their note-offs would have ended.
     pub(crate) fn clear(&mut self) {
         self.events.clear();

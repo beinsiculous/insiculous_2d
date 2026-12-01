@@ -89,6 +89,8 @@ pub(crate) struct DrainClock<'a> {
     pub drained_at: Instant,
     /// The song sample the draining block starts on.
     pub position_sample: u64,
+    pub end_sample: u64,
+    pub looping: bool,
     pub playing: bool,
 }
 
@@ -244,9 +246,16 @@ impl TriggerEngine {
             Placement::Now => clock.position_sample,
             Placement::At { sample } => sample,
         };
-        let play_tick = clock
-            .tempo_map
-            .tick_at_sample(play_sample, clock.sample_rate);
+        let reaimed_to_wrap =
+            matches!(placement, Placement::At { sample } if clock.looping && sample >= clock.end_sample);
+        let (measure_sample, play_tick) = if reaimed_to_wrap {
+            (0, 0)
+        } else {
+            (
+                play_sample,
+                clock.tempo_map.tick_at_sample(play_sample, clock.sample_rate),
+            )
+        };
         let units = clock.song.data().tracks()[player.track].units();
         let Some(selection) = player.cursor.select(units, play_tick) else {
             self.counters.silent += 1;
@@ -293,7 +302,7 @@ impl TriggerEngine {
             let duration_samples = clock
                 .tempo_map
                 .sample_at_tick(play_tick.saturating_add(remaining_ticks), clock.sample_rate)
-                .saturating_sub(play_sample)
+                .saturating_sub(measure_sample)
                 .max(clock.block_frames as u64);
             let event = if scheduled {
                 PendingEvent {
@@ -324,7 +333,7 @@ impl TriggerEngine {
     }
 
     /// Fire every scheduled event due before `due_before`: the end of the block, or the
-    /// loop seam when that comes first, since a wrap drops what lies beyond it.
+    /// loop seam when that comes first, so loop-end starts survive into the wrap.
     pub(crate) fn fire_due(&mut self, due_before: u64, sink: &mut impl TriggerSink) {
         self.pending
             .fire_due(due_before, |event| match event.action {
@@ -369,11 +378,21 @@ impl TriggerEngine {
         });
     }
 
-    /// The song moved to `tick` (a seek, a wrap, `Play`): every scheduled event is
-    /// dropped and each cursor set to the first unit at or after it. The caller releases
-    /// every slot's notes.
+    /// The song moved to `tick` (a seek, `Play`): every scheduled event is dropped and each
+    /// cursor set to the first unit at or after it. The caller releases every slot's notes.
     pub(crate) fn restart_at(&mut self, tick: u64, song: &Song) {
         self.pending.clear();
+        self.reset_cursors(tick, song);
+    }
+
+    /// A loop wrapped: drop earlier scheduled events, re-aim starts waiting on or past
+    /// `end_sample` onto sample 0 of the next pass, and reset cursors to tick 0.
+    pub(crate) fn on_loop_wrap(&mut self, end_sample: u64, song: &Song) {
+        self.pending.retain_starts_at_wrap(end_sample);
+        self.reset_cursors(0, song);
+    }
+
+    fn reset_cursors(&mut self, tick: u64, song: &Song) {
         for player in &mut self.parts {
             let units = song.data().tracks()[player.track].units();
             player.cursor.reset_to(units, tick);

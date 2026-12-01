@@ -449,3 +449,28 @@ fn a_trigger_on_a_part_whose_track_has_no_notes_is_a_rest_counted_silent() {
     assert_eq!(snapshot.rejected_triggers, 0, "{snapshot:?}");
     assert_eq!(energy(&output), 0.0, "the rest plays nothing");
 }
+
+#[test]
+fn a_quantized_trigger_in_the_last_beat_of_a_loop_plays_on_the_downbeat_after_the_wrap() {
+    for looping in [true, false] {
+        let mut stage = Stage::playing(one_part_song(&[(A4, 100, QUARTER)], "Beat", looping, QUARTER * 2));
+        let last_beat = stage.sample_at_tick(u64::from(QUARTER)) as usize;
+        let end_sample = stage.sample_at_tick(u64::from(QUARTER * 2)) as usize;
+        stage.render((last_beat / BLOCK_FRAMES + 3) * BLOCK_FRAMES);
+        stage.trigger("hit", source(1)).expect("queued");
+        let before_wrap_frames = (end_sample - stage.frames as usize) / BLOCK_FRAMES * BLOCK_FRAMES;
+        let (before_wrap, _) = stage.render(before_wrap_frames);
+        let (across_wrap, _) = stage.render(BLOCK_FRAMES * 3);
+        let snapshot = stage.snapshot();
+        assert_eq!(energy(&before_wrap), 0.0, "looping={looping}: silent before the seam");
+        if looping {
+            assert_eq!(snapshot.loop_wraps, 1);
+            assert!(energy(&across_wrap) > 0.0, "re-aimed trigger sounds on the downbeat after wrap");
+            assert_eq!((snapshot.accepted_triggers, snapshot.silent_triggers), (1, 0));
+            assert!(snapshot.pending_events > 0, "note-off remains scheduled");
+        } else {
+            assert_eq!(energy(&across_wrap), 0.0, "non-looping song drops after end");
+            assert_eq!(snapshot.pending_events, 0);
+        }
+    }
+}

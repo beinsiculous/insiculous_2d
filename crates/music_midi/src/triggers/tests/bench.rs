@@ -178,6 +178,8 @@ impl Bench {
             block_frames: BLOCK_FRAMES,
             drained_at: self.now(),
             position_sample: self.sample(),
+            end_sample: u64::MAX,
+            looping: false,
             playing: self.playing,
         };
         let trigger = Trigger {

@@ -208,9 +208,10 @@ block; that is how precise "when the player acted" can be.
 A trigger that does not fit is refused whole and its part's cursor does not move: when the
 conductor's 512 scheduled events are full, or when its instrument already waits on the
 grid to start as many notes as it can hold sounding, 24. Past 24 notes sounding at once on one instrument, the oldest
-is released to make room — it rings out its tail rather than being cut. A loop wrap, a
-seek and `Play` release every triggered note and drop every scheduled one; `Loop` and
-`Sequence` cursors restart at the first unit at or after the new position.
+is released to make room — it rings out its tail rather than being cut. A seek and `Play`
+release every triggered note and drop every scheduled one; a loop wrap releases every
+triggered note and re-aims any quantized trigger waiting on the loop end onto the next pass's
+downbeat. `Loop` and `Sequence` cursors restart at the first unit at or after the new position.
 
 ## What fails, and when
 

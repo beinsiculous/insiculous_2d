@@ -412,6 +412,8 @@ impl Conductor {
                     block_frames: self.config.block_size,
                     drained_at: now,
                     position_sample: loaded.sequencer.position_sample(),
+                    end_sample: loaded.sequencer.end_sample(),
+                    looping: loaded.sequencer.is_looping(),
                     playing: self.transport == TransportState::Playing,
                 };
                 let trigger = Trigger {
@@ -433,7 +435,7 @@ impl Conductor {
     }
 
     /// Drain this block's commands, then fire the scheduled events due in it — up to
-    /// the loop seam, since a wrap drops what lies beyond.
+    /// the loop seam, since the wrap moves loop-end triggers onto the next downbeat.
     fn begin_block(&mut self, now: Instant) {
         for _ in 0..self.config.capacities.commands_per_block {
             let Some(command) = self.receiver.try_recv() else {
@@ -467,7 +469,9 @@ impl Conductor {
             loaded.sequencer.advance(frames, &mut loaded.background);
             if loaded.sequencer.loop_wraps() != wraps_before {
                 loaded.release_slots();
-                loaded.triggers.restart_at(0, &loaded.song);
+                loaded
+                    .triggers
+                    .on_loop_wrap(loaded.sequencer.end_sample(), &loaded.song);
             }
             if loaded.sequencer.has_ended() {
                 loaded.release_slots();
