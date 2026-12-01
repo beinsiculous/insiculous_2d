@@ -308,6 +308,45 @@ fn test_default_scene_path_joins_asset_base() {
     let default_path = editor.default_scene_path();
     assert!(default_path.starts_with(&base), "default scene path must start with asset_base");
     assert_eq!(default_path, base.join(crate::constants::DEFAULT_SCENE_PATH));
+    assert!(default_path.ends_with("untitled.scene.ron"));
+}
+
+#[test]
+fn test_default_scene_path_numbers_taken_names_and_passes_project_layout_gate() -> std::io::Result<()> {
+    let project_directory = tempfile::tempdir()?;
+    let assets_directory = project_directory.path().join("assets");
+    let mut editor = editor_game();
+    editor.asset_base = assets_directory.clone();
+    let mut world = World::new();
+    let entity = spawn_at(&mut world, Vec2::new(10.0, 20.0));
+    world.add_component(&entity, ecs::Name::new("hero")).ok();
+
+    let first_path = editor.default_scene_path();
+    assert_eq!(first_path, assets_directory.join("scenes/untitled.scene.ron"));
+    editor
+        .save_scene_with(&mut world, &test_texture_path, first_path.clone())
+        .expect("save first default scene");
+
+    assert_eq!(editor.base_default_scene_path(), first_path);
+    let second_path = editor.default_scene_path();
+    assert_eq!(second_path, assets_directory.join("scenes/untitled_2.scene.ron"));
+    editor
+        .save_scene_with(&mut world, &test_texture_path, second_path)
+        .expect("save numbered default scene");
+
+    let engine_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let gate_script = engine_root.join("scripts/check_project_layout.sh");
+    let output = std::process::Command::new("bash")
+        .arg(&gate_script)
+        .arg(project_directory.path())
+        .output()?;
+    assert!(
+        output.status.success(),
+        "project layout gate failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    Ok(())
 }
 
 #[test]

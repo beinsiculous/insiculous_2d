@@ -346,7 +346,7 @@ impl<G: Game> EditorGame<G> {
                 }
             }
             A::OpenScene => {
-                let path = self.default_scene_path();
+                let path = self.base_default_scene_path();
                 let action = super::scene_confirm::PendingSceneAction::OpenScene(path);
                 if self.request_document_action(action.clone()) {
                     self.perform_scene_action(ctx, action);

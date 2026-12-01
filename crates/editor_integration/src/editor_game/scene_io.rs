@@ -251,15 +251,38 @@ impl<G: Game> EditorGame<G> {
         }
     }
 
-    /// Where "Open Scene…"/"Save As…" default to: a `scene.ron` next to the
-    /// currently open scene, else the legacy cwd-relative default (the old
-    /// hardcoded default wrote into the wrong directory after opening a project
-    /// elsewhere). Joined with `asset_base` when set.
-    pub(super) fn default_scene_path(&self) -> PathBuf {
+    /// Where "Open Scene…" defaults to: `untitled.scene.ron` next to the currently open
+    /// scene, else `scenes/untitled.scene.ron` under `asset_base`.
+    pub(super) fn base_default_scene_path(&self) -> PathBuf {
         self.editor
             .scene_path()
-            .and_then(|scene_path| scene_path.parent().map(|parent_directory| parent_directory.join("scene.ron")))
-            .unwrap_or_else(|| self.resolve_asset_path(std::path::Path::new(crate::constants::DEFAULT_SCENE_PATH)))
+            .and_then(|scene_path| scene_path.parent().map(|parent_directory| parent_directory.join("untitled.scene.ron")))
+            .unwrap_or_else(|| self.resolve_asset_path(Path::new(crate::constants::DEFAULT_SCENE_PATH)))
+    }
+
+    /// Where a never-saved scene or "Save As…" saves: `untitled.scene.ron` beside the open
+    /// scene (or under `scenes/`), numbered (`untitled_2.scene.ron`, …) while taken.
+    pub(super) fn default_scene_path(&self) -> PathBuf {
+        let base = self.base_default_scene_path();
+        let mut number = 1;
+        loop {
+            let candidate = match number {
+                1 => base.clone(),
+                _ => {
+                    let numbered_name = format!("untitled_{number}.scene.ron");
+                    match base.parent() {
+                        Some(parent_directory) if !parent_directory.as_os_str().is_empty() => {
+                            parent_directory.join(numbered_name)
+                        }
+                        _ => PathBuf::from(numbered_name),
+                    }
+                }
+            };
+            if common::vfs::file_size(&candidate).is_err() {
+                return candidate;
+            }
+            number += 1;
+        }
     }
 
     /// Where a never-saved song saves when no path is given: `music/untitled.mid`

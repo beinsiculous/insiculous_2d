@@ -6,8 +6,9 @@
 use engine_core::GameConfig;
 use glam::Vec2;
 
-/// Default scene file path used until a file picker exists (Phase 2+).
-pub(crate) const DEFAULT_SCENE_PATH: &str = "scenes/scene.ron";
+/// Where a never-saved scene saves, under the asset base, until a file picker exists;
+/// numbered when taken.
+pub(crate) const DEFAULT_SCENE_PATH: &str = "scenes/untitled.scene.ron";
 
 /// Where a never-saved song saves, under the asset base, until a file picker exists;
 /// numbered when taken.
