@@ -99,6 +99,22 @@ pub enum DockPosition {
     Center,
 }
 
+impl DockPosition {
+    /// The four dockable edges, in Window-menu order.
+    pub const EDGES: [Self; 4] = [Self::Left, Self::Right, Self::Top, Self::Bottom];
+
+    /// Display label shared by drag edge bands and the Window menu's Move to items.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Left => "Left",
+            Self::Right => "Right",
+            Self::Top => "Top",
+            Self::Bottom => "Bottom",
+            Self::Center => "Center",
+        }
+    }
+}
+
 /// An action shared by the Window menu and each tab's context menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DockAction {

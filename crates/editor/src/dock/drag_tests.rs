@@ -1,10 +1,10 @@
 //! The tab drag: the pure target resolution, then the gesture through `DockArea` with a
 //! scripted pointer.
 
-use super::drag::{edge_name, resolve_target, DropFrame, DropTarget, GroupView};
+use super::drag::{resolve_target, DropFrame, DropTarget, GroupView};
 use super::*;
 use crate::test_support::{move_mouse, press_mouse, release_mouse};
-use crate::{EditorContext, EditorPreferences, EditorTheme, GroupPrefs, MenuItem, DRAG_THRESHOLD};
+use crate::{EditorContext, EditorPreferences, EditorTheme, GroupPrefs, DRAG_THRESHOLD};
 use glam::Vec2;
 use input::InputHandler;
 use ui::UIContext;
@@ -109,19 +109,6 @@ fn under_an_open_overlay_only_its_own_strip_is_a_target() {
     assert_eq!(resolve_target(Vec2::new(240.0, 410.0), FIRST, &frame), None, "the bottom strip's tab under the overlay's content is covered");
     assert_eq!(resolve_target(Vec2::new(400.0, 390.0), FIRST, &frame), Some(DropTarget::StripEnd(DRAGGED)));
     assert_eq!(resolve_target(Vec2::new(500.0, 410.0), DRAGGED, &frame), Some(DropTarget::StripEnd(SECOND)), "beside the overlay the strip answers");
-}
-
-#[test]
-fn an_edge_bands_name_is_the_window_menus_move_to_item() {
-    let dock = dock();
-    let popup = crate::MenuBar::dock_popup(Vec2::ZERO, PanelId::HIERARCHY, &dock);
-    let Some(MenuItem::Submenu { items, .. }) = popup.menus()[0].items.first() else { panic!("the first item is Move to") };
-    let labels: Vec<&str> = items.iter().filter_map(|item| match item {
-        MenuItem::Action { label, .. } => Some(label.as_str()),
-        _ => None,
-    }).collect();
-    let edges = [DockPosition::Left, DockPosition::Right, DockPosition::Top, DockPosition::Bottom];
-    assert_eq!(labels, edges.map(edge_name));
 }
 
 fn dock() -> DockArea {

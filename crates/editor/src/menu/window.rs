@@ -4,18 +4,13 @@ use glam::Vec2;
 use crate::{DockAction, DockArea, DockPosition, PanelId};
 use super::{Menu, MenuBar, MenuItem};
 
-const EDGES: [(&str, DockPosition); 4] = [
-    ("Left", DockPosition::Left), ("Right", DockPosition::Right),
-    ("Top", DockPosition::Top), ("Bottom", DockPosition::Bottom),
-];
-
 /// A panel's three items. The last is Show for a hidden panel and Hide for a visible one:
 /// opening the submenu itself changes nothing, so browsing the Window menu never
 /// rearranges the dock.
 fn panel_items(id: PanelId, panels: &[(PanelId, String, bool)]) -> Vec<MenuItem> {
     let visible = panels.iter().any(|(other, _, visible)| *other == id && *visible);
     vec![
-        MenuItem::submenu("Move to", EDGES.iter().map(|(label, _)| MenuItem::action(*label)).collect()),
+        MenuItem::submenu("Move to", DockPosition::EDGES.iter().map(|edge| MenuItem::action(edge.label())).collect()),
         MenuItem::submenu("Group with", panels.iter().filter(|(other, _, visible)| *other != id && *visible)
             .map(|(_, title, _)| MenuItem::action(title)).collect()),
         MenuItem::action(if visible { "Hide" } else { "Show" }),
@@ -61,7 +56,7 @@ impl MenuBar {
         self.dock_action = match (path.first(), label) {
             (None, "Show") => Some(DockAction::Show(id)),
             (None, "Hide") => Some(DockAction::Hide(id)),
-            (Some(0), _) => EDGES.iter().find(|(name, _)| *name == label).map(|(_, edge)| DockAction::MoveTo(id, *edge)),
+            (Some(0), _) => DockPosition::EDGES.iter().find(|edge| edge.label() == label).map(|edge| DockAction::MoveTo(id, *edge)),
             (Some(1), _) => self.dock_entries.iter().find(|(_, title, visible)| title == label && *visible)
                 .map(|(other, _, _)| DockAction::GroupWith(id, *other)),
             _ => None,

@@ -178,18 +178,6 @@ pub(super) fn edge_band(dock: Rect, edge: DockPosition) -> Rect {
     }
 }
 
-/// The name an edge band carries; the Window menu's Move to items (`menu/window.rs`) use the
-/// same four words, which `drag_tests.rs` holds together.
-pub(super) fn edge_name(edge: DockPosition) -> &'static str {
-    match edge {
-        DockPosition::Left => "Left",
-        DockPosition::Right => "Right",
-        DockPosition::Top => "Top",
-        DockPosition::Bottom => "Bottom",
-        DockPosition::Center => "Center",
-    }
-}
-
 impl DockArea {
     /// Take the drop of a drag released this frame, resolved against this frame's layout, as
     /// the action the Window menu would run; the host runs it before the dock draws, so the
@@ -273,7 +261,7 @@ impl DockArea {
             let tabs = if collapsed_strip.is_some() { Vec::new() } else { self.tab_layout(index).0 };
             Some(GroupView { bounds: group.bounds, tabs, collapsed_strip, overlay })
         }).collect();
-        let open_edges = [DockPosition::Left, DockPosition::Right, DockPosition::Top, DockPosition::Bottom]
+        let open_edges = DockPosition::EDGES
             .into_iter().filter(|edge| self.can_move_panel_to_edge(dragged, *edge) && !self.rests_alone_at(dragged, *edge)).collect();
         DropFrame { dock_bounds: self.bounds, groups, open_edges }
     }
@@ -313,7 +301,7 @@ fn draw_target(ui: &mut UIContext, theme: &EditorTheme, frame: &DropFrame, targe
             let band = edge_band(frame.dock_bounds, edge);
             ui.rect(band, theme.selection_fill);
             ui.rect_border(band, theme.focus_ring, 2.0, 2.0);
-            let name = edge_name(edge);
+            let name = edge.label();
             let width = ui.measure_text_styled(name, theme.fonts.small).x + 12.0;
             // A side band is a header's height wide, narrower than its name: centred on it, the
             // tag ran off the window's edge, so it is kept inside the dock.
