@@ -41,7 +41,8 @@ impl ScriptValue {
     /// The "no target chosen yet" Entity placeholder: a fresh
     /// Entity param must NEVER alias a real entity (id 0 exists in most
     /// worlds), so the default is this sentinel — the editor shows it as
-    /// unset and save drops it silently.
+    /// unset and save persists it as an empty entity reference so it
+    /// round-trips as unset.
     pub fn unset_entity() -> EntityId {
         EntityId::with_generation(u64::MAX, 0)
     }

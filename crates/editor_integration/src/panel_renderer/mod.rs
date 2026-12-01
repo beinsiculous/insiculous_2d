@@ -352,17 +352,6 @@ pub(super) fn apply_script_drop(
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("script");
-    let params = editor
-        .script_catalog
-        .iter()
-        .find(|entry| entry.source_path.as_deref() == Some(path))
-        .map(|entry| entry.params.clone())
-        .unwrap_or_default();
-    let script_ref = ecs::script::ScriptRef {
-        script_id: stem.to_string(),
-        source_path: path.to_string(),
-        params,
-    };
 
     let display_name = editor::entity_display_name(world, entity);
 
@@ -377,6 +366,27 @@ pub(super) fn apply_script_drop(
             .show_message(format!("{stem} is already attached to {display_name}"));
         return;
     }
+
+    let (script_ref, warnings) = if let Some(entry) = editor
+        .script_catalog
+        .iter()
+        .find(|entry| entry.source_path.as_deref() == Some(path))
+    {
+        let named_entities = editor::named_entities_by_name(world);
+        let (mut instantiated, warnings) = editor::instantiate_script_ref(entry, &named_entities);
+        instantiated.script_id = stem.to_string();
+        instantiated.source_path = path.to_string();
+        (instantiated, warnings)
+    } else {
+        (
+            ecs::script::ScriptRef {
+                script_id: stem.to_string(),
+                source_path: path.to_string(),
+                params: std::collections::BTreeMap::new(),
+            },
+            Vec::new(),
+        )
+    };
 
     if let Some(old) = world.get::<ecs::script::Scripts>(entity).cloned() {
         let mut new = old.clone();
@@ -400,9 +410,16 @@ pub(super) fn apply_script_drop(
         command_history.execute(Box::new(macro_cmd), world);
     }
 
-    editor
-        .status_bar
-        .show_message(format!("Attached {stem} to {display_name}"));
+    if warnings.is_empty() {
+        editor
+            .status_bar
+            .show_message(format!("Attached {stem} to {display_name}"));
+    } else {
+        editor.status_bar.show_message(format!(
+            "Attached {stem} to {display_name} — Warning: {}",
+            warnings.join(" · ")
+        ));
+    }
 }
 
 /// Fallback for unknown panels.

@@ -174,6 +174,11 @@ fn build_inspector_extras<'a>(
         edit_binding: None,
         script_catalog: &editor.script_catalog,
         script_picker_open: editor.script_picker_open,
+        named_entities: if editor.script_picker_open {
+            editor::named_entities_by_name(world)
+        } else {
+            std::collections::BTreeMap::new()
+        },
     }
 }
 
