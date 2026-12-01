@@ -39,7 +39,8 @@ fn playing_shaped(
     manager.set_asset_base(assets.path());
     let song = write_shaped(assets, "playing", shape, looping, None);
     manager.play_song(&song).expect("the song loads");
-    (manager, Instant::now())
+    let start = super::virtual_clock_start(&manager);
+    (manager, start)
 }
 
 /// One binding more than [`sidecar`]'s: `action` on the melody, played by a sine preset.

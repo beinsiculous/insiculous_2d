@@ -15,13 +15,24 @@ mod loading;
 mod replace;
 mod telemetry;
 
+/// The virtual clock's recorded start instant for the active song.
+/// Reading `last_update` directly instead of taking a second `Instant::now()` keeps
+/// an initial `update_at(start)` at zero elapsed frames regardless of scheduling delay.
+fn virtual_clock_start(manager: &AudioManager) -> Instant {
+    match manager.songs.playback.as_ref().expect("a song is playing").output {
+        SongOutput::Virtual { last_update, .. } => last_update,
+        _ => panic!("disabled manager uses virtual output"),
+    }
+}
+
 /// A headless manager whose sidecar paths resolve in `assets`, playing its song `song`.
 fn playing(assets: &AssetDirectory) -> (AudioManager, Instant) {
     let mut manager = AudioManager::disabled();
     manager.set_asset_base(assets.path());
     let song = assets.write_song("song", &song_midi(true), &sidecar(None));
     manager.play_song(&song).expect("the song loads");
-    (manager, Instant::now())
+    let start = virtual_clock_start(&manager);
+    (manager, start)
 }
 
 fn snapshot(manager: &AudioManager) -> PositionSnapshot {
@@ -231,6 +242,11 @@ fn transport_a_full_queue_refuses_waits_and_is_sent_in_order_before_any_trigger(
     let assets = AssetDirectory::new();
     let (mut manager, start) = playing(&assets);
     manager.update_at(start);
+    assert_eq!(
+        snapshot(&manager).blocks_rendered,
+        0,
+        "updating at the pinned start instant renders no block and leaves Play queued"
+    );
     let mut refused = 0;
     for _ in 0..music_midi::COMMAND_QUEUE_CAPACITY {
         if manager.trigger("tone", keyboard()).is_err() {
