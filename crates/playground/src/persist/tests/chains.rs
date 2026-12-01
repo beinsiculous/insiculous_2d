@@ -489,4 +489,24 @@ fn test_save_status_walks_the_four_states_and_the_dirty_flag() {
     assert_eq!(chains.save_status(true).state, SaveState::Failed);
 }
 
+#[test]
+fn test_write_outside_project_root_reports_failed_never_saved() {
+    let memory = MemoryStore::new();
+    let mut chains = pong_chains(Arc::new(memory));
+    let outside_path = std::path::Path::new("/tmp/escape.scene.ron");
+
+    chains.on_vfs_write(outside_path, b"outside").unwrap();
+    let status = chains.save_status(false);
+    assert_eq!(status.state, SaveState::Failed);
+    assert!(status.reason.contains("/tmp/escape.scene.ron"), "{}", status.reason);
+    assert!(status.reason.contains("outside the open project"), "{}", status.reason);
+
+    write_project_file(&mut chains, "scenes/level.scene.ron", b"inside");
+    settle(&mut chains);
+    assert_eq!(chains.save_status(false).state, SaveState::Saved);
+
+    chains.on_vfs_write(outside_path, b"outside again").unwrap();
+    assert_eq!(chains.save_status(false).state, SaveState::Failed);
+}
+
 

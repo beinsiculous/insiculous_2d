@@ -66,6 +66,7 @@ impl Chains {
         let Some(relative_path) = self.project_relative_path(path, true) else {
             return Ok(());
         };
+        self.last_outside_path = None;
         let chain = self
             .chains
             .entry(relative_path.clone())
@@ -248,16 +249,19 @@ impl Chains {
                 Some(stripped.trim_start_matches('/').to_string())
             }
             _ => {
-                if announce_outside && self.logged_outside_paths.insert(path_string.to_string()) {
-                    log::warn!(
-                        "vfs write at '{}' outside project root '{}' ignored for persistence",
-                        path.display(),
-                        normalized_root
-                    );
-                    set_dom_banner(&format!(
-                        "{} is outside the open project and is not saved to this browser — save under the project, or export",
-                        path.display()
-                    ));
+                if announce_outside {
+                    self.last_outside_path = Some(path_string.to_string());
+                    if self.logged_outside_paths.insert(path_string.to_string()) {
+                        log::warn!(
+                            "vfs write at '{}' outside project root '{}' ignored for persistence",
+                            path.display(),
+                            normalized_root
+                        );
+                        set_dom_banner(&format!(
+                            "{} is outside the open project and is not saved to this browser — save under the project, or export",
+                            path.display()
+                        ));
+                    }
                 }
                 None
             }

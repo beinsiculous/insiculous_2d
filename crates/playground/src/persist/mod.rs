@@ -99,6 +99,7 @@ pub struct Chains {
     draining: bool,
     persist_pending: Option<Arc<AtomicBool>>,
     logged_outside_paths: HashSet<String>,
+    last_outside_path: Option<String>,
 }
 
 impl Chains {
@@ -124,6 +125,7 @@ impl Chains {
             draining: false,
             persist_pending,
             logged_outside_paths: HashSet::new(),
+            last_outside_path: None,
         }
     }
 
@@ -179,6 +181,12 @@ impl Chains {
             return SaveStatus {
                 state: SaveState::Failed,
                 reason: format!("stranded: {path}; press Save to retry"),
+            };
+        }
+        if let Some(path) = &self.last_outside_path {
+            return SaveStatus {
+                state: SaveState::Failed,
+                reason: format!("{path} is outside the open project"),
             };
         }
         if self.has_active() {
