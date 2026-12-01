@@ -57,7 +57,10 @@ impl SceneLoader {
         for layer in overrides {
             match Self::index_of_type(&result, &layer.component) {
                 Some(index) => result[index] = merge_override(&result[index], layer, entity)?,
-                None => result.push(layer.component.clone()),
+                None => {
+                    validate_appended_override(layer, entity)?;
+                    result.push(layer.component.clone());
+                }
             }
         }
         for component in inline {
@@ -149,6 +152,51 @@ fn merge_struct_fields(
     serde_json::from_value(merged).map_err(|error| component_error(entity, component, error))
 }
 
+fn known_dynamic_fields(component_type: &str, entity: &str) -> Result<Map<String, Value>, SceneLoadError> {
+    ecs::with_global_registry(|registry| registry.default_value(component_type))
+        .and_then(|default| default.as_object().cloned())
+        .ok_or_else(|| component_error(entity, component_type, "is not a registered component with fields"))
+}
+
+fn ensure_known_fields<'a>(
+    fields: impl IntoIterator<Item = &'a String>,
+    known: &Map<String, Value>,
+    entity: &str,
+    component: &str,
+) -> Result<(), SceneLoadError> {
+    for field in fields {
+        if !known.contains_key(field) {
+            return Err(component_error(entity, component, format!("has no field '{field}'")));
+        }
+    }
+    Ok(())
+}
+
+/// Validate named fields on an override that has no base component to merge into.
+fn validate_appended_override(layer: &OverrideData, entity: &str) -> Result<(), SceneLoadError> {
+    let Some(fields) = &layer.fields else {
+        return Ok(());
+    };
+    match &layer.component {
+        ComponentData::Dynamic { component_type, data } => {
+            let Some(override_object) = data.as_object() else {
+                return Err(component_error(entity, component_type, "Dynamic data must be an object"));
+            };
+            let known_fields = known_dynamic_fields(component_type, entity)?;
+            ensure_known_fields(override_object.keys(), &known_fields, entity, component_type)
+        }
+        _ => {
+            let component = SceneLoader::component_type_name(&layer.component);
+            let layer_value = serde_json::to_value(&layer.component)
+                .map_err(|error| component_error(entity, component, error))?;
+            let Some(known_fields) = layer_value.get(component).and_then(Value::as_object) else {
+                return Err(component_error(entity, component, "has no fields to merge"));
+            };
+            ensure_known_fields(fields, known_fields, entity, component)
+        }
+    }
+}
+
 /// `override_data`'s keys copied onto `base_data`, each one a field of the
 /// registered type's default value. Either payload may omit fields.
 fn merge_dynamic(
@@ -165,16 +213,11 @@ fn merge_dynamic(
             "Dynamic data must be an object on both the prefab and the override",
         ));
     };
-    let known_fields: Map<String, Value> =
-        ecs::with_global_registry(|registry| registry.default_value(component_type))
-            .and_then(|default| default.as_object().cloned())
-            .ok_or_else(|| component_error(entity, component_type, "is not a registered component with fields"))?;
+    let known_fields = known_dynamic_fields(component_type, entity)?;
+    ensure_known_fields(override_object.keys(), &known_fields, entity, component_type)?;
 
     let mut merged = base_object.clone();
     for (field, value) in override_object {
-        if !known_fields.contains_key(field) {
-            return Err(component_error(entity, component_type, format!("has no field '{field}'")));
-        }
         merged.insert(field.clone(), value.clone());
     }
     Ok(ComponentData::Dynamic { component_type: component_type.to_string(), data: Value::Object(merged) })

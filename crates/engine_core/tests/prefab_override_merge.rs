@@ -273,3 +273,22 @@ fn behavior_demo_prefab_instances_load_at_their_prefabs_scale_and_rotation() {
 
     assert_eq!(instance_transforms("behavior_demo.scene.ron"), expected);
 }
+
+#[test]
+fn an_appended_override_with_a_misspelled_field_fails_without_or_with_a_prefab() {
+    register_stats();
+    let parse = |body: &str| {
+        SceneLoader::parse(&format!(r#"SceneData(name: "Append", {body})"#)).expect("the scene parses")
+    };
+    let cases = [
+        (parse(r#"entities: [EntityData(name: Some("thing"), overrides: [Sprite(textur: "hero.png")])]"#), "Sprite", "textur"),
+        (scene_with("Transform2D(scale: (0.8, 0.4))", r#"Sprite(textur: "hero.png")"#), "Sprite", "textur"),
+        (parse(r#"entities: [EntityData(name: Some("thing"), overrides: [Dynamic(type: "OverrideMergeStats", data: {"livez": 1})])]"#), "OverrideMergeStats", "livez"),
+    ];
+    for (scene, component, field) in cases {
+        let error = load_error(&scene);
+        for expected in ["'thing'", component, field] {
+            assert!(error.contains(expected), "{expected} missing from: {error}");
+        }
+    }
+}
