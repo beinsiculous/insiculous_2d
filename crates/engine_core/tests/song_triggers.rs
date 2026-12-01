@@ -1,10 +1,12 @@
 //! The host's side of a song through `GameHarness`: the asset base the runner sets,
 //! scripts triggering bindings, and the frame tail ending the sources of entities that
 //! are gone. The harness's audio manager is the disabled one, so the song plays on its
-//! virtual clock, advanced by the wall time between frames.
+//! virtual clock, advanced deterministically via `step_at`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use common::clock::Instant;
 
 use ecs::blackboard::Blackboard;
 use ecs::script::{ScriptRef, ScriptValue, Scripts};
@@ -82,6 +84,7 @@ impl Game for Stage {
 struct Fixture {
     directory: TempDir,
     harness: GameHarness<Stage>,
+    now: Instant,
 }
 
 impl Fixture {
@@ -108,8 +111,11 @@ impl Fixture {
         write("scripts/ping_target.rhai", PING_TARGET);
         let config = GameConfig::new("Song triggers")
             .with_asset_base_path(directory.path().to_string_lossy().to_string());
-        let mut fixture = Self { directory, harness: GameHarness::new(Stage::default(), config) };
-        fixture.harness.step(FRAME, &[]);
+        let mut now = Instant::now();
+        let mut harness = GameHarness::new(Stage::default(), config);
+        harness.step_at(FRAME, &[], now);
+        now += Duration::from_secs_f32(FRAME);
+        let mut fixture = Self { directory, harness, now };
         fixture.play_song("first");
         fixture
     }
@@ -121,6 +127,7 @@ impl Fixture {
     fn play_song(&mut self, stem: &str) {
         let path = self.path(&format!("songs/{stem}.mid"));
         self.harness.audio_mut().play_song(path).expect("the song loads");
+        self.now = Instant::now();
     }
 
     fn spawn_plain(&mut self, name: &str) -> EntityId {
@@ -147,24 +154,29 @@ impl Fixture {
         board.set(PLAY_FLAG, ScriptValue::Bool(true));
     }
 
+    fn step(&mut self) {
+        self.now += Duration::from_secs_f32(FRAME);
+        self.harness.step_at(FRAME, &[], self.now);
+    }
+
     /// One frame whose scripts see the flag up.
     fn trigger_frame(&mut self) {
         self.raise_flag();
-        self.harness.step(FRAME, &[]);
+        self.step();
     }
 
     /// One frame in which the game, after its scripts, runs `hook`.
     fn frame_with(&mut self, hook: impl FnOnce(&mut GameContext) + 'static) {
         self.harness.game_mut().hook = Some(Box::new(hook));
-        self.harness.step(FRAME, &[]);
+        self.step();
     }
 
-    /// Frames with wall time between them, so the virtual clock renders blocks and the
-    /// conductor drains what was sent: a command waits at most one block for its drain.
+    /// Frames advancing the virtual clock so it renders blocks and the conductor
+    /// drains what was sent: a command waits at most one block for its drain.
     fn settle(&mut self) {
         for _ in 0..6 {
-            std::thread::sleep(Duration::from_millis(3));
-            self.harness.step(FRAME, &[]);
+            self.now += Duration::from_millis(10);
+            self.harness.step_at(FRAME, &[], self.now);
         }
     }
 
@@ -205,7 +217,7 @@ fn an_entity_destroyed_from_rust_has_its_source_ended_by_the_next_tail() {
     assert_eq!(fixture.conductor().live_sources, 1);
 
     fixture.harness.world_mut().remove_entity(&bat).ok();
-    fixture.harness.step(FRAME, &[]);
+    fixture.step();
     assert_eq!(fixture.source_of(bat), None);
     fixture.settle();
     assert_eq!(fixture.conductor().live_sources, 0);

@@ -179,11 +179,22 @@ impl<G: Game> GameHarness<G> {
     /// at once — the window loop's order, `init` included: a key before the
     /// first frame runs `init` first, there and here.
     pub fn step(&mut self, delta_time: f32, events: &[InputEvent]) {
+        self.step_at(delta_time, events, common::clock::Instant::now());
+    }
+
+    /// [`step`](Self::step) driving the audio manager's virtual clock at `now`
+    /// instead of reading the wall clock.
+    pub fn step_at(
+        &mut self,
+        delta_time: f32,
+        events: &[InputEvent],
+        now: common::clock::Instant,
+    ) {
         for event in events {
             self.runner.queue_input_event(event.clone());
             self.runner.dispatch_key_event(event, self.window_size);
         }
-        self.ui_commands = self.runner.step_frame(delta_time, self.window_size);
+        self.ui_commands = self.runner.step_frame_at(delta_time, self.window_size, now);
     }
 
     /// The UI draw commands the last [`step`](Self::step) produced, in the order

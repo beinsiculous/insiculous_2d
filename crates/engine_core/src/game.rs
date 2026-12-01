@@ -423,6 +423,17 @@ impl<G: Game> GameRunner<G> {
     /// harness calls it as its whole frame. The UI draw commands are returned,
     /// not stored: a runner field would borrow against `render_frame`.
     pub(crate) fn step_frame(&mut self, delta_time: f32, window_size: Vec2) -> Vec<DrawCommand> {
+        self.step_frame_at(delta_time, window_size, common::clock::Instant::now())
+    }
+
+    /// [`step_frame`](Self::step_frame) with an explicit audio clock instant `now`,
+    /// allowing deterministic headless tests to advance the virtual song clock without sleeping.
+    pub(crate) fn step_frame_at(
+        &mut self,
+        delta_time: f32,
+        window_size: Vec2,
+        now: common::clock::Instant,
+    ) -> Vec<DrawCommand> {
         // Flush events from previous frame before processing new input
         self.scene.world.flush_events();
 
@@ -438,7 +449,7 @@ impl<G: Game> GameRunner<G> {
         self.gamepad_backend.pump(&mut self.input);
         self.input.process_queued_events();
 
-        self.update_audio();
+        self.audio_manager.update_at(now);
 
         if let Some(ui_commands) = self.step_startup(delta_time, window_size) {
             return ui_commands;
@@ -448,11 +459,6 @@ impl<G: Game> GameRunner<G> {
         let ui_commands = self.update_ui_end();
         self.update_input_end();
         ui_commands
-    }
-
-    /// Update audio manager to clean up finished sounds
-    fn update_audio(&mut self) {
-        self.audio_manager.update();
     }
 
     /// Begin UI frame and process input
