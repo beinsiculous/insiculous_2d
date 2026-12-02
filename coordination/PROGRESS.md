@@ -872,3 +872,6 @@ Tracked `edit_buffer_untouched` across `WidgetPersistentState`, `UIContext::focu
 2026-12-02 — Editor Sprint 7, dock headers and float scrub overlays:
 - Raised dock headers to 28 UI points and kept clipped, shortened titles clear of the one-point inactive tab separator. The scene header now uses the same title layout (`beinsiculous/insiculous_2d#139`).
 - Verified the scope-aware scrub fix from Playground UX batch 10b still blocks presses under overlays. Added a regression test in which the floating overlay's own field scrubs and commits while the covered field stays unchanged (`beinsiculous/insiculous_2d#134`). A drag that starts in the open retains ownership across chrome, as settled in batch 10b.
+
+2026-12-02 — Scene saves reject runtime RGBA textures:
+- The shared serializer reports the sprite or tilemap that references `#rgba` before writing. Tests cover prefabs, overrides, nested entities and preserving the existing scene on a failed editor save (`beinsiculous/insiculous_2d#11`).
