@@ -440,6 +440,8 @@ mod scene_view_tests;
 #[cfg(test)]
 mod inspector_tests;
 #[cfg(test)]
+pub(crate) use inspector_tests::select_next_autoplay;
+#[cfg(test)]
 mod color_editor_tests;
 pub mod script_catalog;
 use inspector::render_inspector;

@@ -261,7 +261,7 @@ fn extract_sprite_animation(
             // Only a running animation names an autoplay clip: a paused one
             // must not come back playing. Frame position is runtime state and
             // is never written, so playback always restarts from the top.
-            autoplay: animation.playing.then(|| animation.current_clip.clone()).flatten(),
+            autoplay: animation.autoplay_clip().map(str::to_owned),
         }
     })
 }

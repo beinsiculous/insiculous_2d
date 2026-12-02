@@ -19,6 +19,10 @@ pub struct InspectorExtras<'a> {
     /// Display path for the selected entity's sprite texture, if resolvable
     /// (e.g. `"player.png"` or `"#white"`).
     pub texture_display: Option<String>,
+    /// Sidecar path resolved by the host for an animation linked to a sheet.
+    pub animation_sidecar_display: Option<String>,
+    /// Whether a clip state machine owns the selected entity's playback.
+    pub animation_driven_by_state_machine: bool,
     /// Field warnings raised this frame (a typed value outside its soft
     /// range) — the host surfaces them on the status bar, which the
     /// editor crate's widgets cannot see.

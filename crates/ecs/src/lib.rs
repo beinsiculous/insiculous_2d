@@ -39,6 +39,7 @@ pub mod hierarchy_system;
 pub mod resource;
 pub mod script;
 pub mod sound_emitter;
+mod sprite_animation;
 pub mod sprite_components;
 pub mod sprite_system;
 pub mod sprite_tiling;

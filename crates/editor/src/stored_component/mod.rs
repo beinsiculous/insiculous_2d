@@ -25,7 +25,7 @@ use crate::behavior_editor::edit_behavior;
 use crate::commands::{CommandHistory, RemoveComponentCommand};
 use crate::component_editors::{
     edit_collider, edit_entity_tag, edit_grid_backdrop, edit_name,
-    edit_rigid_body, edit_sound_emitter, edit_sprite, edit_sprite_tiling, edit_transform2d,
+    edit_rigid_body, edit_sound_emitter, edit_sprite, edit_sprite_animation, edit_sprite_tiling, edit_transform2d,
 };
 use crate::script_editor::edit_scripts;
 use crate::ui_component_editors::{edit_ui_button, edit_ui_label, edit_ui_panel};
@@ -38,6 +38,12 @@ use crate::{EditableInspector, InspectorFrame};
 /// undo-recorded writeback, `{ readonly }` renders the registry header with
 /// a remove button plus the serde-based read-only display.
 macro_rules! registry_edit_block {
+    (@command $ty:ty, $entity:expr, $old:expr, $new:expr, $hint:expr) => {
+        Box::new(crate::commands::SetComponentCommand::<$ty>::new($entity, $old, $new, $hint))
+    };
+    (@command $ty:ty, $entity:expr, $old:expr, $new:expr, $hint:expr, $command:ident) => {
+        Box::new(crate::commands::$command::new($entity, $old, $new, $hint))
+    };
     // Editable, NOT removable (builtin): the editor fn renders its own header.
     (@fixed $name:ident, $ty:ty, (edit $edit_fn:ident),
      $frame:ident, $world:ident, $entity:ident, $history:ident, $y:ident,
@@ -69,7 +75,7 @@ macro_rules! registry_edit_block {
         }
     };
     // Editable + removable: overlay the [X] at the header the editor fn drew.
-    (@removable $name:ident, $ty:ty, (edit $edit_fn:ident),
+    (@removable $name:ident, $ty:ty, (edit $edit_fn:ident $(=> $command:ident)?),
      $frame:ident, $world:ident, $entity:ident, $history:ident, $y:ident,
      $idx:ident, $removals:ident, $extras:ident) => {
         if let Some(value) = $world.get::<$ty>($entity).cloned() {
@@ -99,7 +105,7 @@ macro_rules! registry_edit_block {
                 $removals.push(ComponentKind::$name);
             }
             crate::component_editors::apply_component_edit($world, $entity, &value, edit, $history, |e, old, new, hint| {
-                Box::new(crate::commands::SetComponentCommand::<$ty>::new(e, old, new, hint))
+                registry_edit_block!(@command $ty, e, old, new, hint $(, $command)?)
             });
             $idx += 1;
         }
@@ -498,7 +504,7 @@ editor_component_registry! {
         Camera          => common::Camera : Core { readonly },
         Sprite          => Sprite : Rendering { edit edit_sprite },
         SpriteTiling    => SpriteTiling : Rendering { edit edit_sprite_tiling },
-        SpriteAnimation => SpriteAnimation : Rendering { readonly },
+        SpriteAnimation => SpriteAnimation : Rendering { edit edit_sprite_animation => SetSpriteAnimationCommand },
         ClipStateMachine => ClipStateMachine : Gameplay { readonly },
         Tilemap         => Tilemap : Rendering { readonly },
         GridBackdrop    => GridBackdrop : Rendering { edit edit_grid_backdrop },

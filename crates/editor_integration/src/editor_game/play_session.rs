@@ -183,9 +183,11 @@ impl<G: Game> EditorGame<G> {
             match paused_edits {
                 PausedEdits::Discard => snapshot.restore(world),
                 PausedEdits::Keep => {
-                    unapplied = self
-                        .command_history
-                        .rebase_session_entries(world, |restored| snapshot.restore(restored));
+                    let hot_reload = &self.hot_reload;
+                    unapplied = self.command_history.rebase_session_entries(world, |restored| {
+                        snapshot.restore(restored);
+                        hot_reload.prepare_session_sheet_animations(restored);
+                    });
                 }
             }
             log::info!("Stop: world restored from snapshot");
