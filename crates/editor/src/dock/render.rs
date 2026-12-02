@@ -12,6 +12,16 @@ pub(super) const MIN_TAB_WIDTH: f32 = 48.0;
 /// under a two-tab strip reads as belonging to whichever tab it happens to sit below.
 pub(super) const MAX_TAB_WIDTH: f32 = 4.0 * MIN_TAB_WIDTH;
 const TAB_LABEL_INSET: f32 = 6.0;
+const HEADER_SEPARATOR_HEIGHT: f32 = 1.0;
+
+fn draw_header_title(ui: &mut UIContext, theme: &EditorTheme, title: &str, bounds: Rect, inset: f32) {
+    let text_bounds = Rect { height: bounds.height - HEADER_SEPARATOR_HEIGHT, ..bounds };
+    let available_width = (bounds.width - 2.0 * inset).max(0.0);
+    let label = crate::ellipsize(title, available_width, |text| ui.measure_text_styled(text, theme.fonts.body).x);
+    ui.push_clip_rect(text_bounds);
+    ui.label_in_bounds_styled(&label, text_bounds, ui::TextAlign::Left, theme.text_primary, theme.fonts.body, inset);
+    ui.pop_clip_rect();
+}
 
 /// Shrink every tab in proportion to its slack above the minimum until the row fits;
 /// a row whose tabs are all at the minimum is left for the overflow button.
@@ -114,7 +124,7 @@ impl DockArea {
         if let Some(scene) = self.get_panel(PanelId::SCENE_VIEW) {
             let header = Rect::new(scene.bounds.x, scene.bounds.y, scene.bounds.width, HEADER_HEIGHT);
             ui.rect(header, theme.surface_2);
-            ui.label_in_bounds_styled(&scene.title, header, ui::TextAlign::Left, theme.text_primary, theme.fonts.body, 8.0);
+            draw_header_title(ui, theme, &scene.title, header, crate::layout::PADDING);
         }
         if let Some(id) = clicked_tab { ui.clear_text_focus(); self.reveal(id); }
         self.finish_tab_press_frame(ui, theme);
@@ -230,11 +240,13 @@ impl DockArea {
                 else if active { theme.surface_2 } else { theme.surface_1 };
             ui.rect(bounds, background);
             // The active tab joins the content; inactive tabs retain the bottom separator.
-            if !active { ui.rect(Rect::new(bounds.x, bounds.bottom() - 2.0, bounds.width, 2.0), theme.border_subtle); }
-            let label = crate::ellipsize(&panel.title, (bounds.width - 12.0).max(0.0), |text| ui.measure_text_styled(text, theme.fonts.body).x);
-            ui.push_clip_rect(bounds);
-            ui.label_in_bounds_styled(&label, bounds, ui::TextAlign::Left, theme.text_primary, theme.fonts.body, 6.0);
-            ui.pop_clip_rect();
+            if !active {
+                ui.rect(
+                    Rect::new(bounds.x, bounds.bottom() - HEADER_SEPARATOR_HEIGHT, bounds.width, HEADER_SEPARATOR_HEIGHT),
+                    theme.border_subtle,
+                );
+            }
+            draw_header_title(ui, theme, &panel.title, bounds, TAB_LABEL_INSET);
             ui.tooltip(bounds, if panel.hint.is_empty() { &panel.title } else { panel.hint });
             if self.focused_tab == Some(id) { ui.rect_border(bounds, theme.focus_ring, 2.0, 2.0); }
             if ui.mouse_right_just_pressed() && matches!(result.state, WidgetState::Hovered | WidgetState::Active) {
@@ -293,7 +305,9 @@ impl DockArea {
             }
             ui.tooltip(bounds, &panel.title);
         }
-        draw_chevron(ui, Rect::new(bounds.x + 4.0, bounds.bottom() - 20.0, 16.0, 16.0), true, theme);
+        let padding = (bounds.width - CHEVRON_SIZE) / 2.0;
+        let chevron = Rect::new(bounds.x + padding, bounds.bottom() - padding - CHEVRON_SIZE, CHEVRON_SIZE, CHEVRON_SIZE);
+        draw_chevron(ui, chevron, true, theme);
         if self.focused_tab.is_some_and(|tab| group.panels.contains(&tab)) { ui.rect_border(bounds, theme.focus_ring, 2.0, 2.0); }
         if ui.mouse_right_just_pressed() && matches!(result.state, WidgetState::Hovered | WidgetState::Active) {
             self.focused_tab = Some(id);

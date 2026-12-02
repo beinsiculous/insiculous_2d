@@ -257,6 +257,34 @@ fn test_float_suffix_renders_but_never_enters_the_buffer() {
 
 // ================== Blocking ==================
 
+#[test]
+fn test_a_floating_overlay_scrubs_its_own_field_without_editing_the_field_beneath_it() {
+    let mut ui = UIContext::new();
+    let mut input = input::InputHandler::new();
+    let fields = |ui: &mut UIContext| {
+        ui.begin_overlay_in(crate::UiLayer::Floating, BOUNDS);
+        let overlay_field = ui.float_input("overlay_field", 20.0, opts(), BOUNDS);
+        ui.end_overlay();
+        let covered_field = ui.float_input("covered_field", 5.0, opts(), BOUNDS);
+        (overlay_field, covered_field)
+    };
+
+    press_at(&mut ui, &mut input, BOUNDS.center(), fields);
+    let (overlay_field, covered_field) = move_to(
+        &mut ui,
+        &mut input,
+        BOUNDS.center() + Vec2::new(12.0, 0.0),
+        fields,
+    );
+    assert!(overlay_field.scrubbing && overlay_field.changed);
+    assert_eq!(overlay_field.value, 32.0);
+    assert!(!covered_field.scrubbing && !covered_field.changed);
+    assert_eq!(covered_field.value, 5.0);
+    let (overlay_field, covered_field) = release(&mut ui, &mut input, fields);
+    assert!(overlay_field.committed);
+    assert!(!covered_field.committed);
+}
+
 /// A press on a field under a modal popup is not a press on that field. The
 /// scrub reads raw mouse state rather than the interaction result, so it
 /// runs the blocking test itself: without that, dragging a popup's own
