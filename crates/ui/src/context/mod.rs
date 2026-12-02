@@ -79,10 +79,9 @@ pub struct UIContext {
     window_size: Vec2,
     /// Font manager for text rendering
     font_manager: FontManager,
-    /// Whether any text/float input committed an edit gesture this frame
-    /// (typed commit or scrub release) — hosts read it via
-    /// [`Self::take_edit_commit`] to place undo-merge boundaries.
-    edit_committed: bool,
+    /// Widgets that committed an edit gesture this frame (typed commit or
+    /// scrub release/cancel), keyed by widget ID and cleared each frame start.
+    edit_commits: Vec<WidgetId>,
     /// The one hover tooltip this frame may raise
     tooltip_state: TooltipState,
     /// The pointer shape this frame's widgets asked for
@@ -101,7 +100,7 @@ impl UIContext {
         Self {
             interaction: InteractionManager::new(),
             draw_list: DrawList::new(),
-            edit_committed: false,
+            edit_commits: Vec::new(),
             tooltip_state: TooltipState::default(),
             requested_cursor: CursorIcon::Default,
             theme: Theme::default(),
@@ -142,6 +141,7 @@ impl UIContext {
     pub fn begin_frame(&mut self, input: &InputHandler, window_size: Vec2) {
         self.interaction.begin_frame(input);
         self.draw_list.clear();
+        self.edit_commits.clear();
         self.window_size = window_size;
         // A pointer shape is what this frame's widgets see under the pointer,
         // so it is re-asked every frame rather than sticky.
@@ -153,6 +153,7 @@ impl UIContext {
     pub fn begin_frame_dt(&mut self, input: &InputHandler, window_size: Vec2, dt: f32) {
         self.interaction.begin_frame_dt(input, dt);
         self.draw_list.clear();
+        self.edit_commits.clear();
         self.window_size = window_size;
         self.requested_cursor = CursorIcon::Default;
     }
@@ -276,18 +277,58 @@ impl UIContext {
         self.interaction.is_focused(id.into())
     }
 
-    /// Whether any text/float input committed an edit gesture this frame
-    /// (typed commit or scrub release), consuming the flag. Hosts call this
-    /// once at the end of their edit pass to place an undo-merge boundary,
-    /// so two separate edit gestures on the same field become two undo
-    /// entries instead of merging forever.
-    pub fn take_edit_commit(&mut self) -> bool {
-        std::mem::take(&mut self.edit_committed)
+    /// Whether the given widget currently holds an active drag-scrub gesture.
+    pub fn is_scrubbing(&self, id: impl Into<WidgetId>) -> bool {
+        self.interaction.is_scrubbing(id.into())
     }
 
-    /// Mark that an input widget committed an edit gesture this frame.
-    pub(crate) fn note_edit_commit(&mut self) {
-        self.edit_committed = true;
+    /// Cancel every stored scrub gesture across widgets so a document or
+    /// selection switch cannot resume an older target's drag under the same ID.
+    pub fn cancel_active_scrubs(&mut self) {
+        self.interaction.cancel_active_scrubs();
+    }
+
+    /// Cancel an active scrub on Escape for `id` even if its row was not
+    /// drawn this frame, recording the commit boundary and returning its start value.
+    pub fn cancel_scrub_on_escape(&mut self, id: impl Into<WidgetId>) -> Option<f32> {
+        let id = id.into();
+        let start_value = self.interaction.cancel_scrub_on_escape(id)?;
+        self.note_edit_commit(id);
+        Some(start_value)
+    }
+
+    /// Widget IDs recorded as committing an edit gesture so far this frame.
+    pub fn edit_commits(&self) -> &[WidgetId] {
+        &self.edit_commits
+    }
+
+    /// Consume and return whether `id` committed an edit gesture this frame.
+    pub fn take_edit_commit_for(&mut self, id: impl Into<WidgetId>) -> bool {
+        let id = id.into();
+        if let Some(index) = self.edit_commits.iter().position(|entry| *entry == id) {
+            self.edit_commits.remove(index);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Consume any edit commits recorded at or after `start_index`, returning
+    /// whether any existed while preserving earlier commits from other hosts.
+    pub fn take_edit_commits_since(&mut self, start_index: usize) -> bool {
+        if start_index < self.edit_commits.len() {
+            self.edit_commits.truncate(start_index);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Mark that widget `id` committed an edit gesture this frame.
+    pub(crate) fn note_edit_commit(&mut self, id: WidgetId) {
+        if !self.edit_commits.contains(&id) {
+            self.edit_commits.push(id);
+        }
     }
 
     /// Drop keyboard focus from whatever text input holds it. A modal

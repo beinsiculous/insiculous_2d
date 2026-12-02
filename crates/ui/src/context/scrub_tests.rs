@@ -64,7 +64,7 @@ fn test_float_scrub_arms_past_the_threshold_scrubs_from_the_press_value_and_comm
     let r = release(&mut ui, &mut input, field(35.0, opts()));
     assert!(r.committed && !r.scrubbing, "release seals the gesture (undo-merge boundary)");
     assert!(!ui.wants_keyboard(), "a scrub must not focus the field");
-    assert!(ui.take_edit_commit(), "the commit flag reaches the host");
+    assert!(ui.take_edit_commit_for("scrub_field"), "the commit flag reaches the host");
 
     // A second gesture on the same id re-seeds from ITS press value (a
     // stale press_x/start_value from the last gesture — possibly another
@@ -480,4 +480,72 @@ fn test_undrawn_float_scrub_clears_at_end_frame_on_focus_loss() {
     let clicked = release(&mut ui, &mut input, field(20.0, opts()));
     assert!(!clicked.committed);
     assert!(ui.is_focused("scrub_field"));
+}
+
+#[test]
+fn test_is_scrubbing_tracks_active_scrub_across_undrawn_frames_and_clears_on_release() {
+    let mut ui = UIContext::new();
+    let mut input = input::InputHandler::new();
+
+    press(&mut ui, &mut input, 5.0);
+    assert!(!ui.is_scrubbing("scrub_field"), "armed sub-threshold press is not yet scrubbing");
+
+    let active = drag(&mut ui, &mut input, 5.0, 15.0);
+    assert!(active.scrubbing);
+    assert_eq!(active.value, 20.0);
+    assert!(ui.is_scrubbing("scrub_field"));
+
+    // Undrawn frame while left button stays held keeps ScrubState and is_scrubbing live.
+    crate::test_support::move_to(&mut ui, &mut input, BOUNDS.center() + Vec2::new(25.0, 0.0), |_| {});
+    assert!(ui.is_scrubbing("scrub_field"));
+
+    // Reappearing while held resumes scrubbing from the original start_value (5.0 + 30.0 = 35.0).
+    let resumed = drag(&mut ui, &mut input, 20.0, 30.0);
+    assert!(resumed.scrubbing);
+    assert_eq!(resumed.value, 35.0);
+
+    // Releasing on a drawn frame drops is_scrubbing.
+    let done = release(&mut ui, &mut input, field(35.0, opts()));
+    assert!(done.committed);
+    assert!(!ui.is_scrubbing("scrub_field"));
+
+    // Releasing while the row is undrawn garbage-collects ScrubState and stops scrubbing.
+    press(&mut ui, &mut input, 10.0);
+    assert!(drag(&mut ui, &mut input, 10.0, 12.0).scrubbing);
+    assert!(ui.is_scrubbing("scrub_field"));
+    release(&mut ui, &mut input, |_| {});
+    assert!(!ui.is_scrubbing("scrub_field"));
+}
+
+#[test]
+fn test_cancel_active_scrubs_and_offscreen_escape_prevent_scrub_resume() {
+    let mut ui = UIContext::new();
+    let mut input = input::InputHandler::new();
+
+    // cancel_active_scrubs clears an off-screen retained scrub before another target draws.
+    press(&mut ui, &mut input, 5.0);
+    assert!(drag(&mut ui, &mut input, 5.0, 15.0).scrubbing);
+    crate::test_support::move_to(&mut ui, &mut input, BOUNDS.center() + Vec2::new(20.0, 0.0), |_| {});
+    assert!(ui.is_scrubbing("scrub_field"));
+    ui.cancel_active_scrubs();
+    assert!(!ui.is_scrubbing("scrub_field"));
+    let new_target = drag(&mut ui, &mut input, 9.0, 25.0);
+    assert!(!new_target.scrubbing && !new_target.changed);
+    crate::test_support::release_mouse(&mut input);
+
+    // Off-screen Escape cancels and returns start_value, sets commit, and blocks resume.
+    press(&mut ui, &mut input, 5.0);
+    assert_eq!(drag(&mut ui, &mut input, 5.0, 15.0).value, 20.0);
+    crate::test_support::next_frame(&mut input);
+    input.keyboard_mut().handle_key_press(KeyCode::Escape);
+    let restored = crate::test_support::frame(&mut ui, &input, |ui| {
+        assert!(!ui.is_scrubbing("scrub_field"));
+        ui.cancel_scrub_on_escape("scrub_field")
+    });
+    assert_eq!(restored, Some(5.0));
+    assert!(ui.take_edit_commit_for("scrub_field"));
+
+    input.keyboard_mut().handle_key_release(KeyCode::Escape);
+    let after_escape = drag(&mut ui, &mut input, 5.0, 30.0);
+    assert!(!after_escape.scrubbing && !after_escape.changed);
 }

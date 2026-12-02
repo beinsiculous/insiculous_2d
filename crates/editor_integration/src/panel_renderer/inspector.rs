@@ -60,6 +60,7 @@ pub(super) fn render_inspector(
         editor.inspector_scroll = Default::default();
         editor.inspector_scroll_entity = Some(entity_id);
         editor.inspector_state.close_color_editor();
+        ui.cancel_active_scrubs();
     }
 
     // Panel scroll: offset the whole walk; content height is
@@ -185,17 +186,17 @@ fn build_inspector_extras<'a>(
 /// Seal undo merge on commit, check for name ambiguity, and publish warnings.
 fn warn_after_edit(
     editor: &mut EditorContext,
-    ui: &mut UIContext,
     world: &World,
     command_history: &mut CommandHistory,
     entity_id: ecs::EntityId,
     name_before: Option<String>,
+    committed: bool,
     mut warnings: Vec<String>,
 ) {
     // Gesture boundary: an edit committed this frame (typed commit or scrub
     // release) seals the top undo entry, so the NEXT gesture on the same
     // field becomes its own undo step instead of merging forever.
-    if ui.take_edit_commit() {
+    if committed {
         command_history.break_merge();
     }
 
@@ -255,6 +256,7 @@ fn render_inspector_rows(
     // remove buttons, read-only fallbacks) is generated from the editor's
     // component registry — adding a component to the registry is all it
     // takes to appear here.
+    let commit_mark = ui.edit_commits().len();
     let mut frame = InspectorFrame {
         ui,
         inspect_style: &inspect_style,
@@ -281,6 +283,11 @@ fn render_inspector_rows(
     drop(extras);
     editor.script_picker_open = script_picker_open;
 
+    let row_committed = ui.take_edit_commits_since(commit_mark);
+    let color_editor_committed = (0..=4).fold(false, |any, channel| {
+        ui.take_edit_commit_for(editor::color_editor_channel_id(channel)) || any
+    });
+
     if let Some(target_y) = target_y {
         let target_offset =
             target_y + layout.scroll_offset - (layout.bounds.y + layout::PADDING);
@@ -298,11 +305,11 @@ fn render_inspector_rows(
 
     warn_after_edit(
         editor,
-        ui,
         world,
         command_history,
         entity_id,
         name_before,
+        row_committed || color_editor_committed,
         warnings,
     );
 

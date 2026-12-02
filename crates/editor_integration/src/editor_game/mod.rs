@@ -76,6 +76,9 @@ struct EditorGame<G: Game> {
     /// Bumped each time the song is created, opened or closed, so the Conductor panel's state
     /// resets instead of pointing into a song that is gone.
     pub(super) song_generation: u64,
+    /// Last `song_generation` seen before panel rendering, used to clear retained
+    /// off-screen scrubs when the active song changes.
+    pub(super) scrub_song_generation: u64,
     /// The song preview and the session's music: intents drained once a frame.
     pub(super) song_preview: song_preview::SongPreview,
     /// What the game's `init` asked the audio for, asked again by a session with no song in
@@ -161,6 +164,7 @@ impl<G: Game> EditorGame<G> {
             command_history: editor::CommandHistory::new(),
             song: None,
             song_generation: 0,
+            scrub_song_generation: 0,
             song_preview: song_preview::SongPreview::default(),
             init_music: init_music::InitMusic::None,
             slot_song: None,
@@ -292,6 +296,8 @@ mod asset_browser_keys_tests;
 mod camera_follow_tests;
 #[cfg(test)]
 mod conductor_keys_tests;
+#[cfg(test)]
+mod conductor_scrub_tests;
 #[cfg(test)]
 mod console_tests;
 #[cfg(test)]
