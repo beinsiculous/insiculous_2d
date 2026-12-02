@@ -873,6 +873,8 @@ Tracked `edit_buffer_untouched` across `WidgetPersistentState`, `UIContext::focu
 - Raised dock headers to 28 UI points and kept clipped, shortened titles clear of the one-point inactive tab separator. The scene header now uses the same title layout (`beinsiculous/insiculous_2d#139`).
 - Verified the scope-aware scrub fix from Playground UX batch 10b still blocks presses under overlays. Added a regression test in which the floating overlay's own field scrubs and commits while the covered field stays unchanged (`beinsiculous/insiculous_2d#134`). A drag that starts in the open retains ownership across chrome, as settled in batch 10b.
 
+2026-12-02 — Verify pinned sprites when building web bundles:
+- The build script checks each pinned game's or playground project's sprites before compilation and checks the packaged bytes again before site sync. Site sync requires the art checkout for pinned projects. Local standalone builds can use the shipped copies (`beinsiculous/insiculous_2d#68`).
 ## 2026-12-02 — Retire the Junie mirror
 
 Retired the entire unmaintained `.junie/` tree by Jesse's ruling on

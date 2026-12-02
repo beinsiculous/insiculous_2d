@@ -97,3 +97,9 @@ playground project are checked by hand before a change to them lands:
 scripts/check_project_layout.sh examples
 scripts/check_project_layout.sh crates/playground/assets/projects/pong
 ```
+
+`scripts/build_wasm.sh` checks pinned sprites against `deion_assets` before
+compilation and again after copying them into the bundle. This covers games,
+editor bundles, and bundled playground projects. A local build outside the
+working set warns and uses the checked-in copies. Syncing a pinned bundle
+to the site requires the art checkout.
