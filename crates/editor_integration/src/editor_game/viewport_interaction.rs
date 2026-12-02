@@ -1,6 +1,6 @@
 use glam::Vec2;
 
-use ecs::{GlobalTransform2D, Pair, World};
+use ecs::{GlobalTransform2D, Sprite, UiButton, UiLabel, UiPanel, World};
 use editor::PickableEntity;
 use engine_core::Game;
 use input::InputHandler;
@@ -34,7 +34,9 @@ impl<G: Game> EditorGame<G> {
             if let Some((editor::DragPayload::Texture { handle, path }, drop_pos)) =
                 self.editor.drag_drop.take_drop_in(scene_bounds)
             {
-                self.handle_viewport_texture_drop(world, pickables, handle, &path, drop_pos);
+                self.handle_viewport_texture_drop(
+                    world, pickables, handle, &path, drop_pos, ui.pixels_per_point(),
+                );
                 return;
             }
         }
@@ -110,14 +112,17 @@ impl<G: Game> EditorGame<G> {
         &mut self,
         input_result: &editor::ViewportInputResult,
         pickables: &[PickableEntity],
+        pixels_per_point: f32,
     ) {
         if !input_result.clicked {
             return;
         }
         self.editor.close_add_component_popup();
-        let pick_result = self.editor.picker.pick_at_screen_pos(
+        self.editor.picker.reset_cycle_if_primary_changed(self.editor.selection.primary());
+        let pick_result = self.editor.picker.pick_at_scaled_screen_pos(
             &self.editor.viewport,
             input_result.click_position,
+            pixels_per_point,
             pickables,
         );
 
@@ -132,6 +137,7 @@ impl<G: Game> EditorGame<G> {
         } else if !input_result.shift_held && !input_result.ctrl_held {
             self.editor.selection.clear();
         }
+        self.editor.picker.note_click_selection(self.editor.selection.primary());
     }
 
     fn handle_marquee(
@@ -204,7 +210,7 @@ impl<G: Game> EditorGame<G> {
             ui.wants_keyboard(),
             modifiers.ctrl,
         );
-        self.handle_click_pick(&input_result, pickables);
+        self.handle_click_pick(&input_result, pickables, ui.pixels_per_point());
         self.handle_marquee(ui, &input_result, pickables);
     }
 
@@ -252,6 +258,7 @@ impl<G: Game> EditorGame<G> {
         if !start.is_finite() || !end.is_finite() {
             return;
         }
+        self.editor.picker.reset_cycle();
         let pick_result = self.editor.picker.pick_in_screen_rect(
             &self.editor.viewport,
             start,
@@ -286,12 +293,12 @@ impl<G: Game> EditorGame<G> {
         handle: u32,
         path: &str,
         drop_pos: Vec2,
+        pixels_per_point: f32,
     ) {
         let hit = self
             .editor
             .picker
-            .pick_at_screen_pos(&self.editor.viewport, drop_pos, pickables)
-            .topmost();
+            .sprite_at_screen_pos(&self.editor.viewport, drop_pos, pixels_per_point, pickables);
 
         match hit {
             Some(entity) => {
@@ -330,26 +337,35 @@ pub(crate) fn chrome_owns_mouse(ui: &ui::UIContext) -> bool {
     ui.is_input_blocked_at(ui.mouse_pos()) || ui.wants_mouse()
 }
 
-/// Build the list of pickable entities from the world.
-///
-/// Queries for entities that have both `GlobalTransform2D` and `Sprite` components,
-/// which are required for viewport picking (position + visual size).
-pub(crate) fn build_pickable_entities(world: &World) -> Vec<PickableEntity> {
-    let entities = world.query_entities::<Pair<GlobalTransform2D, ecs::sprite_components::Sprite>>();
-    entities
-        .into_iter()
-        .filter_map(|entity_id| {
-            let global_t = world.get::<GlobalTransform2D>(entity_id)?;
-            let sprite = world.get::<ecs::sprite_components::Sprite>(entity_id)?;
-            // Visual size must match the render path (engine_core game.rs):
-            // sprites draw at scale * sprite.scale * RENDER_UNIT pixels.
-            let size = sprite.scale * global_t.scale * engine_core::RENDER_UNIT;
-            Some(PickableEntity::new(
-                entity_id,
-                global_t.position,
-                size,
-                sprite.depth,
-            ))
+/// Gather one location per entity for viewport editing.
+pub(crate) fn build_pickable_entities(world: &World, pixels_per_point: f32) -> Vec<PickableEntity> {
+    world.entity_ids()
+        .filter_map(|entity| {
+            if let Some(transform) = world.get::<GlobalTransform2D>(entity) {
+                return Some(match world.get::<Sprite>(entity) {
+                    Some(sprite) => {
+                        let center = engine_core::sprite_draw_position(
+                            transform.position, transform.rotation, sprite.offset,
+                        );
+                        let size = sprite.scale * transform.scale * engine_core::RENDER_UNIT;
+                        PickableEntity::new(entity, center, size, sprite.depth)
+                            .with_rotation(transform.rotation)
+                    }
+                    None => PickableEntity::origin_handle(entity, transform.position),
+                });
+            }
+
+            let handle = |anchor, offset_pixels: Vec2| {
+                PickableEntity::hud_handle(entity, anchor, offset_pixels / pixels_per_point)
+            };
+            if let Some(label) = world.get::<UiLabel>(entity).filter(|label| label.visible) {
+                Some(handle(label.anchor, label.offset))
+            } else if let Some(button) = world.get::<UiButton>(entity).filter(|button| button.visible) {
+                Some(handle(button.anchor, button.offset))
+            } else {
+                world.get::<UiPanel>(entity).filter(|panel| panel.visible)
+                    .map(|panel| handle(panel.anchor, panel.offset))
+            }
         })
         .collect()
 }

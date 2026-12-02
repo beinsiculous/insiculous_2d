@@ -73,9 +73,9 @@ impl DragDropState {
                 if mouse_just_released {
                     DragState::Dropped { payload, pos: mouse_pos }
                 } else if !mouse_down {
-                    // Release happened while we weren't looking (e.g. focus
-                    // loss) — treat like a drop at the current position
-                    DragState::Dropped { payload, pos: mouse_pos }
+                    // Hold dropped without an ordinary release edge (e.g.
+                    // focus loss): cancel the drag instead of firing a drop.
+                    DragState::Idle
                 } else {
                     DragState::Dragging { payload }
                 }
@@ -83,6 +83,11 @@ impl DragDropState {
             // A drop no target consumed last frame expires
             DragState::Dropped { .. } => DragState::Idle,
         };
+    }
+
+    /// Cancel any armed, dragging, or pending-drop payload immediately.
+    pub fn cancel(&mut self) {
+        self.state = DragState::Idle;
     }
 
     /// Arm a drag from a source widget on mouse press. Ignored unless idle.
@@ -205,5 +210,33 @@ mod tests {
             dd.take_drop_in(ANYWHERE),
             Some((payload, Vec2::new(50.0, 50.0)))
         );
+    }
+
+    #[test]
+    fn test_missing_release_edge_or_explicit_cancel_drops_drag_without_firing_drop() {
+        let mut dd = DragDropState::new();
+        dd.arm(texture_payload(), Vec2::new(100.0, 100.0));
+        dd.begin_frame(Vec2::new(150.0, 150.0), true, false);
+        assert_eq!(dd.dragging_payload(), Some(&texture_payload()));
+
+        // Hold cleared without mouse_just_released (focus loss): must cancel, not drop.
+        dd.begin_frame(Vec2::new(200.0, 200.0), false, false);
+        assert_eq!(dd.dragging_payload(), None);
+        assert!(!dd.suppresses_click());
+        assert_eq!(dd.take_drop_in(ANYWHERE), None);
+
+        // Explicit cancel clears both armed and active drag states.
+        dd.arm(texture_payload(), Vec2::new(10.0, 10.0));
+        dd.cancel();
+        assert!(!dd.suppresses_click());
+        dd.begin_frame(Vec2::new(50.0, 50.0), true, false);
+        assert_eq!(dd.dragging_payload(), None);
+
+        dd.arm(texture_payload(), Vec2::new(10.0, 10.0));
+        dd.begin_frame(Vec2::new(50.0, 50.0), true, false);
+        assert_eq!(dd.dragging_payload(), Some(&texture_payload()));
+        dd.cancel();
+        assert_eq!(dd.dragging_payload(), None);
+        assert_eq!(dd.take_drop_in(ANYWHERE), None);
     }
 }

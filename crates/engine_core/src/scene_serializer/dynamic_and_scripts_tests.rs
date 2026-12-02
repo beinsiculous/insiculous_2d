@@ -378,3 +378,58 @@ fn every_table_row_extracts_its_own_variant_and_no_two_rows_share_one() {
     }
     assert_eq!(wire_names.len(), rows.len());
 }
+
+#[test]
+fn unset_entity_param_round_trips_as_unset_and_keeps_suppressing_header_default() {
+    let mut world = World::new();
+    let owner = world.create_entity();
+    world.add_component(&owner, Name::new("runner")).ok();
+    let mut params = BTreeMap::new();
+    params.insert("target".into(), ScriptValue::Entity(ScriptValue::unset_entity()));
+    world
+        .add_component(
+            &owner,
+            Scripts(vec![ScriptRef {
+                script_id: "probe".into(),
+                source_path: "scripts/probe.rhai".into(),
+                params,
+            }]),
+        )
+        .ok();
+
+    let (mut loaded, instance) = roundtrip(&world);
+    assert!(instance.load_warnings.is_empty(), "unset entity must load without warnings: {:?}", instance.load_warnings);
+    let reloaded_owner = instance.named_entities["runner"];
+    let reloaded_scripts = loaded.get::<Scripts>(reloaded_owner).expect("Scripts survived");
+    assert_eq!(
+        reloaded_scripts.0[0].params.get("target"),
+        Some(&ScriptValue::Entity(ScriptValue::unset_entity()))
+    );
+
+    #[cfg(feature = "physics")]
+    {
+        let temp_dir = tempfile::tempdir().expect("tempdir");
+        let scripts_dir = temp_dir.path().join("scripts");
+        std::fs::create_dir_all(&scripts_dir).expect("create scripts dir");
+        std::fs::write(
+            scripts_dir.join("probe.rhai"),
+            "// @param target: entity = \"Ghost\"\nfn update(me, view, params, cmd, dt) { if params.target == \"\" { cmd.set_position(me, vec2(42.0, 0.0)); } }\n",
+        )
+        .expect("write script");
+
+        loaded
+            .add_component(&reloaded_owner, Transform2D::new(Vec2::ZERO))
+            .ok();
+        let ghost = loaded.create_entity();
+        loaded.add_component(&ghost, Name::new("Ghost")).ok();
+
+        let mut runner = crate::scripting::ScriptRunner::new();
+        runner.reset(&mut loaded, temp_dir.path().to_str().unwrap());
+        let input = input::InputHandler::new();
+        let players = input::InputSettings::default_two_player();
+        runner.update(&mut loaded, &input, &players, 1.0 / 60.0, &[], None);
+
+        let pos = loaded.get::<Transform2D>(reloaded_owner).unwrap().position;
+        assert_eq!(pos.x, 42.0, "unset target must remain empty string instead of reverting to Ghost");
+    }
+}

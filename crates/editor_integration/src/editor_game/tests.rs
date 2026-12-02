@@ -259,3 +259,256 @@ fn test_lie_detector_fires_once_at_frame_60_and_stays_silent_when_runner_ran() {
         "lie detector must stay silent when runner ran"
     );
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ProbeFrame {
+    action1_just_activated: bool,
+    action1_active: bool,
+    move_up_active: bool,
+    ui_mouse_just_pressed: bool,
+    right_just_pressed: bool,
+}
+
+#[derive(Default)]
+struct ActionProbeGame {
+    frames: Vec<ProbeFrame>,
+    widget_bounds: Option<ui::Rect>,
+}
+
+impl engine_core::Game for ActionProbeGame {
+    fn update(&mut self, ctx: &mut engine_core::contexts::GameContext) {
+        if let Some(bounds) = self.widget_bounds {
+            ctx.ui.button("game_widget", "Hold", bounds);
+        }
+        self.frames.push(ProbeFrame {
+            action1_just_activated: ctx.players.just_activated(
+                input::PlayerId::P1,
+                input::GameAction::Action1,
+                ctx.input,
+            ),
+            action1_active: ctx.players.is_active(
+                input::PlayerId::P1,
+                input::GameAction::Action1,
+                ctx.input,
+            ),
+            move_up_active: ctx.players.is_active(
+                input::PlayerId::P1,
+                input::GameAction::MoveUp,
+                ctx.input,
+            ),
+            ui_mouse_just_pressed: ctx.ui.mouse_just_pressed(),
+            right_just_pressed: ctx
+                .input
+                .is_mouse_button_just_pressed(input::prelude::MouseButton::Right),
+        });
+    }
+}
+
+fn playing_probe_harness() -> engine_core::test_support::GameHarness<super::EditorGame<ActionProbeGame>> {
+    static PROBE_SLOT_COUNTER: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
+    let slot_id = PROBE_SLOT_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut editor = super::EditorGame::new(ActionProbeGame::default());
+    editor.prefs_slot = std::env::temp_dir()
+        .join(format!("insiculous_probe_prefs_{}_{slot_id}.json", std::process::id()));
+
+    let mut harness = engine_core::test_support::GameHarness::new(
+        editor,
+        engine_core::GameConfig { width: 1600, height: 1000, ..Default::default() },
+    );
+    harness.step(1.0 / 60.0, &[]);
+    harness.context(|editor, context| super::test_support::press_play(editor, context.world));
+    harness.step(1.0 / 60.0, &[]);
+    harness.game_mut().inner.frames.clear();
+    harness
+}
+
+fn stop_button_center(editor: &super::EditorGame<ActionProbeGame>) -> Vec2 {
+    let controls = &editor.editor.play_controls;
+    let chrome = controls.chrome_bounds(editor::EditorPlayState::Playing);
+    Vec2::new(
+        controls.position.x + controls.content_width(editor::EditorPlayState::Playing) * 0.5,
+        chrome.y + chrome.height * 0.5,
+    ) * editor.resolved_ui_scale
+}
+
+#[test]
+fn test_toolbar_stop_press_while_playing_never_reaches_game_action_and_release_stops() {
+    use input::{InputEvent, prelude::{KeyCode, MouseButton}};
+
+    let mut harness = playing_probe_harness();
+    let stop_pos = stop_button_center(harness.game());
+
+    harness.step(
+        1.0 / 60.0,
+        &[
+            InputEvent::MouseMoved(stop_pos.x, stop_pos.y),
+            InputEvent::MouseButtonPressed(MouseButton::Left),
+            InputEvent::KeyPressed(KeyCode::KeyW),
+        ],
+    );
+    assert_eq!(
+        harness.game().inner.frames.last().copied(),
+        Some(ProbeFrame {
+            action1_just_activated: false,
+            action1_active: false,
+            move_up_active: true,
+            ui_mouse_just_pressed: false,
+            right_just_pressed: false,
+        }),
+        "toolbar press must mask both Action1 and UIContext mouse state, while keyboard MoveUp still reaches the game"
+    );
+
+    harness.step(
+        1.0 / 60.0,
+        &[
+            InputEvent::MouseButtonReleased(MouseButton::Left),
+            InputEvent::KeyReleased(KeyCode::KeyW),
+        ],
+    );
+    assert!(
+        harness.game().editor.is_editing(),
+        "releasing on Stop returns the editor to Editing"
+    );
+    assert!(
+        harness
+            .game()
+            .inner
+            .frames
+            .iter()
+            .all(|frame| !frame.action1_just_activated && !frame.ui_mouse_just_pressed),
+        "neither Action1 nor UIContext mouse press may fire during the toolbar Stop click"
+    );
+}
+
+#[test]
+fn test_chrome_mouse_gesture_stays_masked_when_dragged_into_scene_view_until_release() {
+    use input::{InputEvent, prelude::MouseButton};
+
+    let mut harness = playing_probe_harness();
+    let stop_pos = stop_button_center(harness.game());
+    let scene_center = harness
+        .game()
+        .editor
+        .scene_view_bounds()
+        .expect("scene view bounds exist")
+        .center()
+        * harness.game().resolved_ui_scale;
+
+    harness.step(
+        1.0 / 60.0,
+        &[
+            InputEvent::MouseMoved(stop_pos.x, stop_pos.y),
+            InputEvent::MouseButtonPressed(MouseButton::Left),
+        ],
+    );
+    assert!(!harness.game().inner.frames.last().unwrap().action1_active);
+
+    // Dragging the held button from chrome into the scene view remains masked.
+    harness.step(1.0 / 60.0, &[InputEvent::MouseMoved(scene_center.x, scene_center.y)]);
+    assert!(!harness.game().inner.frames.last().unwrap().action1_active);
+
+    // Releasing inside the scene view completes the chrome gesture without leaking Action1.
+    harness.step(1.0 / 60.0, &[InputEvent::MouseButtonReleased(MouseButton::Left)]);
+    assert!(!harness.game().inner.frames.last().unwrap().action1_active);
+
+    // A fresh press inside the scene view reaches the game normally.
+    harness.step(1.0 / 60.0, &[InputEvent::MouseButtonPressed(MouseButton::Left)]);
+    let fresh = harness.game().inner.frames.last().copied().unwrap();
+    assert!(fresh.action1_just_activated && fresh.action1_active && fresh.ui_mouse_just_pressed);
+}
+
+#[test]
+fn test_active_game_widget_does_not_mask_second_mouse_button_press() {
+    use input::{InputEvent, prelude::MouseButton};
+
+    let mut harness = playing_probe_harness();
+    let scene_bounds = harness
+        .game()
+        .editor
+        .scene_view_bounds()
+        .expect("scene view bounds exist");
+    let center = scene_bounds.center() * harness.game().resolved_ui_scale;
+    harness.game_mut().inner.widget_bounds = Some(ui::Rect::new(
+        center.x - 40.0,
+        center.y - 15.0,
+        80.0,
+        30.0,
+    ));
+
+    // Hold Left on the game's immediate-mode widget inside the scene view so `ui.wants_mouse()` is true.
+    harness.step(
+        1.0 / 60.0,
+        &[
+            InputEvent::MouseMoved(center.x, center.y),
+            InputEvent::MouseButtonPressed(MouseButton::Left),
+        ],
+    );
+    assert!(harness.game().inner.frames.last().unwrap().action1_active);
+
+    // Pressing a second mouse button while the game widget is active must not be masked as chrome.
+    harness.step(1.0 / 60.0, &[InputEvent::MouseButtonPressed(MouseButton::Right)]);
+    let second_button = harness.game().inner.frames.last().copied().unwrap();
+    assert!(
+        second_button.right_just_pressed && second_button.action1_active,
+        "a game-owned active widget must not mask subsequent mouse buttons"
+    );
+}
+
+#[test]
+fn test_chrome_press_held_across_play_transition_stays_masked_until_release() {
+    use input::{InputEvent, prelude::MouseButton};
+
+    static TRANSITION_SLOT_COUNTER: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
+    let slot_id = TRANSITION_SLOT_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut editor = super::EditorGame::new(ActionProbeGame::default());
+    editor.prefs_slot = std::env::temp_dir()
+        .join(format!("insiculous_transition_prefs_{}_{slot_id}.json", std::process::id()));
+
+    let mut harness = engine_core::test_support::GameHarness::new(
+        editor,
+        engine_core::GameConfig { width: 1600, height: 1000, ..Default::default() },
+    );
+    harness.step(1.0 / 60.0, &[]);
+
+    // Press and hold Left on chrome (outside the scene view) while Editing.
+    let chrome_point = Vec2::new(12.0, 12.0) * harness.game().resolved_ui_scale;
+    let scene_center = harness
+        .game()
+        .editor
+        .scene_view_bounds()
+        .expect("scene view bounds exist")
+        .center()
+        * harness.game().resolved_ui_scale;
+    harness.step(
+        1.0 / 60.0,
+        &[
+            InputEvent::MouseMoved(chrome_point.x, chrome_point.y),
+            InputEvent::MouseButtonPressed(MouseButton::Left),
+        ],
+    );
+
+    // Transition to Playing while Left remains held.
+    harness.context(|editor, context| super::test_support::press_play(editor, context.world));
+    harness.step(1.0 / 60.0, &[]);
+    let held_frame = harness.game().inner.frames.last().copied().unwrap();
+    assert!(
+        !held_frame.action1_active && !held_frame.ui_mouse_just_pressed,
+        "a chrome press held across Play must remain masked"
+    );
+
+    // Release over the scene view, then confirm a fresh press reaches the game.
+    harness.step(
+        1.0 / 60.0,
+        &[
+            InputEvent::MouseMoved(scene_center.x, scene_center.y),
+            InputEvent::MouseButtonReleased(MouseButton::Left),
+        ],
+    );
+    assert!(!harness.game().inner.frames.last().unwrap().action1_active);
+
+    harness.step(1.0 / 60.0, &[InputEvent::MouseButtonPressed(MouseButton::Left)]);
+    let fresh = harness.game().inner.frames.last().copied().unwrap();
+    assert!(fresh.action1_just_activated && fresh.action1_active);
+}

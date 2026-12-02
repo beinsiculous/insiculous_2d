@@ -87,10 +87,29 @@ impl<T: Copy + Eq + Hash> ButtonTracker<T> {
         &self.just_pressed
     }
 
+    /// True while any tracked button is currently held
+    pub fn any_pressed(&self) -> bool {
+        !self.pressed.is_empty()
+    }
+
+    /// True if any tracked button transitioned to pressed this frame
+    pub fn any_just_pressed(&self) -> bool {
+        !self.just_pressed.is_empty()
+    }
+
     /// Clear the one-shot just-pressed / just-released sets for the next frame;
     /// also snapshots the held set into `previous` (what `was_pressed` reads).
     pub fn clear_frame_state(&mut self) {
         self.previous.clone_from(&self.pressed);
+        self.just_pressed.clear();
+        self.just_released.clear();
+    }
+
+    /// Drop every held button plus previous and same-frame press/release
+    /// edges so focus loss releases holds without firing click or drop logic.
+    pub fn clear_held(&mut self) {
+        self.pressed.clear();
+        self.previous.clear();
         self.just_pressed.clear();
         self.just_released.clear();
     }
@@ -182,5 +201,28 @@ mod tests {
         tracker.press(9u32);
 
         assert_eq!(tracker.just_pressed_buttons(), &[7, 2, 9]);
+    }
+
+    #[test]
+    fn test_clear_held_drops_holds_and_previous_without_emitting_release_edge() {
+        let mut tracker = ButtonTracker::new();
+
+        tracker.press(1u32);
+        tracker.clear_frame_state();
+        assert!(tracker.was_pressed(1));
+
+        tracker.press(2u32);
+        tracker.release(1u32);
+        assert!(tracker.is_just_released(1));
+        tracker.clear_held();
+
+        assert!(!tracker.is_pressed(1));
+        assert!(!tracker.is_pressed(2));
+        assert!(!tracker.was_pressed(1));
+        assert!(!tracker.is_just_pressed(2));
+        assert!(!tracker.is_just_released(1));
+        assert!(!tracker.is_just_released(2));
+        assert!(!tracker.any_pressed());
+        assert!(!tracker.any_just_pressed());
     }
 }

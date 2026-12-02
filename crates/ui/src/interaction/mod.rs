@@ -282,11 +282,11 @@ impl InteractionManager {
         // Don't clear active_widget here - let widgets check for clicks first
         // The active_widget will be cleared in end_frame() after click detection
 
-        // ...unless the release event was missed entirely (window lost focus
-        // mid-press): not held, not releasing — the gesture is over, and a
-        // stuck active widget would block all other widgets and wants_mouse()
-        // consumers until the next click.
-        if !self.input.mouse_down && !self.input.mouse_just_released {
+        // ...unless focus was lost or the release event was missed entirely:
+        // not held, not releasing — the gesture is over, and a stuck active
+        // widget would block all other widgets and wants_mouse() consumers
+        // until the next click.
+        if self.input.focus_lost || (!self.input.mouse_down && !self.input.mouse_just_released) {
             self.active_widget = None;
         }
 
@@ -303,12 +303,25 @@ impl InteractionManager {
             self.active_widget = None;
         }
 
+        // Focus loss or Escape cancels any live scrub even if the widget did not
+        // draw on this frame.
+        if self.input.focus_lost || self.input.escape_pressed {
+            for state in self.persistent_state.values_mut() {
+                state.scrub = None;
+            }
+        }
+
         // Garbage collect persistent state for widgets not submitted this frame.
-        // The focused widget's state is kept even when unseen so a text input
-        // doesn't lose its edit buffer if its panel skips a frame.
+        // Focused text inputs survive so they don't lose their edit buffer if a
+        // panel skips a frame, and active scrubs survive while the pointer button
+        // remains held so a row scrolled out of view resumes seamlessly.
         let focus = self.focus_widget;
-        self.persistent_state
-            .retain(|id, state| state.seen_this_frame || focus == Some(*id));
+        let keep_scrubs = self.input.mouse_down && !self.input.focus_lost && !self.input.escape_pressed;
+        self.persistent_state.retain(|id, state| {
+            state.seen_this_frame
+                || focus == Some(*id)
+                || (keep_scrubs && state.scrub.is_some_and(|scrub| scrub.active))
+        });
     }
 
     /// Get the current input state.
@@ -335,6 +348,43 @@ impl InteractionManager {
     /// Check if a widget has keyboard focus.
     pub fn is_focused(&self, id: WidgetId) -> bool {
         self.focus_widget == Some(id)
+    }
+
+    /// Whether a widget currently holds an active drag-scrub gesture while the
+    /// primary mouse button remains down without focus loss or Escape.
+    pub fn is_scrubbing(&self, id: WidgetId) -> bool {
+        self.input.mouse_down
+            && !self.input.focus_lost
+            && !self.input.escape_pressed
+            && self
+                .persistent_state
+                .get(&id)
+                .and_then(|state| state.scrub)
+                .is_some_and(|scrub| scrub.active)
+    }
+
+    /// Cancel every stored scrub state so a replaced document or selection
+    /// cannot inherit an in-flight scrub that shares a layout widget ID.
+    pub fn cancel_active_scrubs(&mut self) {
+        for (&id, state) in &mut self.persistent_state {
+            if state.scrub.take().is_some() && self.active_widget == Some(id) {
+                self.active_widget = None;
+            }
+        }
+    }
+
+    /// Cancel an active scrub for `id` if Escape was pressed on this frame,
+    /// returning its captured `start_value` so an off-screen row can roll back.
+    pub fn cancel_scrub_on_escape(&mut self, id: WidgetId) -> Option<f32> {
+        if !self.input.escape_pressed {
+            return None;
+        }
+        let state = self.persistent_state.get_mut(&id)?;
+        let scrub = state.scrub.take()?;
+        if self.active_widget == Some(id) {
+            self.active_widget = None;
+        }
+        scrub.active.then_some(scrub.start_value)
     }
 
     /// The widget holding keyboard focus, if any.
@@ -517,6 +567,16 @@ impl InteractionManager {
         }
     }
 
+    /// Temporarily clear UI mouse button and wheel flags, returning the saved state
+    /// to pass back to [`Self::restore_mouse`].
+    pub fn mask_mouse(&mut self) -> crate::input_state::MaskedMouseInput {
+        self.input.mask_mouse()
+    }
+
+    /// Restore UI mouse button and wheel flags saved by [`Self::mask_mouse`].
+    pub fn restore_mouse(&mut self, saved: crate::input_state::MaskedMouseInput) {
+        self.input.restore_mouse(saved);
+    }
 }
 
 #[cfg(test)]

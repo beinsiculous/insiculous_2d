@@ -54,6 +54,11 @@ impl KeyboardState {
     pub fn clear_frame_state(&mut self) {
         self.keys.clear_frame_state();
     }
+
+    /// Drop every held key without emitting `just_released` edges.
+    pub fn clear_held(&mut self) {
+        self.keys.clear_held();
+    }
 }
 
 /// Convert a winit physical key to a key code

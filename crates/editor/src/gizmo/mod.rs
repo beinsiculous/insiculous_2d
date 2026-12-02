@@ -236,6 +236,13 @@ impl Gizmo {
         self.suppressed_until_release = true;
     }
 
+    /// Reset all drag and suppression state on window focus loss, where every
+    /// held button has already been cleared externally.
+    pub fn reset_interaction(&mut self) {
+        self.active_handle = None;
+        self.suppressed_until_release = false;
+    }
+
     /// Create a square rect centered at the given position, sized to handle_size.
     fn centered_handle_rect(&self, center: Vec2) -> Rect {
         Rect::new(

@@ -124,10 +124,14 @@ impl<G: Game> Game for EditorGame<G> {
         let pickables = if self.editor.is_playing() {
             Vec::new()
         } else {
-            build_pickable_entities(ctx.world)
+            build_pickable_entities(ctx.world, ctx.ui.pixels_per_point())
         };
         // Before the inspector draws the emitter's Song row from it.
         self.offer_song_choices(ctx.world);
+        if self.scrub_song_generation != self.song_generation {
+            self.scrub_song_generation = self.song_generation;
+            ctx.ui.cancel_active_scrubs();
+        }
         self.render_panels(ctx, &pickables);
         self.handle_viewport_picking(ctx.ui, ctx.input, ctx.world, &pickables);
         self.handle_gizmo(ctx);

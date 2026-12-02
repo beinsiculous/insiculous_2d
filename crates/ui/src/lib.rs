@@ -35,7 +35,7 @@ mod text_edit;
 pub use context::{CursorIcon, FloatFieldOpts, FloatInputResult, TextAlign, UIContext};
 pub use draw::{DrawCommand, DrawList, GlyphDrawData, SliderVisual, TextDrawData, UiLayer};
 pub use font::{FontError, FontHandle, FontManager, FontMetrics, GlyphInfo, LayoutGlyph, RasterizedGlyph, TextLayout};
-pub use input_state::{InputState, KeyRepeat, REPEAT_DELAY, REPEAT_INTERVAL};
+pub use input_state::{InputState, KeyRepeat, MaskedMouseInput, REPEAT_DELAY, REPEAT_INTERVAL};
 pub use interaction::{
     InteractionManager, InteractionResult, ScrubState, WidgetId, WidgetPersistentState,
     WidgetState,

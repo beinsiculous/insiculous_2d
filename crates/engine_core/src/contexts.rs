@@ -238,6 +238,45 @@ impl GameContext<'_> {
         self.requests.idle_throttle_ok = ok;
     }
 
+    /// Run `operation` against a borrowed context whose `input` is replaced by `input`,
+    /// forwarding all mutable state and frame requests back when it returns.
+    pub fn with_input<R>(
+        &mut self,
+        input: &InputHandler,
+        operation: impl FnOnce(&mut GameContext<'_>) -> R,
+    ) -> R {
+        let mut scoped = GameContext {
+            input,
+            players: self.players,
+            world: self.world,
+            assets: self.assets,
+            audio: self.audio,
+            sources: self.sources,
+            emitters: self.emitters,
+            ui: self.ui,
+            delta_time: self.delta_time,
+            window_size: self.window_size,
+            display_scale: self.display_scale,
+            ui_scale_for_engine_tail: self.ui_scale_for_engine_tail,
+            chaos_mode: self.chaos_mode,
+            time_scale: self.time_scale,
+            requests: std::mem::take(&mut self.requests),
+            achievements: self.achievements,
+            scores: self.scores,
+            particles: self.particles,
+            lines: self.lines,
+            strings: self.strings,
+            #[cfg(feature = "physics")]
+            scripts: self.scripts,
+        };
+        let result = operation(&mut scoped);
+        self.ui_scale_for_engine_tail = scoped.ui_scale_for_engine_tail;
+        self.chaos_mode = scoped.chaos_mode;
+        self.time_scale = scoped.time_scale;
+        self.requests = scoped.requests;
+        result
+    }
+
     /// Consume the context and hand back what the engine must absorb. Ends every borrow.
     pub(crate) fn into_outcome(mut self) -> FrameOutcome {
         self.requests.ui_scale_for_engine_tail = self.ui_scale_for_engine_tail;

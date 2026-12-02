@@ -1,0 +1,14 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: engine_core test fixtures
+
+Files: game-progress-v1/invalid-achievement-unicode.json
+ game-progress-v1/invalid-score-number.json
+ game-progress-v1/invalid-score-underflow.json
+ game-progress-v1/rust-achievements.json
+ game-progress-v1/rust-scores.json
+ game-progress-v1/site-achievements.json
+ game-progress-v1/site-scores.json
+Copyright: none (generated)
+Comment: Synthetic JSON documents for the native/web save-parser contract. No personal
+ data, recorded gameplay, audio, sampled music, or third-party content is present.
+License: public-domain
