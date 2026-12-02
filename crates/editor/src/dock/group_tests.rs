@@ -126,12 +126,13 @@ fn every_panel_in_a_minimum_width_right_group_is_reachable_at_double_scale() {
     }
     // The pointer menu reaches the tabs omitted by the same layout.
     ui.set_pixels_per_point(1.0);
-    let button = dock.groups[index].bounds;
-    let point = Vec2::new(button.right() - HEADER_HEIGHT * 1.5, button.y + HEADER_HEIGHT / 2.0);
+    let (_, overflow) = dock.tab_layout(index);
+    let button = overflow.expect("the group has hidden tabs");
+    let point = button.center();
     press_at(&mut ui, &mut input, point, |ui| dock.render(ui, &theme));
     release(&mut ui, &mut input, |ui| dock.render(ui, &theme));
     assert!(dock.overflow_group.is_some());
-    let menu = crate::overflow_menu::overflow_menu_bounds(Rect::new(point.x - 12.0, button.y, 24.0, 24.0),
+    let menu = crate::overflow_menu::overflow_menu_bounds(button,
         3.0 * crate::layout::ROW_HEIGHT + 8.0, Vec2::new(1280.0, 720.0), 24.0);
     let row = Vec2::new(menu.x + 20.0, menu.y + 16.0);
     press_at(&mut ui, &mut input, row, |ui| dock.render(ui, &theme));
@@ -160,6 +161,42 @@ fn drawn(dock: &mut DockArea) {
     ui.begin_frame(&input, Vec2::new(1280.0, 800.0));
     dock.render(&mut ui, &EditorTheme::default());
     ui.end_frame();
+}
+
+#[test]
+fn a_crowded_dock_tab_shortens_its_title_and_keeps_descenders_clear_of_the_separator() {
+    use ui::DrawCommand;
+
+    let mut dock = dock();
+    dock.show_panel(PanelId::CONSOLE);
+    dock.activate(PanelId::ASSET_BROWSER);
+    dock.get_panel_mut(PanelId::CONSOLE).unwrap().title = "gypq".repeat(30);
+    let input = input::InputHandler::new();
+    let theme = EditorTheme::default();
+    let mut ui = ui::UIContext::new();
+    ui.load_font(crate::fonts::EDITOR_FONT_REGULAR).unwrap();
+    ui.begin_frame(&input, Vec2::new(1280.0, 800.0));
+    dock.render(&mut ui, &theme);
+    ui.end_frame();
+
+    let tab = dock.tab_bounds(PanelId::CONSOLE).unwrap();
+    assert!(tab.height >= 2.0 * theme.fonts.body, "the header needs room around the face");
+    let commands = ui.draw_list().commands();
+    let (separator, clip, title) = commands.windows(4).find_map(|window| match window {
+        [DrawCommand::Rect { bounds, color, .. }, DrawCommand::PushClipRect { bounds: clip },
+            DrawCommand::Text { data, .. }, DrawCommand::PopClipRect]
+            if *color == theme.border_subtle && data.text.starts_with("gypq") =>
+                Some((bounds, clip, data)),
+        _ => None,
+    }).expect("a clipped title above the inactive tab separator");
+    assert!(title.text.ends_with('…'));
+    assert_eq!(separator.height, 1.0);
+    assert_eq!(separator.bottom(), tab.bottom());
+    assert_eq!((clip.x, clip.width, clip.bottom()), (tab.x, tab.width, separator.y));
+    for glyph in &title.glyphs {
+        assert!(title.position.x + glyph.x + glyph.width as f32 <= clip.right());
+        assert!(title.position.y + glyph.y + (glyph.height as f32) < separator.y);
+    }
 }
 
 #[test]

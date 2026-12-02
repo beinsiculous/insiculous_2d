@@ -10,8 +10,8 @@ pub const PADDING: f32 = 8.0;
 /// scene panel that holds the tools and the play controls.
 pub const TOOLBAR_STRIP_HEIGHT: f32 = 40.0;
 
-/// Panel header height
-pub const HEADER_HEIGHT: f32 = 24.0;
+/// Dock header height in UI points.
+pub const HEADER_HEIGHT: f32 = 28.0;
 
 /// Default line height (fallback when no font metrics available)
 pub const LINE_HEIGHT: f32 = 20.0;
