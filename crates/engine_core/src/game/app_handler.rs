@@ -34,6 +34,7 @@ fn is_input_event(event: &WindowEvent) -> bool {
             | WindowEvent::MouseInput { .. }
             | WindowEvent::CursorMoved { .. }
             | WindowEvent::MouseWheel { .. }
+            | WindowEvent::Focused(false)
     )
 }
 
@@ -341,8 +342,13 @@ impl<G: Game> ApplicationHandler<WakeUp> for GameRunner<G> {
             WindowEvent::KeyboardInput { event, .. } => {
                 // After a fatal device loss the game no longer updates or
                 // renders; don't run key handlers either — one could reach
-                // the dead GPU via ctx.assets.
+                // the dead GPU via ctx.assets. A web page that exited must
+                // reject pre-frame keys too: handlers can persist progress.
                 if self.render_fatal {
+                    return;
+                }
+                #[cfg(target_arch = "wasm32")]
+                if crate::web::page_exited() {
                     return;
                 }
                 // While the startup cards show, and through the quiet period after

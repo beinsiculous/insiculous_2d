@@ -9,7 +9,7 @@ use physics::{CollisionData, PhysicsSystem};
 
 use common::Transform2D;
 use ecs::blackboard::Blackboard;
-use ecs::script::{ScriptRef, ScriptValue, Scripts};
+use ecs::script::{ScriptRef, Scripts};
 use ecs::sprite_components::Name;
 use ecs::{EntityId, World};
 
@@ -466,10 +466,10 @@ impl ScriptRunner {
 
                     let mut params_map = rhai::Map::new();
                     for (key_name, value) in &compiled.header_defaults {
-                        insert_rhai_value(&mut params_map, key_name, value, world);
+                        super::rhai_backend::insert_rhai_default(&mut params_map, key_name, value);
                     }
                     for (key_name, value) in &script_ref.params {
-                        insert_rhai_value(&mut params_map, key_name, value, world);
+                        super::rhai_backend::insert_rhai_value(&mut params_map, key_name, value, world);
                     }
 
                     let handle = ScriptCommandsHandle::new();
@@ -563,36 +563,4 @@ impl ScriptRunner {
         self.reloaded.clear();
         self.frames_run += 1;
     }
-}
-
-fn insert_rhai_value(
-    map: &mut rhai::Map,
-    key: &str,
-    value: &ScriptValue,
-    world: &World,
-) {
-    let dynamic = match value {
-        ScriptValue::F32(v) => rhai::Dynamic::from_float(*v),
-        ScriptValue::I32(v) => rhai::Dynamic::from_int(*v as i64),
-        ScriptValue::Bool(v) => rhai::Dynamic::from_bool(*v),
-        ScriptValue::Str(v) => rhai::Dynamic::from(v.clone()),
-        ScriptValue::Vec2(v) => rhai::Dynamic::from(*v),
-        ScriptValue::Entity(id) => {
-            let target_name = world
-                .get::<Name>(*id)
-                .map(|name| name.as_str().to_string())
-                .unwrap_or_default();
-            rhai::Dynamic::from(target_name)
-        }
-        ScriptValue::Color(c) => {
-            let arr = vec![
-                rhai::Dynamic::from_float(c[0]),
-                rhai::Dynamic::from_float(c[1]),
-                rhai::Dynamic::from_float(c[2]),
-                rhai::Dynamic::from_float(c[3]),
-            ];
-            rhai::Dynamic::from_array(arr)
-        }
-    };
-    map.insert(key.into(), dynamic);
 }

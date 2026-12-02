@@ -78,6 +78,7 @@ pub(crate) fn extras<'a>(
         edit_binding: None,
         script_catalog: &[],
         script_picker_open: false,
+        named_entities: std::collections::BTreeMap::new(),
     }
 }
 

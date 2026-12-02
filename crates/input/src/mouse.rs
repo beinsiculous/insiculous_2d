@@ -115,10 +115,36 @@ impl MouseState {
         self.buttons.just_pressed_buttons()
     }
 
+    /// True while any mouse button is currently held
+    pub fn any_button_pressed(&self) -> bool {
+        self.buttons.any_pressed()
+    }
+
+    /// True if any mouse button transitioned to pressed this frame
+    pub fn any_button_just_pressed(&self) -> bool {
+        self.buttons.any_just_pressed()
+    }
+
+    /// Copy pointer position and motion while clearing all button and wheel state.
+    pub fn without_buttons(&self) -> Self {
+        Self {
+            position: self.position,
+            has_position: self.has_position,
+            frame_delta: self.frame_delta,
+            buttons: ButtonTracker::new(),
+            wheel_delta: 0.0,
+        }
+    }
+
     /// Clear per-frame state (just pressed/released, movement and wheel deltas)
     pub fn clear_frame_state(&mut self) {
         self.buttons.clear_frame_state();
         self.frame_delta = (0.0, 0.0);
         self.wheel_delta = 0.0;
+    }
+
+    /// Drop every held mouse button without emitting `just_released` edges.
+    pub fn clear_held(&mut self) {
+        self.buttons.clear_held();
     }
 }

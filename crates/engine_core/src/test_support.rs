@@ -173,6 +173,12 @@ impl<G: Game> GameHarness<G> {
         self.runner.resize(width, height);
     }
 
+    /// Forward a winit window event to the runner's input handler so focus transitions
+    /// and platform events queue identically to the window loop.
+    pub fn handle_window_event(&mut self, event: &winit::event::WindowEvent) {
+        self.runner.handle_window_event(event);
+    }
+
     /// One frame of `delta_time` seconds, with `events` arriving before it.
     /// A held key stays held until its `KeyReleased`. Each event is queued
     /// for the frame's input and, for a key, delivered to the game's handler

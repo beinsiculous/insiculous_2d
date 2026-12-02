@@ -128,6 +128,10 @@ impl<G: Game> Game for EditorGame<G> {
         };
         // Before the inspector draws the emitter's Song row from it.
         self.offer_song_choices(ctx.world);
+        if self.scrub_song_generation != self.song_generation {
+            self.scrub_song_generation = self.song_generation;
+            ctx.ui.cancel_active_scrubs();
+        }
         self.render_panels(ctx, &pickables);
         self.handle_viewport_picking(ctx.ui, ctx.input, ctx.world, &pickables);
         self.handle_gizmo(ctx);

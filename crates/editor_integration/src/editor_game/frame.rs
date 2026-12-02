@@ -153,9 +153,32 @@ impl<G: Game> EditorGame<G> {
     /// Delegate the frame to the inner game — only while Playing, clipped to
     /// the scene view and rendered in the game's (or active locale's) font.
     pub(super) fn update_inner_game(&mut self, ctx: &mut GameContext) {
+        // Track chrome mouse gestures across Editing/Paused frames as well as
+        // Playing so a press begun on chrome before Play/Resume stays masked
+        // until release. Evaluated before switching UI scale to 1.0 so mouse
+        // position, overlay blocking rects, and scene_view_bounds share editor
+        // points. Only blocking regions are checked for overlays (not
+        // `wants_mouse`), so an inner-game active widget is not misclassified
+        // as chrome on a multi-button press.
+        let pointer_on_chrome = ctx.ui.is_input_blocked_at(ctx.ui.mouse_pos())
+            || !self
+                .editor
+                .scene_view_bounds()
+                .is_some_and(|bounds| bounds.contains(ctx.ui.mouse_pos()));
+        let mouse = ctx.input.mouse();
+        if mouse.any_button_just_pressed() && pointer_on_chrome {
+            self.chrome_mouse_gesture = true;
+        }
+        let mask_mouse =
+            self.chrome_mouse_gesture || (pointer_on_chrome && mouse.wheel_delta() != 0.0);
+        if !mouse.any_button_pressed() {
+            self.chrome_mouse_gesture = false;
+        }
+
         if !self.editor.is_playing() {
             return;
         }
+
         if let Some(scene_bounds) = self.editor.scene_view_bounds() {
             ctx.ui.push_clip_rect(ui::Rect::new(
                 scene_bounds.x, scene_bounds.y, scene_bounds.width, scene_bounds.height,
@@ -168,7 +191,14 @@ impl<G: Game> EditorGame<G> {
             ctx.ui.set_default_font(game_font);
         }
         ctx.ui.set_pixels_per_point(1.0);
-        self.inner.update(ctx);
+        if mask_mouse {
+            let masked_input = ctx.input.without_mouse_buttons();
+            let saved_ui_mouse = ctx.ui.mask_mouse_input();
+            ctx.with_input(&masked_input, |inner_ctx| self.inner.update(inner_ctx));
+            ctx.ui.restore_mouse_input(saved_ui_mouse);
+        } else {
+            self.inner.update(ctx);
+        }
         ctx.ui.set_pixels_per_point(self.resolved_ui_scale);
         if let Some(editor_font) = self.editor_font {
             ctx.ui.set_default_font(editor_font);
@@ -199,9 +229,22 @@ impl<G: Game> EditorGame<G> {
         window_physical / self.resolved_ui_scale
     }
 
+    pub(super) fn cancel_gestures_on_focus_loss(&mut self, world: &mut ecs::World) {
+        self.cancel_gizmo_drag(world);
+        self.editor.gizmo.reset_interaction();
+        self.editor.viewport_input.cancel_gestures();
+        self.editor.drag_drop.cancel();
+        self.editor.dock_area.cancel_gestures_on_focus_loss();
+        self.chrome_mouse_gesture = false;
+    }
+
     pub(super) fn prepare_frame(&mut self, ctx: &mut GameContext) {
         self.resolved_ui_scale = editor::editor_preferences::resolve_ui_scale(&self.ui_scale, ctx.display_scale);
         ctx.ui.set_pixels_per_point(self.resolved_ui_scale);
+        // Cancel any live gestures BEFORE armed play snapshots the world.
+        if ctx.input.focus_lost() {
+            self.cancel_gestures_on_focus_loss(ctx.world);
+        }
         // First, so the session's first frame runs at the game's own time scale.
         let editing = !self.editor.in_play_session();
         self.start_armed_play(ctx.world);
@@ -261,6 +304,15 @@ impl<G: Game> EditorGame<G> {
     /// Complete the frame: sync dirty mirror, render status bar, publish
     /// window title on change, and clip engine UI to the scene viewport.
     pub(super) fn finish_frame(&mut self, ctx: &mut GameContext) {
+        // Seal merge windows AFTER panels write back any focus-loss scrub
+        // rollback so the rollback merges into its in-flight gesture instead of
+        // becoming a separate undo step.
+        if ctx.input.focus_lost() {
+            self.command_history.break_merge();
+            if let Some(song) = self.song.as_mut() {
+                song.break_merge();
+            }
+        }
         self.apply_song_intents(ctx.audio, ctx.sources);
         self.report_song_replacements(ctx.audio);
         // Nothing on screen moves outside a play session: `prepare_frame`

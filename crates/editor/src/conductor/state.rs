@@ -133,7 +133,7 @@ pub struct ConductorState {
     pub sidebar_section_starts: Vec<(SidebarSection, usize)>,
     /// The sidebar number field whose gesture is open: its later frames continue the song
     /// entry its first frame opened. Closed by the field's commit, by its losing focus with
-    /// no scrub running, and by a frame that does not draw it.
+    /// no scrub running, and by a frame that does not draw it unless it is actively scrubbing.
     pub field_gesture: Option<WidgetId>,
     pub request: Option<ControlRequest>,
     /// Every MIDI file under the song folders, by its asset-relative path.

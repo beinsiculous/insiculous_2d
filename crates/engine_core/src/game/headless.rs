@@ -47,6 +47,11 @@ impl<G: Game> GameRunner<G> {
         self.input.queue_event(event);
     }
 
+    /// Forward a winit window event to the runner's input handler.
+    pub(crate) fn handle_window_event(&mut self, event: &winit::event::WindowEvent) {
+        self.input.handle_window_event(event);
+    }
+
     /// A key event reaches the game's `on_key_pressed` / `on_key_released`
     /// the way the window loop delivers it: `init` first if it has not run,
     /// then the handler at once, through a zero-delta context, with what it

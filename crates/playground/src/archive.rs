@@ -173,6 +173,24 @@ fn write_archive(
     entries: Vec<(String, Vec<u8>)>,
     manifest: &ProjectManifest,
 ) -> Result<Vec<u8>, ArchiveError> {
+    let ron_manifest = ron::ser::to_string_pretty(manifest, ron::ser::PrettyConfig::default())
+        .map_err(|error| ArchiveError::InvalidManifest(error.to_string()))?;
+
+    // Match the importer's byte budget: `import_project` skips `README.md` before
+    // counting decompressed bytes, so only `entries` and `project.ron` count here.
+    let mut total_uncompressed_bytes: u64 = 0;
+    for (_, file_bytes) in &entries {
+        total_uncompressed_bytes = total_uncompressed_bytes
+            .checked_add(file_bytes.len() as u64)
+            .ok_or(ArchiveError::TooLarge)?;
+    }
+    total_uncompressed_bytes = total_uncompressed_bytes
+        .checked_add(ron_manifest.len() as u64)
+        .ok_or(ArchiveError::TooLarge)?;
+    if total_uncompressed_bytes > MAX_DECOMPRESSED_BYTES {
+        return Err(ArchiveError::TooLarge);
+    }
+
     let mut buffer = Cursor::new(Vec::new());
     let mut zip_writer = ZipWriter::new(&mut buffer);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -186,8 +204,6 @@ fn write_archive(
             .map_err(|error| ArchiveError::Io(error.to_string()))?;
     }
 
-    let ron_manifest = ron::ser::to_string_pretty(manifest, ron::ser::PrettyConfig::default())
-        .map_err(|error| ArchiveError::InvalidManifest(error.to_string()))?;
     zip_writer
         .start_file("project.ron", options)
         .map_err(|error| ArchiveError::Zip(error.to_string()))?;
@@ -210,8 +226,8 @@ fn write_archive(
         .finish()
         .map_err(|error| ArchiveError::Zip(error.to_string()))?;
 
-    // The importer refuses an archive larger than this, so the producer refuses it first;
-    // the importer's cap on DECOMPRESSED bytes has no counterpart here.
+    // The importer enforces both caps (uncompressed bytes above and compressed
+    // archive size here), so the producer refuses anything a re-import would reject.
     if buffer.get_ref().len() > MAX_ARCHIVE_BYTES {
         return Err(ArchiveError::TooLarge);
     }
