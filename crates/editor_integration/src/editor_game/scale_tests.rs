@@ -22,6 +22,11 @@ fn harness(percent: u16) -> GameHarness<EditorGame<DummyGame>> {
 
 fn pointer(position: Vec2) -> InputEvent { InputEvent::MouseMoved(position.x, position.y) }
 
+fn click(harness: &mut GameHarness<EditorGame<DummyGame>>, position_pixels: Vec2) {
+    harness.step(STEP, &[pointer(position_pixels), InputEvent::MouseButtonPressed(MouseButton::Left)]);
+    harness.step(STEP, &[InputEvent::MouseButtonReleased(MouseButton::Left)]);
+}
+
 fn sprite(harness: &mut GameHarness<EditorGame<DummyGame>>) -> ecs::EntityId {
     let world = harness.world_mut();
     let entity = world.create_entity();
@@ -36,9 +41,145 @@ fn a_scaled_pointer_selects_the_sprite_it_is_over() {
     let mut harness = harness(150);
     let entity = sprite(&mut harness);
     let position = harness.game().editor.world_to_screen(Vec2::ZERO) * 1.5;
-    harness.step(STEP, &[pointer(position), InputEvent::MouseButtonPressed(MouseButton::Left)]);
-    harness.step(STEP, &[InputEvent::MouseButtonReleased(MouseButton::Left)]);
+    click(&mut harness, position);
     assert_eq!(harness.game().editor.selection.primary(), Some(entity));
+}
+
+#[test]
+fn viewport_clicks_follow_rotated_offset_sprite_art() {
+    let mut harness = harness(100);
+    harness.game_mut().editor.set_tool(editor::EditorTool::Select);
+    let world = harness.world_mut();
+    let entity = world.create_entity();
+    let transform = common::Transform2D::default().with_rotation(std::f32::consts::FRAC_PI_4);
+    world.add_component(&entity, transform).unwrap();
+    let mut sprite = ecs::Sprite::new(0);
+    sprite.scale = Vec2::new(-1.0, 0.2);
+    sprite.offset = Vec2::new(80.0, 0.0);
+    world.add_component(&entity, sprite).unwrap();
+    harness.step(STEP, &[]);
+
+    let tip = harness.game().editor.world_to_screen(Vec2::splat(80.0));
+    click(&mut harness, tip);
+    assert_eq!(harness.game().editor.selection.primary(), Some(entity));
+
+    let beside_art = harness.game().editor.world_to_screen(Vec2::new(77.0, 35.0));
+    click(&mut harness, beside_art);
+    assert!(harness.game().editor.selection.is_empty());
+}
+
+#[test]
+fn click_slack_is_two_physical_pixels_at_different_zoom_and_ui_scales() {
+    for (percent, zoom) in [(100, 0.5), (150, 1.0), (200, 2.0)] {
+        let mut harness = harness(percent);
+        let entity = sprite(&mut harness);
+        harness.game_mut().editor.set_tool(editor::EditorTool::Select);
+        harness.game_mut().editor.viewport.set_camera_zoom(zoom);
+        let edge_pixels = harness.game().editor.world_to_screen(Vec2::new(40.0, 0.0))
+            * (f32::from(percent) / 100.0);
+        click(&mut harness, edge_pixels + Vec2::new(1.5, 0.0));
+        assert_eq!(harness.game().editor.selection.primary(), Some(entity), "{percent}% at {zoom}x");
+        click(&mut harness, edge_pixels + Vec2::new(3.0, 0.0));
+        assert!(harness.game().editor.selection.is_empty(), "{percent}% at {zoom}x");
+    }
+}
+
+#[test]
+fn viewport_clicks_reach_cameras_empty_parents_and_screen_anchored_hud() {
+    let mut harness = harness(150);
+    harness.game_mut().editor.set_tool(editor::EditorTool::Select);
+    let empty_position = Vec2::new(-90.0, -30.0);
+    let camera_position = Vec2::new(100.0, 35.0);
+    let world = harness.world_mut();
+    let empty = world.create_entity();
+    world.add_component(&empty, common::Transform2D::new(empty_position)).unwrap();
+    let camera = world.create_entity();
+    world.add_component(&camera, common::Transform2D::new(camera_position)).unwrap();
+    world.add_component(&camera, common::Camera::default()).unwrap();
+    let label = world.create_entity();
+    let offset_pixels = Vec2::new(-50.0, 35.0);
+    world.add_component(&label, ecs::UiLabel {
+        anchor: ecs::UiAnchor::TopRight,
+        offset: offset_pixels,
+        ..Default::default()
+    }).unwrap();
+    harness.step(STEP, &[]);
+
+    for (entity, position) in [(empty, empty_position), (camera, camera_position)] {
+        let position_pixels = harness.game().editor.world_to_screen(position) * 1.5;
+        click(&mut harness, position_pixels);
+        assert_eq!(harness.game().editor.selection.primary(), Some(entity));
+    }
+    let viewport = harness.game().editor.scene_view_bounds().unwrap();
+    let anchor_pixels = Vec2::new(viewport.right(), viewport.y) * 1.5 + offset_pixels;
+    harness.game_mut().editor.viewport.set_camera_position(Vec2::new(300.0, -200.0));
+    harness.game_mut().editor.viewport.set_camera_zoom(2.0);
+    click(&mut harness, anchor_pixels);
+    assert_eq!(harness.game().editor.selection.primary(), Some(label));
+}
+
+#[test]
+fn marquee_and_escape_restart_viewport_click_cycling() {
+    let mut harness = harness(100);
+    let front = sprite(&mut harness);
+    harness.game_mut().editor.set_tool(editor::EditorTool::Select);
+    let world = harness.world_mut();
+    let handle = world.create_entity();
+    world.add_component(&handle, common::Transform2D::default()).unwrap();
+    harness.step(STEP, &[]);
+    let center = harness.game().editor.world_to_screen(Vec2::ZERO);
+
+    click(&mut harness, center);
+    assert_eq!(harness.game().editor.selection.primary(), Some(front));
+    harness.step(STEP, &[InputEvent::KeyPressed(input::prelude::KeyCode::Escape)]);
+    harness.step(STEP, &[InputEvent::KeyReleased(input::prelude::KeyCode::Escape)]);
+    assert!(harness.game().editor.selection.is_empty());
+    click(&mut harness, center);
+    assert_eq!(harness.game().editor.selection.primary(), Some(front));
+    click(&mut harness, center);
+    assert_eq!(harness.game().editor.selection.primary(), Some(handle));
+    click(&mut harness, center);
+    assert_eq!(harness.game().editor.selection.primary(), Some(front));
+
+    harness.step(STEP, &[
+        pointer(center - Vec2::splat(35.0)),
+        InputEvent::MouseButtonPressed(MouseButton::Left),
+    ]);
+    harness.step(STEP, &[pointer(center + Vec2::splat(35.0))]);
+    harness.step(STEP, &[InputEvent::MouseButtonReleased(MouseButton::Left)]);
+    assert_eq!(harness.game().editor.selection.len(), 2);
+    click(&mut harness, center);
+    assert_eq!(harness.game().editor.selection.primary(), Some(front));
+    assert_eq!(harness.game().editor.selection.len(), 1);
+}
+
+#[test]
+fn successive_modifier_clicks_cycle_through_overlaps_without_changing_the_primary() {
+    use input::prelude::KeyCode;
+
+    for modifier in [KeyCode::ShiftLeft, KeyCode::ControlLeft] {
+        let mut harness = harness(100);
+        let front = sprite(&mut harness);
+        let back = sprite(&mut harness);
+        harness.game_mut().editor.set_tool(editor::EditorTool::Select);
+        let world = harness.world_mut();
+        let handle = world.create_entity();
+        world.add_component(&handle, common::Transform2D::default()).unwrap();
+        let primary = world.create_entity();
+        world.add_component(&primary, common::Transform2D::new(Vec2::splat(100.0))).unwrap();
+        harness.step(STEP, &[]);
+        let primary_position = harness.game().editor.world_to_screen(Vec2::splat(100.0));
+        let center = harness.game().editor.world_to_screen(Vec2::ZERO);
+        click(&mut harness, primary_position);
+        assert_eq!(harness.game().editor.selection.primary(), Some(primary));
+        harness.step(STEP, &[InputEvent::KeyPressed(modifier)]);
+        for entity in [front, back, handle] {
+            click(&mut harness, center);
+            let selection = &harness.game().editor.selection;
+            assert_eq!(selection.primary(), Some(primary));
+            assert!(selection.contains(entity), "{modifier:?} click should reach {entity:?}");
+        }
+    }
 }
 
 #[test]

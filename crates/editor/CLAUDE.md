@@ -84,7 +84,7 @@ EditorContext (selection, tool state, play state, camera, theme, status_bar, fon
 - `selection.rs` — Selection set (IndexSet preserving insertion order, deterministic primary fallback).
 - `hierarchy/` — hierarchy panel tree view, F2 inline rename, `RowGeometry`, `normalized_rename` guard, `Scripts` pseudo-rows, and script drop targets. A pseudo-row reports its left and right presses (`HierarchyResponse.script_presses`); `script_open.rs`'s `open_from_script_rows` acts on them — a double-click files the script's `source_path` at `Location::None`, a right press opens the context menu over it, and a script with no source path (a native one) says on the status bar that it has no source file. The pseudo-row's last press is `HierarchyPanel.script_presses`.
 - `viewport/` — scene viewport with camera pan/zoom; `to_window_render_camera`/`world_to_screen` equivalence locked by overlay tests.
-- `picking/` — `EntityPicker` and `PickableEntity` (AABB from absolute size, flip scales stay clickable).
+- `picking/` — `EntityPicker` projects oriented sprite bounds and fixed-size origin and HUD handles. Click, marquee, hover, and outlines share that geometry. Clicks get two physical pixels of slack. Sprites take precedence, then repeat clicks cycle through the same stack. Camera framing uses the rotated world envelope and skips HUD handles.
 - `gizmo/` — transform gizmos (annulus rotate ring with dead-center fallthrough, cumulative delta, ratio-based scale, and cancel latch).
 - `grid.rs` — authoring grid segments and viewport clipped overlay lines (no internal visibility flag; caller gates rendering via `ViewToggles`).
 - `clipboard.rs` — `ClipboardEntity`, `capture_entity_tree`/`spawn_entity_tree`, and `SpawnTreeCommand`.
@@ -133,7 +133,9 @@ EditorContext (selection, tool state, play state, camera, theme, status_bar, fon
 | Adjacent surfaces in the editor theme ladder must maintain WCAG contrast (≥1.35:1 adjacent / ≥3:1 border) | `src/theme/tests.rs test_adjacent_surfaces_are_distinguishable` |
 | Open menu dropdown renders in the overlay band and must block clicks from reaching underlying widgets | `src/menu/tests.rs test_open_dropdown_renders_in_overlay_band_and_blocks_input` |
 | The context menu draws on the Modal band: on `Floating`, a narrow-mode panel overlay drawn after it covered it and took the press meant to close it, since a blocking rect reaches only lower bands | `src/context_menu_tests.rs test_the_menu_draws_above_a_floating_panel_and_its_outside_press_reaches_no_row_there` |
-| Entity picking must compute AABB from absolute visual size so flip-scaled sprites remain clickable | `src/picking/tests.rs test_flip_scaled_sprite_is_picked_at_its_visual_bounds` |
+| Picking uses absolute sprite size and actual rotation. Click, marquee, and hover reach the art's tips and miss empty corners | `src/picking/tests.rs test_flip_scaled_sprite_is_picked_at_its_visual_bounds` `src/picking/tests.rs a_rotated_sprite_hits_at_its_tip_and_misses_in_the_enclosing_box_corner` |
+| An editor handle is visible without hover, stays the same size when zooming, and draws only inside the viewport | `src/selection_outline.rs origin_handles_are_visible_before_hover_and_do_not_grow_when_zooming` |
+| Framing a HUD-only selection leaves the world camera alone | `src/context/tests.rs framing_a_hud_only_selection_leaves_the_world_camera_alone` |
 | A paused edit's before-image is the simulated value; a replay onto the restored world must `rebase_onto` first or Undo resurrects simulation state | `src/commands/session_tests.rs test_rebase_replays_only_the_changed_fields_over_the_authored_component` |
 | Confirm dialog scrim clicks must block input to underlying background widgets | `src/confirm_dialog.rs test_scrim_click_is_not_a_choice_and_blocks_input` |
 | Play over a never-saved song must not offer "Play saved": there is no saved file to play | `src/confirm_dialog.rs test_play_saved_is_offered_only_when_a_saved_song_exists` |

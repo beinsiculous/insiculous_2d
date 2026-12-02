@@ -50,6 +50,7 @@ mod startup_frame;
 mod web;
 
 pub use game_trait::Game;
+pub use render::sprite_draw_position;
 pub use tiled_sprite::append_tiled_sprite;
 
 use crate::GameLoopManager;
