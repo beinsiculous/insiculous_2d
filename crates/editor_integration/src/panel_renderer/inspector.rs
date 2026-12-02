@@ -284,9 +284,11 @@ fn render_inspector_rows(
     editor.script_picker_open = script_picker_open;
 
     let row_committed = ui.take_edit_commits_since(commit_mark);
-    let color_editor_committed = (0..=4).fold(false, |any, channel| {
-        ui.take_edit_commit_for(editor::color_editor_channel_id(channel)) || any
-    });
+    let mut color_editor_committed = false;
+    // Consume every channel's commit, even when another channel already committed.
+    for channel in 0..=4 {
+        color_editor_committed |= ui.take_edit_commit_for(editor::color_editor_channel_id(channel));
+    }
 
     if let Some(target_y) = target_y {
         let target_offset =

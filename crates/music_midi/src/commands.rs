@@ -97,14 +97,21 @@ impl ConductorHandle {
         };
         // The place is claimed before the send and given back if the send fails, so two
         // senders racing for the last place cannot both take it.
-        let claimed =
-            self.in_flight
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |in_flight| {
-                    (in_flight < limit).then_some(in_flight + 1)
-                });
-        if claimed.is_err() {
-            self.position.count_rejected_command();
-            return Err(CommandRejected::QueueFull);
+        let mut in_flight = self.in_flight.load(Ordering::Acquire);
+        loop {
+            if in_flight >= limit {
+                self.position.count_rejected_command();
+                return Err(CommandRejected::QueueFull);
+            }
+            match self.in_flight.compare_exchange_weak(
+                in_flight,
+                in_flight + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(observed) => in_flight = observed,
+            }
         }
         self.sender.try_send(command).map_err(|error| {
             self.in_flight.fetch_sub(1, Ordering::AcqRel);
@@ -172,4 +179,50 @@ pub(crate) fn command_channel(
         },
         position,
     )
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use std::sync::Barrier;
+
+    use super::*;
+
+    #[test]
+    fn concurrent_triggers_share_one_slot_and_leave_the_lifecycle_reserve() {
+        let (handle, receiver, position) = command_channel(2, 1);
+        let second_handle = handle.clone();
+        let start = Barrier::new(2);
+        let trigger = ConductorCommand::Trigger {
+            binding: BindingIndex(0),
+            source: SourceId {
+                id: 1,
+                generation: 0,
+                epoch: 0,
+            },
+            stamp: Instant::now(),
+        };
+
+        let results = std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                start.wait();
+                handle.send(trigger)
+            });
+            let second = scope.spawn(|| {
+                start.wait();
+                second_handle.send(trigger)
+            });
+            [
+                first.join().expect("first sender"),
+                second.join().expect("second sender"),
+            ]
+        });
+
+        assert!(results.contains(&Ok(())));
+        assert!(results.contains(&Err(CommandRejected::QueueFull)));
+        assert_eq!(position.snapshot().commands_rejected, 1);
+        assert_eq!(handle.send(ConductorCommand::Stop), Ok(()));
+        assert_eq!(receiver.try_recv(), Some(trigger));
+        assert_eq!(receiver.try_recv(), Some(ConductorCommand::Stop));
+        assert_eq!(handle.in_flight(), 0);
+    }
 }

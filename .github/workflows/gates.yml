@@ -40,5 +40,10 @@ jobs:
       - name: sprite sync bundle preflight
         run: bash scripts/tests/build_wasm_sprite_sync_test.sh
 
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev
+
       - name: features gate (no-default-features check + clippy)
         run: scripts/check_features.sh
