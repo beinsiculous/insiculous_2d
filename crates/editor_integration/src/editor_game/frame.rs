@@ -229,9 +229,22 @@ impl<G: Game> EditorGame<G> {
         window_physical / self.resolved_ui_scale
     }
 
+    pub(super) fn cancel_gestures_on_focus_loss(&mut self, world: &mut ecs::World) {
+        self.cancel_gizmo_drag(world);
+        self.editor.gizmo.reset_interaction();
+        self.editor.viewport_input.cancel_gestures();
+        self.editor.drag_drop.cancel();
+        self.editor.dock_area.cancel_gestures_on_focus_loss();
+        self.chrome_mouse_gesture = false;
+    }
+
     pub(super) fn prepare_frame(&mut self, ctx: &mut GameContext) {
         self.resolved_ui_scale = editor::editor_preferences::resolve_ui_scale(&self.ui_scale, ctx.display_scale);
         ctx.ui.set_pixels_per_point(self.resolved_ui_scale);
+        // Cancel any live gestures BEFORE armed play snapshots the world.
+        if ctx.input.focus_lost() {
+            self.cancel_gestures_on_focus_loss(ctx.world);
+        }
         // First, so the session's first frame runs at the game's own time scale.
         let editing = !self.editor.in_play_session();
         self.start_armed_play(ctx.world);
@@ -291,6 +304,15 @@ impl<G: Game> EditorGame<G> {
     /// Complete the frame: sync dirty mirror, render status bar, publish
     /// window title on change, and clip engine UI to the scene viewport.
     pub(super) fn finish_frame(&mut self, ctx: &mut GameContext) {
+        // Seal merge windows AFTER panels write back any focus-loss scrub
+        // rollback so the rollback merges into its in-flight gesture instead of
+        // becoming a separate undo step.
+        if ctx.input.focus_lost() {
+            self.command_history.break_merge();
+            if let Some(song) = self.song.as_mut() {
+                song.break_merge();
+            }
+        }
         self.apply_song_intents(ctx.audio, ctx.sources);
         self.report_song_replacements(ctx.audio);
         // Nothing on screen moves outside a play session: `prepare_frame`

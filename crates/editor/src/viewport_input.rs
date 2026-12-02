@@ -131,6 +131,13 @@ impl ViewportInputHandler {
             ..Default::default()
         };
 
+        // Window focus loss releases holds silently; cancel all live viewport
+        // gestures without emitting a click or completing a marquee.
+        if input_handler.focus_lost() {
+            self.cancel_gestures();
+            return result;
+        }
+
         // Only handle input if mouse is over viewport
         if !viewport_contains_mouse {
             // End any active interactions
@@ -266,6 +273,14 @@ impl ViewportInputHandler {
         }
         self.state.selection_start = None;
         self.state.selection_active = false;
+    }
+
+    /// Clear all live pan and marquee state on window focus loss.
+    pub fn cancel_gestures(&mut self) {
+        self.state.panning = false;
+        self.state.selection_start = None;
+        self.state.selection_active = false;
+        self.state.suppressed_until_release = false;
     }
 
     /// Simplified input handling that creates the input state internally.

@@ -76,6 +76,10 @@ pub enum InputEvent {
     /// Gamepad disconnected. Drops the pad's state, so all of its sources
     /// read released afterwards — no just-released edge is emitted.
     GamepadDisconnected(u32),
+    /// Window lost focus. Clears every held key, mouse button, and gamepad
+    /// hold without emitting `just_released` edges, and sets [`InputHandler::focus_lost`]
+    /// for the current frame.
+    FocusLost,
 }
 
 /// A unified handler for all input device state
@@ -95,6 +99,8 @@ pub struct InputHandler {
     /// surface keeps its configured size while the page scales the canvas
     /// would otherwise read every click short of where it landed.
     pointer_scale: (f32, f32),
+    /// Whether the window lost focus during this frame's event batch.
+    focus_lost: bool,
 }
 
 impl Default for InputHandler {
@@ -105,6 +111,7 @@ impl Default for InputHandler {
             gamepads: GamepadManager::default(),
             event_queue: VecDeque::new(),
             pointer_scale: (1.0, 1.0),
+            focus_lost: false,
         }
     }
 }
@@ -255,6 +262,12 @@ impl InputHandler {
             InputEvent::GamepadDisconnected(id) => {
                 self.gamepads.unregister_gamepad(id);
             }
+            InputEvent::FocusLost => {
+                self.keyboard.clear_held();
+                self.mouse.clear_held();
+                self.gamepads.clear_held();
+                self.focus_lost = true;
+            }
         }
     }
 
@@ -294,6 +307,9 @@ impl InputHandler {
                     }
                 };
                 self.queue_event(InputEvent::MouseWheelScrolled(scroll_delta));
+            }
+            WindowEvent::Focused(false) => {
+                self.queue_event(InputEvent::FocusLost);
             }
             _ => {
                 // Other events can be ignored for now
@@ -349,6 +365,12 @@ impl InputHandler {
         self.keyboard.clear_frame_state();
         self.mouse.clear_frame_state();
         self.gamepads.clear_frame_state();
+        self.focus_lost = false;
+    }
+
+    /// Whether the window lost focus during this frame's event batch.
+    pub fn focus_lost(&self) -> bool {
+        self.focus_lost
     }
 
     /// Whether any key, any mouse button or any button on any pad went down this
@@ -361,7 +383,7 @@ impl InputHandler {
     }
 
     /// Return a frame snapshot with all mouse buttons and wheel delta cleared,
-    /// keeping keyboard, gamepad, and pointer coordinates intact.
+    /// keeping keyboard, gamepad, pointer coordinates, and focus-loss signal intact.
     pub fn without_mouse_buttons(&self) -> Self {
         Self {
             keyboard: self.keyboard.clone(),
@@ -369,6 +391,7 @@ impl InputHandler {
             gamepads: self.gamepads.clone(),
             event_queue: VecDeque::new(),
             pointer_scale: self.pointer_scale,
+            focus_lost: self.focus_lost,
         }
     }
 

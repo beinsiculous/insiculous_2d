@@ -337,5 +337,7 @@ mod scale_tests;
 
 #[cfg(test)]
 mod dock_keys_tests;
+#[cfg(test)]
+mod focus_loss_tests;
 #[cfg(all(test, unix))]
 mod asset_mutation_tests;

@@ -82,3 +82,110 @@ fn test_any_just_pressed_is_a_press_of_any_key_mouse_button_or_pad_button_and_no
         input.end_frame();
     }
 }
+
+#[test]
+fn test_window_focus_loss_clears_held_inputs_without_release_edges_and_resets_next_frame() {
+    let mut input = InputHandler::new();
+    let move_up = InputSource::Keyboard(KeyCode::KeyW);
+    let primary = InputSource::Mouse(MouseButton::Left);
+    let pad_a = InputSource::Gamepad(0, GamepadButton::A);
+    let pad_axis = InputSource::GamepadAxis(0, GamepadAxis::LeftStickX, AxisDirection::Positive);
+
+    frame(
+        &mut input,
+        &[
+            InputEvent::KeyPressed(KeyCode::KeyW),
+            InputEvent::MouseButtonPressed(MouseButton::Left),
+            InputEvent::GamepadButtonPressed(0, GamepadButton::A),
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickX, 0.8),
+        ],
+    );
+    input.end_frame();
+
+    assert!(input.is_key_pressed(KeyCode::KeyW));
+    assert!(input.is_mouse_button_pressed(MouseButton::Left));
+    assert!(input.was_source_pressed(&move_up));
+    assert!(input.was_source_pressed(&primary));
+    assert!(input.was_source_pressed(&pad_a));
+    assert!(input.was_source_pressed(&pad_axis));
+    assert!(!input.focus_lost());
+
+    input.handle_window_event(&winit::event::WindowEvent::Focused(false));
+    input.process_queued_events();
+
+    assert!(input.focus_lost());
+    assert!(!input.is_key_pressed(KeyCode::KeyW));
+    assert!(!input.is_mouse_button_pressed(MouseButton::Left));
+    assert!(!input.is_source_pressed(&pad_a));
+    assert!(!input.is_source_pressed(&pad_axis));
+    assert!(!input.was_source_pressed(&move_up));
+    assert!(!input.was_source_pressed(&primary));
+    assert!(!input.was_source_pressed(&pad_a));
+    assert!(!input.was_source_pressed(&pad_axis));
+    assert!(!input.is_source_just_released(&move_up));
+    assert!(!input.is_source_just_released(&primary));
+    assert!(!input.is_source_just_released(&pad_a));
+    assert!(!input.is_source_just_released(&pad_axis));
+
+    input.end_frame();
+    assert!(!input.focus_lost());
+
+    // Focus returns and a fresh press + release works normally.
+    input.handle_window_event(&winit::event::WindowEvent::Focused(true));
+    input.process_queued_events();
+    assert!(!input.focus_lost());
+    input.end_frame();
+
+    frame(&mut input, &[InputEvent::MouseButtonPressed(MouseButton::Left)]);
+    assert!(input.is_mouse_button_just_pressed(MouseButton::Left));
+    assert!(input.is_mouse_button_pressed(MouseButton::Left));
+    input.end_frame();
+
+    frame(&mut input, &[InputEvent::MouseButtonReleased(MouseButton::Left)]);
+    assert!(!input.is_mouse_button_pressed(MouseButton::Left));
+    assert!(input.is_source_just_released(&primary));
+}
+
+#[test]
+fn test_same_frame_press_then_focus_loss_leaves_nothing_held_or_just_pressed() {
+    let mut input = InputHandler::new();
+
+    input.queue_event(InputEvent::KeyPressed(KeyCode::Space));
+    input.queue_event(InputEvent::MouseButtonPressed(MouseButton::Left));
+    input.handle_window_event(&winit::event::WindowEvent::Focused(false));
+    input.process_queued_events();
+
+    assert!(input.focus_lost());
+    assert!(!input.any_just_pressed());
+    assert!(!input.is_key_pressed(KeyCode::Space));
+    assert!(!input.is_mouse_button_pressed(MouseButton::Left));
+    assert!(!input.is_key_just_released(KeyCode::Space));
+    assert!(!input.mouse().is_button_just_released(MouseButton::Left));
+}
+
+#[test]
+fn test_same_frame_release_then_focus_loss_clears_just_released_edges() {
+    let mut input = InputHandler::new();
+    let key_source = InputSource::Keyboard(KeyCode::KeyW);
+    let mouse_source = InputSource::Mouse(MouseButton::Left);
+
+    frame(
+        &mut input,
+        &[
+            InputEvent::KeyPressed(KeyCode::KeyW),
+            InputEvent::MouseButtonPressed(MouseButton::Left),
+        ],
+    );
+    input.end_frame();
+
+    input.queue_event(InputEvent::KeyReleased(KeyCode::KeyW));
+    input.queue_event(InputEvent::MouseButtonReleased(MouseButton::Left));
+    input.handle_window_event(&winit::event::WindowEvent::Focused(false));
+    input.process_queued_events();
+
+    assert!(input.focus_lost());
+    assert!(!input.is_key_just_released(KeyCode::KeyW));
+    assert!(!input.mouse().is_button_just_released(MouseButton::Left));
+    assert!(!input.is_source_just_released(&key_source));
+    assert!(!input.is_source_just_released(&mouse_source));
+}

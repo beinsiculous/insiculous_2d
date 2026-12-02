@@ -427,3 +427,57 @@ fn test_float_hard_range_untouched_preserves_in_range_precision_and_clamps_out_o
     assert!(keyboard_out_of_range.committed && keyboard_out_of_range.changed && !keyboard_out_of_range.out_of_range);
     assert_eq!(keyboard_out_of_range.value, 8.0);
 }
+
+#[test]
+fn test_float_scrub_focus_loss_cancels_restores_value_and_allows_fresh_click_on_return() {
+    let mut ui = UIContext::new();
+    let mut input = input::InputHandler::new();
+
+    press(&mut ui, &mut input, 5.0);
+    let dragging = drag(&mut ui, &mut input, 5.0, 25.0);
+    assert!(dragging.scrubbing);
+    assert_eq!(dragging.value, 30.0);
+
+    input.end_frame();
+    input.queue_event(input::InputEvent::FocusLost);
+    input.process_queued_events();
+
+    let cancelled = frame(&mut ui, &input, field(30.0, opts()));
+    assert_eq!(cancelled.value, 5.0);
+    assert!(cancelled.changed);
+    assert!(cancelled.committed);
+    assert!(!cancelled.scrubbing);
+    assert!(!ui.wants_keyboard());
+
+    input.end_frame();
+    frame(&mut ui, &input, field(5.0, opts()));
+
+    press_at(&mut ui, &mut input, BOUNDS.center(), field(5.0, opts()));
+    let clicked = release(&mut ui, &mut input, field(5.0, opts()));
+    assert!(!clicked.committed);
+    assert!(ui.is_focused("scrub_field"));
+}
+
+#[test]
+fn test_undrawn_float_scrub_clears_at_end_frame_on_focus_loss() {
+    let mut ui = UIContext::new();
+    let mut input = input::InputHandler::new();
+
+    press(&mut ui, &mut input, 5.0);
+    let dragging = drag(&mut ui, &mut input, 5.0, 15.0);
+    assert!(dragging.scrubbing);
+
+    input.end_frame();
+    input.queue_event(input::InputEvent::FocusLost);
+    input.process_queued_events();
+
+    frame(&mut ui, &input, |_| {});
+
+    input.end_frame();
+    frame(&mut ui, &input, |_| {});
+
+    press_at(&mut ui, &mut input, BOUNDS.center(), field(20.0, opts()));
+    let clicked = release(&mut ui, &mut input, field(20.0, opts()));
+    assert!(!clicked.committed);
+    assert!(ui.is_focused("scrub_field"));
+}

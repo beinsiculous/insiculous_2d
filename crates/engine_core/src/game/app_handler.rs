@@ -34,6 +34,7 @@ fn is_input_event(event: &WindowEvent) -> bool {
             | WindowEvent::MouseInput { .. }
             | WindowEvent::CursorMoved { .. }
             | WindowEvent::MouseWheel { .. }
+            | WindowEvent::Focused(false)
     )
 }
 

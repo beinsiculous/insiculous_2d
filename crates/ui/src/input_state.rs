@@ -56,6 +56,8 @@ pub struct InputState {
     /// Whether either Ctrl key is held (snaps scrub gestures to whole
     /// steps)
     pub ctrl_down: bool,
+    /// Whether the window lost focus on this frame.
+    pub focus_lost: bool,
 }
 
 impl Default for InputState {
@@ -81,6 +83,7 @@ impl Default for InputState {
             down_pressed: false,
             shift_down: false,
             ctrl_down: false,
+            focus_lost: false,
         }
     }
 }
@@ -267,6 +270,7 @@ impl InputState {
             down_pressed,
             shift_down: shift,
             ctrl_down: ctrl,
+            focus_lost: input.focus_lost(),
         }
     }
 }

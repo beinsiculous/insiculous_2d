@@ -142,4 +142,9 @@ impl MouseState {
         self.frame_delta = (0.0, 0.0);
         self.wheel_delta = 0.0;
     }
+
+    /// Drop every held mouse button without emitting `just_released` edges.
+    pub fn clear_held(&mut self) {
+        self.buttons.clear_held();
+    }
 }

@@ -309,6 +309,13 @@ impl DockArea {
         self.tab_press = self.tab_press.and_then(|press| press.cancelled());
     }
 
+    /// Clear all live dock tab press and dwell state on window focus loss, where
+    /// the pointer button has already been cleared externally.
+    pub fn cancel_gestures_on_focus_loss(&mut self) {
+        self.tab_press = None;
+        self.drag_dwell = None;
+    }
+
     /// Whether this panel is its group's active visible member (the scene is always active).
     pub fn is_active(&self, id: PanelId) -> bool {
         self.get_panel(id).is_some_and(|panel| panel.visible)

@@ -169,6 +169,13 @@ impl GamepadState {
         self.buttons.clear_frame_state();
         self.prev_axis_values.clone_from(&self.axis_values);
     }
+
+    /// Drop every held button and axis value without emitting release edges.
+    pub fn clear_held(&mut self) {
+        self.buttons.clear_held();
+        self.axis_values.clear();
+        self.prev_axis_values.clear();
+    }
 }
 
 /// Manages all connected gamepads
@@ -216,6 +223,14 @@ impl GamepadManager {
     pub fn clear_frame_state(&mut self) {
         for state in self.gamepad_states.values_mut() {
             state.clear_frame_state();
+        }
+    }
+
+    /// Drop held buttons and active axes on all connected gamepads without
+    /// unregistering them or emitting release edges.
+    pub fn clear_held(&mut self) {
+        for state in self.gamepad_states.values_mut() {
+            state.clear_held();
         }
     }
 }

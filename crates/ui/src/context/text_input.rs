@@ -146,7 +146,7 @@ impl UIContext {
             .get_state_if_exists(id)
             .and_then(|s| s.scrub)
             .is_some_and(|s| s.active);
-        if input.mouse_just_released {
+        if input.mouse_just_released || !input.mouse_down {
             self.interaction.get_state(id).scrub = None;
         }
 
@@ -239,17 +239,21 @@ impl UIContext {
 
         let scrub = self.interaction.get_state_if_exists(id).and_then(|s| s.scrub)?;
 
-        // Escape mid-scrub: restore the start value and end the gesture.
-        if input.escape_pressed {
+        // Escape or focus loss mid-scrub: restore the start value and end the
+        // gesture without firing a click or keeping a scrub live.
+        if input.escape_pressed || input.focus_lost {
             self.interaction.get_state(id).scrub = None;
             self.draw_float_value(bounds, scrub.start_value, opts.suffix, false, font);
-            self.note_edit_commit();
-            return Some(FloatInputResult {
-                value: scrub.start_value,
-                changed: (scrub.start_value - value).abs() > f32::EPSILON,
-                committed: true,
-                ..FloatInputResult::default()
-            });
+            if input.escape_pressed || scrub.active {
+                self.note_edit_commit();
+                return Some(FloatInputResult {
+                    value: scrub.start_value,
+                    changed: (scrub.start_value - value).abs() > f32::EPSILON,
+                    committed: true,
+                    ..FloatInputResult::default()
+                });
+            }
+            return Some(FloatInputResult::unchanged(value));
         }
 
         if input.mouse_down {

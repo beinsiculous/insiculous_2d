@@ -282,11 +282,11 @@ impl InteractionManager {
         // Don't clear active_widget here - let widgets check for clicks first
         // The active_widget will be cleared in end_frame() after click detection
 
-        // ...unless the release event was missed entirely (window lost focus
-        // mid-press): not held, not releasing — the gesture is over, and a
-        // stuck active widget would block all other widgets and wants_mouse()
-        // consumers until the next click.
-        if !self.input.mouse_down && !self.input.mouse_just_released {
+        // ...unless focus was lost or the release event was missed entirely:
+        // not held, not releasing — the gesture is over, and a stuck active
+        // widget would block all other widgets and wants_mouse() consumers
+        // until the next click.
+        if self.input.focus_lost || (!self.input.mouse_down && !self.input.mouse_just_released) {
             self.active_widget = None;
         }
 
@@ -301,6 +301,14 @@ impl InteractionManager {
         // Clear active widget if mouse was just released (after click detection)
         if self.input.mouse_just_released {
             self.active_widget = None;
+        }
+
+        // Focus loss cancels any live scrub even if the widget did not draw on
+        // this frame.
+        if self.input.focus_lost {
+            for state in self.persistent_state.values_mut() {
+                state.scrub = None;
+            }
         }
 
         // Garbage collect persistent state for widgets not submitted this frame.
