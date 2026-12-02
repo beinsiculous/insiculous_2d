@@ -176,6 +176,29 @@ fn physics_settings_survive_serialize_then_parse() {
 }
 
 #[test]
+fn serialization_refuses_runtime_rgba_textures_in_scene_data() {
+    let scenes = [
+        (
+            r##"(name: "Test", prefabs: {"pieces": (components: [Tilemap(tileset: "#rgba")])})"##,
+            "Tilemap.tileset", "pieces",
+        ),
+        (
+            r##"(name: "Test", entities: [(name: Some("base"), overrides: [Sprite(texture: "#rgba")])])"##,
+            "Sprite.texture", "base",
+        ),
+        (
+            r##"(name: "Test", entities: [(children: [(name: Some("child"), components: [Sprite(texture: "#rgba")])])])"##,
+            "Sprite.texture", "child",
+        ),
+    ];
+    for (text, field, owner) in scenes {
+        let scene = SceneLoader::parse(text).expect("legacy scene still parses");
+        let error = serialize_to_ron(&scene).expect_err("must refuse to save runtime pixels");
+        assert!(error.contains("#rgba") && error.contains(field) && error.contains(owner), "{error}");
+    }
+}
+
+#[test]
 fn save_scene_to_file_writes_a_parseable_file_and_reports_an_unwritable_path() {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut world = World::new();

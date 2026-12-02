@@ -12,6 +12,8 @@ use renderer::TextureHandle;
 use crate::assets::AssetManager;
 use crate::scene_data::SceneLoadError;
 
+pub(crate) const RUNTIME_RGBA_TEXTURE_REF: &str = "#rgba";
+
 /// What a `.sheet.ron` sidecar contributes to a `SpriteAnimation`: how the
 /// sheet is cut up, and the clips authored over it.
 #[derive(Debug, Clone, PartialEq)]
@@ -101,9 +103,8 @@ pub(crate) fn resolve_texture(
 }
 
 /// A `#`-prefixed reference that names a runtime-generated texture rather
-/// than a reconstructible scheme (`#white`, `#solid:RRGGBB`). Such refs can
-/// be *written* by scene save (via `AssetManager::texture_path`) but carry
-/// no data to rebuild the texture from on load.
+/// than a reconstructible scheme (`#white`, `#solid:RRGGBB`). These
+/// references carry no data to rebuild the texture from on load.
 pub(crate) fn is_unresolvable_sentinel(texture_ref: &str) -> bool {
     texture_ref.starts_with('#')
         && texture_ref != "#white"

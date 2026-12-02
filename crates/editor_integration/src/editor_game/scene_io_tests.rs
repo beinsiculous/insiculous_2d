@@ -85,6 +85,30 @@ fn test_save_writes_a_file_that_parses_back_and_clears_dirty() -> std::io::Resul
 }
 
 #[test]
+fn test_save_refuses_runtime_rgba_without_overwriting_the_scene() -> std::io::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("level.scene.ron");
+    std::fs::write(&path, VALID_SCENE)?;
+    let mut world = World::new();
+    let mut editor = session_with_unsaved_work(&mut world);
+    let entity = world.entities()[0];
+    world.add_component(&entity, ecs::Name::new("preview")).expect("name");
+    world.add_component(&entity, ecs::sprite_components::Sprite::new(7)).expect("sprite");
+    editor.command_history.push_already_executed(Box::new(
+        editor::commands::CreateEntityCommand::already_created(&world, entity),
+    ));
+
+    let error = editor.save_scene_with(&mut world, &|_| "#rgba".into(), path.clone())
+        .expect_err("generated pixels cannot be saved").to_string();
+
+    assert!(error.contains("preview") && error.contains("#rgba"), "{error}");
+    assert_eq!(std::fs::read_to_string(&path)?, VALID_SCENE);
+    assert!(editor.command_history.is_dirty());
+    assert_session_untouched(&editor, &world, "runtime texture");
+    Ok(())
+}
+
+#[test]
 fn test_save_auto_names_script_targets_through_command_history() -> std::io::Result<()> {
     // The save-time auto-naming must be an UNDOABLE
     // CommandHistory entry, never a silent world mutation.

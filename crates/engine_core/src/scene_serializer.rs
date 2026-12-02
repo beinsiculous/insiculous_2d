@@ -5,12 +5,13 @@
 //! extractor and a table row in `scene_serializer/components.rs`, and the drift
 //! test proves the row.
 
-use std::path::Path;
+use std::{fmt, path::Path};
 
 use ecs::sprite_components::Name;
 use ecs::{EntityId, World, WorldHierarchyExt};
 
-use crate::scene_data::{EntityData, PhysicsSettings, SceneData};
+use crate::scene_data::{ComponentData, EntityData, PhysicsSettings, SceneData};
+use crate::texture_ref::RUNTIME_RGBA_TEXTURE_REF;
 
 mod components;
 use components::extract_components;
@@ -75,9 +76,38 @@ fn entity_to_entity_data(
 }
 
 /// Serialize SceneData to a pretty-printed RON string.
+/// Returns an error when a sprite or tilemap references runtime-only RGBA pixels.
 pub fn serialize_to_ron(scene: &SceneData) -> Result<String, String> {
+    for (name, prefab) in &scene.prefabs {
+        validate_texture_refs(prefab.components.iter(), format_args!("prefab {name:?}"))?;
+    }
+    scene.entities.iter().try_for_each(validate_entity_texture_refs)?;
     ron::ser::to_string_pretty(scene, ron::ser::PrettyConfig::default())
         .map_err(|error| format!("RON serialization error: {error}"))
+}
+
+fn validate_entity_texture_refs(entity: &EntityData) -> Result<(), String> {
+    let name = entity.name.as_deref().unwrap_or("<unnamed>");
+    let components = entity.components.iter().chain(entity.overrides.iter().map(|entry| &entry.component));
+    validate_texture_refs(components, format_args!("entity {name:?}"))?;
+    entity.children.iter().try_for_each(validate_entity_texture_refs)
+}
+
+fn validate_texture_refs<'a>(
+    mut components: impl Iterator<Item = &'a ComponentData>,
+    owner: fmt::Arguments<'_>,
+) -> Result<(), String> {
+    let field = components.find_map(|component| match component {
+        ComponentData::Sprite { texture, .. } if texture == RUNTIME_RGBA_TEXTURE_REF => Some("Sprite.texture"),
+        ComponentData::Tilemap { tileset, .. } if tileset == RUNTIME_RGBA_TEXTURE_REF => Some("Tilemap.tileset"),
+        _ => None,
+    });
+    if let Some(field) = field {
+        return Err(format!(
+            "Cannot save {field} on {owner}. The {RUNTIME_RGBA_TEXTURE_REF} texture exists only at runtime. Use a file-backed texture."
+        ));
+    }
+    Ok(())
 }
 
 /// Write SceneData to a file as RON.
