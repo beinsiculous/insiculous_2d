@@ -70,7 +70,8 @@ pub trait Game: Sized + 'static {
                     .with_tex_region(region[0], region[1], region[2], region[3])
                     .with_color(ecs_sprite.color)
                     .with_depth(ecs_sprite.depth)
-                    .with_emissive(ecs_sprite.emissive);
+                    .with_emissive(ecs_sprite.emissive)
+                    .with_alpha_cutoff(ecs_sprite.alpha_cutoff);
 
                 if let Some(tiling) = ctx.world.get::<ecs::SpriteTiling>(entity_id) {
                     super::tiled_sprite::append_tiled_sprite(&renderer_sprite, tiling, ctx.sprites);

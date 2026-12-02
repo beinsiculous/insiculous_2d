@@ -34,7 +34,7 @@ struct InstanceInput {
     @location(7) color: vec4<f32>,           // Color tint
     @location(8) depth: f32,                 // Depth (0 = near, 1 = far in NDC after camera)
     @location(9) emissive: f32,              // Emissive intensity
-    @location(10) shape: vec4<f32>,          // SDF shape [kind, corner_radius, border_width, reserved]
+    @location(10) shape: vec4<f32>,          // Mask [kind, corner_radius, border_width, alpha_cutoff]
 }
 
 // Output to fragment shader
@@ -45,7 +45,7 @@ struct VertexOutput {
     @location(2) emissive: f32,
     @location(3) local_px: vec2<f32>,   // fragment position in local pixels (pre-rotation)
     @location(4) half_size: vec2<f32>,  // sprite half extents in local pixels
-    @location(5) shape: vec4<f32>,      // SDF shape params (constant per instance)
+    @location(5) @interpolate(flat) shape: vec4<f32>, // Mask params are constant per instance
 }
 
 @vertex
@@ -147,12 +147,18 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let tex_color = textureSample(t_diffuse, s_diffuse, in.tex_coords);
+    let alpha = masked_alpha(in, tex_color.a);
+    // Blending a clear fragment leaves color alone but would still write depth.
+    // Use texture alpha for the optional cutoff so tint can still fade the sprite.
+    if (alpha <= 0.0 || tex_color.a < in.shape.w) {
+        discard;
+    }
     let base_rgb = tex_color.rgb * in.color.rgb;
     // emissive multiplies RGB so values exceed 1.0 and the bright-pass picks them up.
     // 1.0 + 4.0*intensity scales linearly without a hard threshold.
     let glow_factor = 1.0 + in.emissive * 4.0;
     let out_rgb = base_rgb * glow_factor;
-    return vec4<f32>(out_rgb, masked_alpha(in, tex_color.a));
+    return vec4<f32>(out_rgb, alpha);
 }
 
 // UI entry points (issue #26): UI draws AFTER the bloom composite,

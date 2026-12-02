@@ -49,6 +49,7 @@ fn world_round_trips_through_ron_field_for_field() {
                 depth: 5.0,
                 visible: true,
                 emissive: 0.0,
+                alpha_cutoff: 0.65,
                 tex_region: [0.0, 0.0, 1.0, 1.0],
             },
         )
@@ -135,6 +136,7 @@ fn world_round_trips_through_ron_field_for_field() {
     assert_eq!(sprite.offset, Vec2::new(5.0, 10.0));
     assert_eq!(sprite.color, Vec4::new(0.5, 0.6, 0.7, 1.0));
     assert_eq!(sprite.depth, 5.0);
+    assert_eq!(sprite.alpha_cutoff, 0.65, "the cutoff survives a save and reload");
     assert!(loaded.get::<ecs::behavior::EntityTag>(entity).expect("EntityTag survives").matches("enemy"));
     assert_eq!(as_json(&loaded.get::<ecs::UiLabel>(entity)), as_json(&Some(&label)));
     assert_eq!(as_json(&loaded.get::<ecs::UiPanel>(entity)), as_json(&Some(&panel)));
@@ -239,7 +241,7 @@ fn loaded_names_survive_load_then_save_then_save() {
 }
 
 #[test]
-fn sprite_extraction_writes_all_nine_fields() {
+fn sprite_extraction_writes_all_fields() {
     let mut world = World::new();
     let entity = world.create_entity();
     world
@@ -254,6 +256,7 @@ fn sprite_extraction_writes_all_nine_fields() {
                 depth: 10.0,
                 visible: false,
                 emissive: 0.9,
+                alpha_cutoff: 0.75,
                 tex_region: [0.25, 0.5, 0.25, 0.5],
             },
         )
@@ -262,14 +265,14 @@ fn sprite_extraction_writes_all_nine_fields() {
     let components = saved_components(&world);
 
     assert_eq!(components.len(), 1);
-    let ComponentData::Sprite { texture, offset, rotation, scale, color, depth, emissive, tex_region, visible } =
+    let ComponentData::Sprite { texture, offset, rotation, scale, color, depth, emissive, alpha_cutoff, tex_region, visible } =
         &components[0]
     else {
         panic!("expected Sprite, got {:?}", components[0]);
     };
     assert_eq!(
-        (texture.as_str(), *offset, *rotation, *scale, *color, *depth, *emissive, *tex_region, *visible),
-        ("#texture_5", (1.0, 2.0), 0.5, (3.0, 4.0), (1.0, 0.0, 0.0, 1.0), 10.0, 0.9, (0.25, 0.5, 0.25, 0.5), false)
+        (texture.as_str(), *offset, *rotation, *scale, *color, *depth, *emissive, *alpha_cutoff, *tex_region, *visible),
+        ("#texture_5", (1.0, 2.0), 0.5, (3.0, 4.0), (1.0, 0.0, 0.0, 1.0), 10.0, 0.9, 0.75, (0.25, 0.5, 0.25, 0.5), false)
     );
 }
 
