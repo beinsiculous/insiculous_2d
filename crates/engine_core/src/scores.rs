@@ -269,4 +269,58 @@ mod tests {
         assert_eq!(restored.best("solo"), None, "an explicit clear must actually clear");
         Ok(())
     }
+
+    #[test]
+    fn game_progress_fixtures_match_the_native_score_shape() {
+        // Paired with insiculous_web/tests/fixtures/game-progress-v1 and its Node-driven reader tests.
+        let site: ScoresFile = serde_json::from_str(include_str!("../fixtures/game-progress-v1/site-scores.json"))
+            .expect("site merge output deserializes");
+        assert_eq!(site.modes["__proto__"][0].score, 9_007_199_254_740_991);
+        assert_eq!(site.modes["__proto__"][1].at, 0);
+        assert_eq!(site.modes["constructor"][0].score, 50);
+        assert!(site.modes["unicode😀"].is_empty());
+
+        let rust_text = include_str!("../fixtures/game-progress-v1/rust-scores.json");
+        let rust: ScoresFile = serde_json::from_str(rust_text).expect("Rust fixture deserializes");
+        assert_eq!(rust.modes["solo"][0].score, 100);
+        assert_eq!(format!("{}\n", serde_json::to_string_pretty(&rust).expect("serialize")), rust_text);
+
+        for text in [
+            include_str!("../fixtures/game-progress-v1/invalid-score-number.json"),
+            include_str!("../fixtures/game-progress-v1/invalid-score-underflow.json"),
+        ] {
+            assert!(serde_json::from_str::<ScoresFile>(text).is_err());
+        }
+    }
+
+    #[test]
+    fn game_progress_fixture_digest_matches_the_web_contract() {
+        // Both repositories pin this literal so changing only one fixture copy fails its own CI.
+        const EXPECTED_FNV1A64: u64 = 0x27b628dc483aabf0;
+        const FIXTURES: [(&str, &[u8]); 7] = [
+            ("invalid-achievement-unicode.json", include_bytes!("../fixtures/game-progress-v1/invalid-achievement-unicode.json")),
+            ("invalid-score-number.json", include_bytes!("../fixtures/game-progress-v1/invalid-score-number.json")),
+            ("invalid-score-underflow.json", include_bytes!("../fixtures/game-progress-v1/invalid-score-underflow.json")),
+            ("rust-achievements.json", include_bytes!("../fixtures/game-progress-v1/rust-achievements.json")),
+            ("rust-scores.json", include_bytes!("../fixtures/game-progress-v1/rust-scores.json")),
+            ("site-achievements.json", include_bytes!("../fixtures/game-progress-v1/site-achievements.json")),
+            ("site-scores.json", include_bytes!("../fixtures/game-progress-v1/site-scores.json")),
+        ];
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/game-progress-v1");
+        let mut names = std::fs::read_dir(directory)
+            .expect("fixture directory")
+            .map(|entry| entry.expect("fixture entry").file_name().into_string().expect("UTF-8 fixture name"))
+            .collect::<Vec<_>>();
+        names.sort();
+        assert_eq!(names, FIXTURES.map(|(name, _)| name.to_string()));
+
+        let mut digest = 14_695_981_039_346_656_037_u64;
+        for (name, contents) in FIXTURES {
+            for byte in name.bytes().chain([0]).chain(contents.iter().copied()).chain([255]) {
+                digest ^= u64::from(byte);
+                digest = digest.wrapping_mul(1_099_511_628_211);
+            }
+        }
+        assert_eq!(digest, EXPECTED_FNV1A64);
+    }
 }
