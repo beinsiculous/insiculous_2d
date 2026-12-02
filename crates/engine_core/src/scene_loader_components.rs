@@ -81,6 +81,7 @@ impl SceneLoader {
                 color,
                 depth,
                 emissive,
+                alpha_cutoff,
                 tex_region,
                 visible,
             } => {
@@ -94,6 +95,7 @@ impl SceneLoader {
                     depth: *depth,
                     visible: *visible,
                     emissive: *emissive,
+                    alpha_cutoff: *alpha_cutoff,
                     tex_region: [tex_region.0, tex_region.1, tex_region.2, tex_region.3],
                 };
                 Self::add_component_logged(world, entity_id, sprite);

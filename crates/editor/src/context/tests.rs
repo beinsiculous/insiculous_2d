@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::DockPosition;
-use crate::test_support::{pickable, test_viewport};
+use crate::test_support::{entity, pickable, test_viewport};
 use std::path::PathBuf;
 
 fn framing_ctx() -> EditorContext {
@@ -281,6 +281,27 @@ fn test_framing_zooms_to_fit_the_entity_extents_and_an_empty_scene_leaves_the_ca
     assert!(!ctx.frame_all(&[]));
     assert_eq!(ctx.viewport.target_camera_position(), Vec2::new(5.0, 6.0));
     assert_eq!(ctx.viewport.target_camera_zoom(), 1.0);
+}
+
+#[test]
+fn framing_a_hud_only_selection_leaves_the_world_camera_alone() {
+    let mut ctx = framing_ctx();
+    let sprite_position = Vec2::new(200.0, -100.0);
+    let targets = [
+        pickable(1, sprite_position, Vec2::splat(80.0), 0.0),
+        crate::PickableEntity::hud_handle(entity(2), ecs::UiAnchor::TopRight, Vec2::ZERO),
+    ];
+    ctx.selection.select(targets[1].entity_id);
+
+    assert!(!ctx.frame_selected(&targets));
+    assert_eq!(ctx.viewport.target_camera_position(), Vec2::ZERO);
+    assert!(ctx.frame_all(&targets));
+    assert_eq!(ctx.viewport.target_camera_position(), sprite_position);
+
+    ctx.viewport.set_target_camera_position(Vec2::ZERO);
+    ctx.selection.select(entity(3));
+    assert!(ctx.frame_selected(&targets), "a hierarchy selection without a target still frames all");
+    assert_eq!(ctx.viewport.target_camera_position(), sprite_position);
 }
 
 /// A scene panel too short to hold a viewport under its strip reports no

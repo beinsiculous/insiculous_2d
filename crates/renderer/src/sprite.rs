@@ -38,6 +38,9 @@ pub struct Sprite {
     pub depth: f32,
     /// Emissive intensity — 0.0 disables glow, values above 0.0 produce HDR output that bloom picks up
     pub emissive: f32,
+    /// Optional cutoff for sampled texture alpha, before tint.
+    /// At upload, finite values are clamped to [0, 1] and nonfinite values disable it.
+    pub alpha_cutoff: f32,
     /// SDF shape kind.
     pub shape: SpriteShape,
     /// Corner radius for rounded rects in local pixels.
@@ -84,6 +87,7 @@ impl Default for Sprite {
             color: Vec4::ONE, // White
             depth: 0.0,
             emissive: 0.0,
+            alpha_cutoff: 0.0,
             shape: SpriteShape::Quad,
             corner_radius: 0.0,
             border_width: 0.0,
@@ -144,6 +148,13 @@ impl Sprite {
         self
     }
 
+    /// Discard game sprite texels whose sampled alpha is below this threshold.
+    /// Tint still controls the opacity of texels that survive.
+    pub fn with_alpha_cutoff(mut self, alpha_cutoff: f32) -> Self {
+        self.alpha_cutoff = alpha_cutoff;
+        self
+    }
+
     /// Render as a rounded rect with the given corner radius (local pixels).
     /// Radius 0 keeps sharp corners but still applies border/AA masking.
     pub fn with_corner_radius(mut self, radius: f32) -> Self {
@@ -171,6 +182,11 @@ impl Sprite {
 
     /// Convert to sprite instance for batching
     pub fn to_instance(&self) -> SpriteInstance {
+        let alpha_cutoff = if self.alpha_cutoff.is_finite() {
+            self.alpha_cutoff.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let mut instance = SpriteInstance::with_emissive(
             self.position,
             self.rotation,
@@ -184,7 +200,7 @@ impl Sprite {
             self.shape.to_f32(),
             self.corner_radius,
             self.border_width,
-            0.0,
+            alpha_cutoff,
         ]);
         if let Some(anchor) = self.snap_anchor {
             instance.snap_anchor = anchor.to_array();
@@ -224,6 +240,7 @@ mod tests {
             .with_color(Vec4::new(1.0, 0.5, 0.25, 1.0))
             .with_depth(5.0)
             .with_emissive(1.5)
+            .with_alpha_cutoff(0.75)
             .with_corner_radius(8.0)
             .with_border(2.0);
 
@@ -236,6 +253,6 @@ mod tests {
         assert_eq!(instance.color, [1.0, 0.5, 0.25, 1.0]);
         assert_eq!(instance.depth, 5.0);
         assert_eq!(instance.emissive, 1.5);
-        assert_eq!(instance.shape, [SpriteShape::RoundedRect.to_f32(), 8.0, 2.0, 0.0]);
+        assert_eq!(instance.shape, [SpriteShape::RoundedRect.to_f32(), 8.0, 2.0, 0.75]);
     }
 }

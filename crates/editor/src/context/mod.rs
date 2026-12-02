@@ -514,9 +514,10 @@ impl EditorContext {
     /// Feeds both AABB corners of every selected pickable into
     /// [`SceneViewport::focus_on_bounds`], so zoom-to-fit accounts for
     /// entity extents — a single selected entity still gets a sensible
-    /// zoom instead of a zero-size bounds. With nothing selected this
-    /// falls back to framing everything: F is the "I'm lost, take me
-    /// back to my entities" key. Returns whether the camera moved.
+    /// zoom instead of a zero-size bounds. A HUD-only selection leaves the
+    /// camera alone. When no selected entity has a viewport target, F falls
+    /// back to framing everything.
+    /// Returns whether there were world bounds to frame.
     pub fn frame_selected(&mut self, pickables: &[crate::PickableEntity]) -> bool {
         let selected: Vec<&crate::PickableEntity> = pickables
             .iter()
@@ -537,10 +538,8 @@ impl EditorContext {
     fn frame_pickables(&mut self, pickables: &[&crate::PickableEntity]) -> bool {
         let corners: Vec<Vec2> = pickables
             .iter()
-            .flat_map(|p| {
-                let aabb = p.aabb();
-                [aabb.min, aabb.max]
-            })
+            .filter_map(|pickable| pickable.world_bounds())
+            .flat_map(|bounds| [bounds.min, bounds.max])
             .collect();
         if corners.is_empty() {
             return false;
