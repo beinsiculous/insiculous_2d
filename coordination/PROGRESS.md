@@ -875,3 +875,13 @@ Tracked `edit_buffer_untouched` across `WidgetPersistentState`, `UIContext::focu
 
 2026-12-02 — Verify pinned sprites when building web bundles:
 - The build script checks each pinned game's or playground project's sprites before compilation and checks the packaged bytes again before site sync. Site sync requires the art checkout for pinned projects. Local standalone builds can use the shipped copies (`beinsiculous/insiculous_2d#68`).
+## 2026-12-02 — Retire the Junie mirror
+
+Retired the entire unmaintained `.junie/` tree by Jesse's ruling on
+beinsiculous/insiculous_2d#94. Command and skill twins remain under `.claude/`; the unique unit-test
+audit plan moves to `coordination/audit-unit-tests.md`. The Junie extension and MCP configuration are
+retired with the tree. The MCP configuration contained a committed credential, whose revocation is
+tracked at beinsiculous/insiculous_2d#267; no secret is copied into this record. Historical cleanup
+plans keep their Junie references as records of what was true when written.
+
+2026-12-02 — Limited `ecs_macros` to the `syn` features used to parse `ComponentMeta` input and emit diagnostics (`beinsiculous/insiculous_2d#83`). The script registry still has one built-in descriptor, `engine::rotate`. The decision to generate descriptors stays with `beinsiculous/insiculous_2d#111`, where actual parser needs can inform the feature list.

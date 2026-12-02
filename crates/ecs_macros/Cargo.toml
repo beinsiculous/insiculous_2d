@@ -8,6 +8,6 @@ description = "Procedural macros for the ECS crate"
 proc-macro = true
 
 [dependencies]
-syn = { version = "2.0", features = ["full", "parsing"] }
+syn = { version = "2.0", default-features = false, features = ["derive", "parsing", "printing", "proc-macro"] }
 quote = "1.0"
 proc-macro2 = "1.0"
