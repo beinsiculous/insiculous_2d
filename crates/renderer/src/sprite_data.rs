@@ -63,7 +63,7 @@ pub struct SpriteInstance {
     pub depth: f32,
     /// Emissive intensity — 0.0 = no glow, >0.0 amplifies RGB above 1.0 so bloom picks it up
     pub emissive: f32,
-    /// SDF shape parameters: `[kind, corner_radius, border_width, reserved]`.
+    /// Fragment mask parameters: `[kind, corner_radius, border_width, alpha_cutoff]`.
     /// kind 0 = plain textured quad (default, zeroed == legacy behavior),
     /// 1 = rounded rect, 2 = circle. Radius/border are in local pixels.
     pub shape: [f32; 4],
@@ -99,7 +99,7 @@ impl SpriteInstance {
         }
     }
 
-    /// Set the SDF shape parameters (builder-style).
+    /// Set the fragment mask parameters (builder-style).
     pub fn with_shape(mut self, shape: [f32; 4]) -> Self {
         self.shape = shape;
         self
