@@ -10,7 +10,7 @@ use editor::console::Severity;
 use engine_core::assets::AssetManager;
 use engine_core::Game;
 
-use super::super::EditorGame;
+use super::{super::EditorGame, HotReload};
 
 /// A sheet as reloaded: what went into the world, kept by a play session for Stop.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +24,11 @@ pub(in crate::editor_game) struct ReloadedSheet {
 }
 
 impl ReloadedSheet {
+    fn apply_animation_data(&self, animation: &mut SpriteAnimation) {
+        animation.grid = self.grid;
+        animation.clips.clone_from(&self.clips);
+    }
+
     /// This reload on top of an earlier one in the same session: every handle either
     /// replaced is replaced by the newest.
     fn after(mut self, earlier: &ReloadedSheet) -> Self {
@@ -46,8 +51,7 @@ pub(in crate::editor_game) fn apply_sheet(world: &mut World, png: &str, sheet: &
         if animation.sheet.as_deref() != Some(png) {
             continue;
         }
-        animation.grid = sheet.grid;
-        animation.clips = sheet.clips.clone();
+        sheet.apply_animation_data(animation);
         if let Some(clamp) = clamp_current_frame(animation) {
             clamps.push(clamp);
         }
@@ -58,6 +62,22 @@ pub(in crate::editor_game) fn apply_sheet(world: &mut World, png: &str, sheet: &
         }
     }
     clamps
+}
+
+impl HotReload {
+    /// Give paused edits the current sheet data when they replay onto the snapshot.
+    /// The final sheet application still updates textures and reports playback clamps.
+    pub(in crate::editor_game) fn prepare_session_sheet_animations(&self, world: &mut World) {
+        if self.session_sheets.is_empty() {
+            return;
+        }
+        for entity in world.entities() {
+            let Some(animation) = world.get_mut::<SpriteAnimation>(entity) else { continue };
+            if let Some(sheet) = animation.sheet.as_deref().and_then(|path| self.session_sheets.get(path)) {
+                sheet.apply_animation_data(animation);
+            }
+        }
+    }
 }
 
 fn clamp_current_frame(animation: &mut SpriteAnimation) -> Option<String> {

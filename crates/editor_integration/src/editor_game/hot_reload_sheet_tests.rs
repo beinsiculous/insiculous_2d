@@ -89,6 +89,48 @@ fn a_cell_size_change_in_play_survives_stop() {
 }
 
 #[test]
+fn stop_keep_replays_autoplay_against_the_latest_sheet() {
+    for remove_dash in [false, true] {
+        let mut session = sheet_session(&sidecar(8, "Nearest", "0, 1"));
+        let entity = animated(&mut session);
+        session.watch_now();
+        press_play(&mut session.editor, &mut session.world);
+
+        session.write(
+            SIDECAR,
+            r#"SheetFile(version: 1, cell: (4, 4), filter: Nearest, clips: [("walk", (frames: [0, 1], fps: 6.0)), ("dash", (frames: [4, 5], fps: 12.0))])"#,
+        );
+        session.changed(SIDECAR);
+        session.editor.pause_for_dialog();
+        session.editor.editor.selection.select(entity);
+        crate::panel_renderer::select_next_autoplay(
+            &mut session.editor.editor,
+            &mut session.world,
+            &mut session.editor.command_history,
+        );
+        assert_eq!(animation(&session.world, entity).autoplay_clip(), Some("dash"));
+
+        if remove_dash {
+            session.write(SIDECAR, &sidecar(4, "Nearest", "0, 1"));
+            session.changed(SIDECAR);
+        }
+        let outcome = session.editor.stop_with_paused_edits(&mut session.world, PausedEdits::Keep);
+        assert_eq!(animation(&session.world, entity).grid, SheetGrid::new(4, 4));
+        if remove_dash {
+            assert_eq!((outcome.kept, outcome.dropped), (0, 1));
+            assert_eq!(animation(&session.world, entity).autoplay_clip(), Some("walk"));
+        } else {
+            assert_eq!((outcome.kept, outcome.dropped), (1, 0));
+            assert_eq!(animation(&session.world, entity).autoplay_clip(), Some("dash"));
+            assert!(session.editor.command_history.undo(&mut session.world));
+            assert_eq!(animation(&session.world, entity).autoplay_clip(), Some("walk"));
+            assert!(session.editor.command_history.redo(&mut session.world));
+            assert_eq!(animation(&session.world, entity).autoplay_clip(), Some("dash"));
+        }
+    }
+}
+
+#[test]
 fn a_new_filter_moves_the_sheets_sprites_to_the_new_texture_and_leaves_another_texture_alone_at_reload_and_at_stop() {
     let mut session = sheet_session(&sidecar(8, "Nearest", "0, 1"));
     let on_the_sheet = animated(&mut session);
@@ -151,4 +193,19 @@ fn a_playing_clip_the_reloaded_sheet_no_longer_has_is_named_and_stays_selected()
 
     assert_eq!(animation(&session.world, entity).current_clip.as_deref(), Some("walk"));
     assert!(session.console_mentions("clip 'walk' is no longer in the sheet"), "{:?}", session.console());
+
+    let saved = engine_core::test_support::save_to_ron(&session.world);
+    let parsed = engine_core::scene_loader::SceneLoader::parse(&saved).expect("saved scene parses");
+    let autoplay = parsed.entities.iter().flat_map(|entity| &entity.components)
+        .find_map(|component| match component {
+            engine_core::scene_data::ComponentData::SpriteAnimation { autoplay, .. } => Some(autoplay),
+            _ => None,
+        })
+        .expect("scene animation");
+    assert_eq!(*autoplay, None);
+    let (reloaded, _) = engine_core::test_support::load_ron(&saved);
+    let saved_animation = reloaded.entities().into_iter()
+        .find_map(|entity| reloaded.get::<SpriteAnimation>(entity))
+        .expect("saved animation");
+    assert_eq!(saved_animation.current_clip, None);
 }

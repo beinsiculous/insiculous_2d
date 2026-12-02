@@ -182,6 +182,157 @@ pub(super) fn position_of(ui: &UIContext, label: &str) -> Option<Vec2> {
         .map(|(_, position)| position)
 }
 
+pub(crate) fn select_next_autoplay(
+    editor: &mut EditorContext,
+    world: &mut World,
+    history: &mut CommandHistory,
+) {
+    let mut input = input::InputHandler::new();
+    let mut ui = inspector_frame(editor, world, &input);
+    let next = position_of(&ui, ">").expect("autoplay selector");
+    click_at(&mut ui, editor, world, &mut input, history, next);
+}
+
+fn animation_in_inspector(editor: &mut EditorContext, sheet: Option<&str>) -> (World, ecs::EntityId) {
+    let mut animation = ecs::SpriteAnimation::new(common::SheetGrid::new(4, 2))
+        .with_clip("walk", ecs::sprite_components::AnimationClip::new(vec![0, 5], 10.0));
+    animation.sheet = sheet.map(str::to_owned);
+    let mut world = World::new();
+    let entity = world.create_entity();
+    world.add_component(&entity, animation).expect("animation component");
+    editor.selection.select(entity);
+    (world, entity)
+}
+
+#[test]
+fn test_animation_inspector_grid_and_autoplay_are_undoable_and_survive_reload() {
+    use input::prelude::KeyCode;
+
+    let mut editor = EditorContext::new();
+    let (mut world, entity) = animation_in_inspector(&mut editor, None);
+    let original_grid = common::SheetGrid::from_cell_size(41, 20, 10, 10);
+    world.get_mut::<ecs::SpriteAnimation>(entity).expect("animation").grid = original_grid;
+    let mut ui = UIContext::new();
+    let mut input = input::InputHandler::new();
+    let mut history = CommandHistory::new();
+    input.keyboard_mut().handle_key_press(KeyCode::Enter);
+    inspector_frame_on(&mut ui, &mut editor, &mut world, &input, &mut history, |ui| {
+        ui.focus_text_input(editor::FieldId::new(0, 1, 0), "5");
+    });
+    let animation = world.get::<ecs::SpriteAnimation>(entity).expect("animation");
+    assert_eq!(animation.grid, common::SheetGrid::new(5, 2));
+
+    input.keyboard_mut().handle_key_release(KeyCode::Enter);
+    let next = position_of(&ui, ">").expect("autoplay selector");
+    click_at(&mut ui, &mut editor, &mut world, &mut input, &mut history, next);
+    let animation = world.get::<ecs::SpriteAnimation>(entity).expect("animation");
+    assert!(animation.playing);
+    assert_eq!(animation.current_clip.as_deref(), Some("walk"));
+
+    let serialized = engine_core::test_support::save_to_ron(&world);
+    let (reloaded, scene) = engine_core::test_support::load_ron(&serialized);
+    let loaded = reloaded.get::<ecs::SpriteAnimation>(scene.entities[0]).expect("saved animation");
+    assert_eq!(loaded.grid, common::SheetGrid::new(5, 2));
+    assert!(loaded.playing);
+    assert_eq!(loaded.current_clip.as_deref(), Some("walk"));
+
+    assert!(history.undo(&mut world));
+    assert!(!world.get::<ecs::SpriteAnimation>(entity).expect("animation").playing);
+    assert!(history.undo(&mut world));
+    assert_eq!(world.get::<ecs::SpriteAnimation>(entity).expect("animation").grid, original_grid);
+}
+
+#[test]
+fn test_animation_inspector_rejects_invalid_and_sidecar_owned_grid_edits() {
+    use input::prelude::KeyCode;
+
+    for (sheet, columns, expected_warning) in [
+        (None, "0", Some("positive whole number")),
+        (None, "2", Some("cell 5")),
+        (None, "16777217", Some("texture limit")),
+        (Some("tile.png"), "9", None),
+    ] {
+        let mut editor = EditorContext::new();
+        let (mut world, entity) = animation_in_inspector(&mut editor, sheet);
+        let mut ui = UIContext::new();
+        let mut input = input::InputHandler::new();
+        let mut history = CommandHistory::new();
+        input.keyboard_mut().handle_key_press(KeyCode::Enter);
+        inspector_frame_on(&mut ui, &mut editor, &mut world, &input, &mut history, |ui| {
+            ui.focus_text_input(editor::FieldId::new(0, 1, 0), columns);
+        });
+        let animation = world.get::<ecs::SpriteAnimation>(entity).expect("animation");
+        assert_eq!(animation.grid, common::SheetGrid::new(4, 2));
+        assert!(!history.is_dirty());
+        if let Some(warning) = expected_warning {
+            assert!(editor.status_bar.message().is_some_and(|message| message.contains(warning)));
+            let redraw = inspector_frame(&mut editor, &mut world, &input::InputHandler::new());
+            assert!(position_of(&redraw, "4").is_some());
+        } else {
+            assert!(position_of(&ui, "tile.sheet.ron").is_some(), "{:?}", drawn_text(&ui));
+        }
+    }
+}
+
+#[test]
+fn test_animation_inspector_undo_and_redo_keep_the_reloaded_sheet() {
+    use ecs::sprite_components::AnimationClip;
+
+    let mut editor = EditorContext::new();
+    let (mut world, entity) = animation_in_inspector(&mut editor, Some("sprites/deion.png"));
+    let mut history = CommandHistory::new();
+    select_next_autoplay(&mut editor, &mut world, &mut history);
+    assert_eq!(world.get::<ecs::SpriteAnimation>(entity).expect("animation").autoplay_clip(), Some("walk"));
+
+    let grid = common::SheetGrid::new(6, 2);
+    let clips = vec![("walk".into(), AnimationClip::new(vec![9], 5.0))];
+    let animation = world.get_mut::<ecs::SpriteAnimation>(entity).expect("animation");
+    animation.grid = grid;
+    animation.clips = clips.clone();
+
+    assert!(history.undo(&mut world));
+    let animation = world.get::<ecs::SpriteAnimation>(entity).expect("animation");
+    assert_eq!((animation.grid, &animation.clips), (grid, &clips));
+    assert_eq!(animation.autoplay_clip(), None);
+
+    assert!(history.redo(&mut world));
+    let animation = world.get::<ecs::SpriteAnimation>(entity).expect("animation");
+    assert_eq!((animation.grid, &animation.clips), (grid, &clips));
+    assert_eq!(animation.autoplay_clip(), Some("walk"));
+}
+
+#[test]
+fn test_animation_inspector_leaves_playback_to_the_state_machine() {
+    let mut editor = EditorContext::new();
+    let (mut world, entity) = animation_in_inspector(&mut editor, None);
+    world.add_component(&entity, ecs::ClipStateMachine::single("walk")).expect("state machine");
+    ecs::System::update(&mut ecs::ClipStateMachineSystem, &mut world, 0.0);
+    let ui = inspector_frame(&mut editor, &mut world, &input::InputHandler::new());
+    assert!(position_of(&ui, "State machine").is_some(), "{:?}", drawn_text(&ui));
+    assert!(position_of(&ui, ">").is_none(), "the Inspector offers no autoplay cycle");
+    assert!(position_of(&ui, "Columns").is_some(), "inline grid remains visible");
+}
+
+#[test]
+fn test_animation_inspector_cycles_unique_clip_names_in_order() {
+    use ecs::sprite_components::AnimationClip;
+
+    let mut editor = EditorContext::new();
+    let (mut world, entity) = animation_in_inspector(&mut editor, None);
+    let animation = world.get_mut::<ecs::SpriteAnimation>(entity).expect("animation");
+    animation.clips.push(("walk".into(), AnimationClip::new(vec![1], 8.0)));
+    animation.clips.push(("idle".into(), AnimationClip::new(vec![0], 10.0)));
+
+    let mut input = input::InputHandler::new();
+    let mut ui = inspector_frame(&mut editor, &mut world, &input);
+    let mut history = CommandHistory::new();
+    let next = position_of(&ui, ">").expect("autoplay selector");
+    for expected in [Some("walk"), Some("idle"), None] {
+        click_at(&mut ui, &mut editor, &mut world, &mut input, &mut history, next);
+        assert_eq!(world.get::<ecs::SpriteAnimation>(entity).expect("animation").autoplay_clip(), expected);
+    }
+}
+
 #[test]
 fn test_add_component_keeps_its_row_while_playing_and_a_click_opens_nothing() {
     // The button holds its place so the section is the same height in

@@ -896,3 +896,7 @@ plans keep their Junie references as records of what was true when written.
 2026-12-02 — Limited `ecs_macros` to the `syn` features used to parse `ComponentMeta` input and emit diagnostics (`beinsiculous/insiculous_2d#83`). The script registry still has one built-in descriptor, `engine::rotate`. The decision to generate descriptors stays with `beinsiculous/insiculous_2d#111`, where actual parser needs can inform the feature list.
 
 2026-12-02 — Installed the ALSA and udev development packages before the engine CI feature gate (`beinsiculous/insiculous_2d#176`). The conductor queue now reserves space with a compare-exchange loop that works on both the local compiler and rolling CI stable. A concurrent sender test checks that the last trigger slot is claimed once and a stop can still use the reserve. The inspector explicitly consumes pending edits from every color channel so lint cleanup preserves that behavior.
+
+2026-12-02 — SpriteAnimation in the Inspector:
+- Added typed inline columns and rows, named autoplay, and a read-only view of sheet-owned grid and clips through the existing component registry. Panel tests cover input validation, undo and scene reload (`beinsiculous/insiculous_2d#67`).
+- Stop → Keep Edits replays paused animation edits against refreshed sheet data and reports an autoplay edit as dropped when its clip is missing.
