@@ -1,19 +1,12 @@
 //! Selection and hover outlines for the scene view.
 //!
-//! Draws an axis-aligned rectangle around every selected entity (primary
-//! selection brighter than the rest) and a translucent one under the cursor.
-//! The outline consumes the same `PickableEntity` list viewport picking uses,
-//! so it can never disagree with what a click would select — which also means
-//! it is deliberately scoped to sprite-bearing entities: what the viewport
-//! cannot pick (cameras, empties, UI elements) it does not outline.
-
-use std::cmp::Ordering;
+//! Draws outlines and small handles using the viewport picker's bounds.
 
 use ecs::EntityId;
 use glam::Vec2;
 use ui::{Color, Rect, UIContext};
 
-use crate::picking::{PickableEntity, AABB};
+use crate::picking::{OrientedBounds, PickableEntity, AABB};
 use crate::selection::Selection;
 use crate::viewport::SceneViewport;
 
@@ -21,8 +14,8 @@ use crate::viewport::SceneViewport;
 const PRIMARY_WIDTH: f32 = 2.5;
 /// Outline width for secondary selections and the hover hint.
 const SECONDARY_WIDTH: f32 = 1.5;
-/// World-unit size below which an outline degenerates to a point — skip it.
-const MIN_OUTLINE_SIZE: f32 = 1e-3;
+/// Subdued stroke for an idle non-sprite handle.
+const HANDLE_WIDTH: f32 = 1.0;
 
 /// Colors for the selection/hover outlines, derived from the editor theme
 /// via `EditorTheme::selection_outline_colors()`.
@@ -57,33 +50,24 @@ pub fn outline_segments(center: Vec2, size: Vec2) -> [(Vec2, Vec2); 4] {
     [(bl, br), (br, tr), (tr, tl), (tl, bl)]
 }
 
-/// The entity the cursor is over: topmost by `(depth, entity_id)` — the same
-/// front-to-back preference picking uses, with a deterministic tiebreak.
-/// Deliberately margin- and cycle-free (hover is a hint, not a click), and
-/// tolerant of negative (flip) scales via the absolute size. On same-depth
-/// stacks the hint is best-effort: the picker cycles through the stack on
-/// repeated clicks, which no static hint can predict.
+/// The first entity under the cursor, without the click margin or cycling.
 pub fn hover_entity_at(
     screen_pos: Vec2,
     viewport: &SceneViewport,
     pickables: &[PickableEntity],
 ) -> Option<EntityId> {
-    let world_pos = viewport.screen_to_world(screen_pos);
     pickables
         .iter()
-        .filter(|p| visible_size(p).is_some())
-        .filter(|p| AABB::from_position_size(p.position, p.size.abs()).contains_point(world_pos))
-        .max_by(|a, b| {
-            a.depth
-                .total_cmp(&b.depth)
-                .then(a.entity_id.value().cmp(&b.entity_id.value()))
+        .filter(|entity| {
+            entity.screen_bounds(viewport).is_some_and(|shape| {
+                shape.has_area() && shape.contains(screen_pos, 0.0)
+            })
         })
-        .map(|p| p.entity_id)
+        .min_by(|first, second| first.front_first(second))
+        .map(|entity| entity.entity_id)
 }
 
-/// Draw outlines for every selected pickable (back-to-front so overlapping
-/// outlines layer deterministically) plus a translucent hover hint, clipped
-/// to the scene-view `bounds`.
+/// Draw idle handles, selected outlines, and a hover hint inside the viewport.
 pub fn render_selection_outline(
     ui: &mut UIContext,
     viewport: &SceneViewport,
@@ -95,13 +79,22 @@ pub fn render_selection_outline(
 ) {
     ui.push_clip_rect(bounds);
 
+    let visible_area = AABB::new(bounds.min(), bounds.max());
+    for entity in pickables.iter().filter(|entity| {
+        !entity.is_sprite() && !selection.contains(entity.entity_id) && hovered != Some(entity.entity_id)
+    }) {
+        if let Some(shape) = entity.screen_bounds(viewport).filter(|shape| shape.overlaps(visible_area)) {
+            draw_edges(ui, shape, colors.hovered, HANDLE_WIDTH);
+        }
+    }
+
     let mut selected: Vec<&PickableEntity> = pickables
         .iter()
         .filter(|p| selection.contains(p.entity_id))
         .collect();
     // Sort by depth so overlapping outlines layer correctly regardless of
     // selection order (front-most drawn last, ids break depth ties).
-    selected.sort_by(|a, b| depth_then_id(a, b));
+    selected.sort_by(|first, second| second.front_first(first));
 
     for pickable in selected {
         let is_primary = selection.primary() == Some(pickable.entity_id);
@@ -121,20 +114,6 @@ pub fn render_selection_outline(
     ui.pop_clip_rect();
 }
 
-/// Ascending draw order: lower depth (further back) first.
-fn depth_then_id(a: &PickableEntity, b: &PickableEntity) -> Ordering {
-    a.depth
-        .total_cmp(&b.depth)
-        .then(a.entity_id.value().cmp(&b.entity_id.value()))
-}
-
-/// The outline size for a pickable, or `None` when it degenerates to a point
-/// (zero scale) — negative flip scales outline at their absolute size.
-fn visible_size(pickable: &PickableEntity) -> Option<Vec2> {
-    let size = pickable.size.abs();
-    (size.x > MIN_OUTLINE_SIZE && size.y > MIN_OUTLINE_SIZE).then_some(size)
-}
-
 fn draw_outline(
     ui: &mut UIContext,
     viewport: &SceneViewport,
@@ -142,14 +121,15 @@ fn draw_outline(
     color: Color,
     width: f32,
 ) {
-    let Some(size) = visible_size(pickable) else { return };
-    crate::world_lines::draw_world_segments(
-        ui,
-        viewport,
-        outline_segments(pickable.position, size),
-        color,
-        width,
-    );
+    if let Some(shape) = pickable.screen_bounds(viewport).filter(|shape| shape.has_area()) {
+        draw_edges(ui, shape, color, width);
+    }
+}
+
+fn draw_edges(ui: &mut UIContext, shape: OrientedBounds, color: Color, width: f32) {
+    for (start, end) in shape.edges() {
+        ui.line(start, end, color, width);
+    }
 }
 
 #[cfg(test)]
@@ -255,7 +235,7 @@ mod tests {
         ];
         assert_eq!(hover_entity_at(center, &viewport, &stack), Some(entity(2)), "highest depth wins");
         let tied = [pickable(7, Vec2::ZERO, SIZE, 1.0), pickable(4, Vec2::ZERO, SIZE, 1.0)];
-        assert_eq!(hover_entity_at(center, &viewport, &tied), Some(entity(7)), "equal depths: the higher id, deterministically");
+        assert_eq!(hover_entity_at(center, &viewport, &tied), Some(entity(4)), "hover agrees with the first click on equal-depth sprites");
         let far = viewport.world_to_screen(Vec2::new(500.0, 500.0));
         assert_eq!(hover_entity_at(far, &viewport, &stack), None, "a miss hovers nothing");
 
@@ -274,5 +254,26 @@ mod tests {
         let mut ui = UIContext::new();
         render_selection_outline(&mut ui, &viewport, &selection, Some(entity(1)), &point, &colors(), bounds());
         assert_eq!(lines(&ui).len(), 0, "a degenerate outline is skipped");
+    }
+
+    #[test]
+    fn origin_handles_are_visible_before_hover_and_do_not_grow_when_zooming() {
+        let mut viewport = test_viewport();
+        let origin = PickableEntity::origin_handle(entity(1), Vec2::ZERO);
+        let offscreen = PickableEntity::origin_handle(entity(2), Vec2::splat(10_000.0));
+        let mut ui = UIContext::new();
+        let targets = [origin, offscreen];
+        for zoom in [0.4, 2.0] {
+            viewport.set_camera_zoom(zoom);
+            ui.begin_frame(&input::InputHandler::new(), WINDOW);
+            render_selection_outline(
+                &mut ui, &viewport, &Selection::new(), None, &targets, &colors(), bounds(),
+            );
+            ui.end_frame();
+            let drawn = lines(&ui);
+            assert_eq!(drawn.len(), 4, "only the on-screen handle draws");
+            assert!(drawn.iter().all(|(start, end, _, _)| (*end - *start).length() == 10.0));
+            assert_eq!(hover_entity_at(viewport.world_to_screen(Vec2::ZERO), &viewport, &targets), Some(entity(1)));
+        }
     }
 }

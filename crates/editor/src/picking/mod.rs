@@ -1,12 +1,19 @@
 //! Entity picking for the scene viewport.
 //!
 //! Handles click-to-select and rectangle selection for entities in the scene.
-//! Uses CPU-based AABB intersection with camera coordinate conversion.
+//! Projects the same bounds for click, marquee, hover, and outline drawing.
 
-use ecs::EntityId;
+use std::cmp::Ordering;
+
+use ecs::{EntityId, UiAnchor};
 use glam::Vec2;
 
 use crate::viewport::SceneViewport;
+
+mod geometry;
+pub(crate) use geometry::OrientedBounds;
+
+const HANDLE_HALF_SIZE_POINTS: f32 = 5.0;
 
 /// An axis-aligned bounding box in world coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -77,30 +84,106 @@ impl AABB {
 pub struct PickableEntity {
     /// Entity ID
     pub entity_id: EntityId,
-    /// Position in world coordinates
+    /// Center of a sprite or origin handle in world coordinates.
     pub position: Vec2,
-    /// Size (scale) in world units
+    /// Sprite size in world units. Handles have a fixed size on screen.
     pub size: Vec2,
-    /// Depth for sorting (higher = in front)
+    /// Sprite depth for sorting (higher = in front).
     pub depth: f32,
+    shape: PickShape,
+}
+
+#[derive(Debug, Clone)]
+enum PickShape {
+    Sprite { rotation: f32 },
+    Origin,
+    Hud { anchor: UiAnchor, offset_points: Vec2 },
 }
 
 impl PickableEntity {
-    /// Create a new pickable entity.
+    /// Create a pickable sprite before optional rotation.
     pub fn new(entity_id: EntityId, position: Vec2, size: Vec2, depth: f32) -> Self {
         Self {
             entity_id,
             position,
             size,
             depth,
+            shape: PickShape::Sprite { rotation: 0.0 },
         }
     }
 
-    /// Get the AABB for this entity. Uses the absolute size so sprites
-    /// flipped via a negative scale stay clickable (a raw negative size
-    /// would give `min > max` and never contain any point).
-    pub fn aabb(&self) -> AABB {
-        AABB::from_position_size(self.position, self.size.abs())
+    /// Orient the sprite's bounds by its world rotation in radians.
+    pub fn with_rotation(mut self, rotation: f32) -> Self {
+        if let PickShape::Sprite { rotation: sprite_rotation } = &mut self.shape {
+            *sprite_rotation = rotation;
+        }
+        self
+    }
+
+    /// Create an editor handle at a world entity's transform origin.
+    pub fn origin_handle(entity_id: EntityId, position: Vec2) -> Self {
+        Self { entity_id, position, size: Vec2::ZERO, depth: 0.0, shape: PickShape::Origin }
+    }
+
+    /// Create an editor handle at a HUD element's viewport anchor and offset in points.
+    pub fn hud_handle(entity_id: EntityId, anchor: UiAnchor, offset_points: Vec2) -> Self {
+        Self {
+            entity_id,
+            position: Vec2::ZERO,
+            size: Vec2::ZERO,
+            depth: 0.0,
+            shape: PickShape::Hud { anchor, offset_points },
+        }
+    }
+
+    pub(crate) fn is_sprite(&self) -> bool {
+        matches!(self.shape, PickShape::Sprite { .. })
+    }
+
+    /// World bounds for camera framing. A HUD handle has no world position.
+    pub fn world_bounds(&self) -> Option<AABB> {
+        self.world_box().map(OrientedBounds::envelope)
+    }
+
+    fn world_box(&self) -> Option<OrientedBounds> {
+        let rotation = match self.shape {
+            PickShape::Sprite { rotation } => rotation,
+            PickShape::Origin => 0.0,
+            PickShape::Hud { .. } => return None,
+        };
+        let bounds = OrientedBounds::new(self.position, self.size, rotation);
+        bounds.is_finite().then_some(bounds)
+    }
+
+    pub(crate) fn screen_bounds(&self, viewport: &SceneViewport) -> Option<OrientedBounds> {
+        let handle_size = Vec2::splat(2.0 * HANDLE_HALF_SIZE_POINTS);
+        let bounds = match self.shape {
+            PickShape::Sprite { rotation } => OrientedBounds::new(
+                viewport.world_to_screen(self.position),
+                self.size * viewport.camera_zoom(),
+                -rotation,
+            ),
+            PickShape::Origin => {
+                OrientedBounds::new(viewport.world_to_screen(self.position), handle_size, 0.0)
+            }
+            PickShape::Hud { anchor, offset_points } => {
+                let area = viewport.viewport_bounds();
+                if area.width <= 0.0 || area.height <= 0.0 || !offset_points.is_finite() {
+                    return None;
+                }
+                let anchor = ecs::resolve_anchored_pos(anchor, offset_points, Vec2::ZERO, area.size());
+                let inset = Vec2::splat(HANDLE_HALF_SIZE_POINTS).min(area.size() * 0.5);
+                let center = area.position() + anchor.clamp(inset, area.size() - inset);
+                OrientedBounds::new(center, handle_size, 0.0)
+            }
+        };
+        bounds.is_finite().then_some(bounds)
+    }
+
+    pub(crate) fn front_first(&self, other: &Self) -> Ordering {
+        other.is_sprite().cmp(&self.is_sprite())
+            .then_with(|| other.depth.total_cmp(&self.depth))
+            .then_with(|| self.entity_id.value().cmp(&other.entity_id.value()))
     }
 }
 
@@ -131,12 +214,16 @@ impl PickResult {
 /// Handles entity picking in the scene viewport.
 #[derive(Debug, Clone)]
 pub struct EntityPicker {
-    /// Margin added to entity bounds for easier picking (in world units)
+    /// Margin added to click bounds for easier picking, in physical pixels.
     pub pick_margin: f32,
     /// Index for cycling through overlapping entities on repeated clicks
     cycle_index: usize,
     /// Last pick position (for cycle detection)
     last_pick_pos: Option<Vec2>,
+    /// Front-to-back hits from the last click, before cycling.
+    last_hit_stack: Vec<EntityId>,
+    /// Primary after the last click was applied, possibly with selection modifiers.
+    last_click_primary: Option<EntityId>,
     /// Distance threshold for considering a click at the same position
     same_position_threshold: f32,
 }
@@ -154,72 +241,100 @@ impl EntityPicker {
             pick_margin: 2.0,
             cycle_index: 0,
             last_pick_pos: None,
+            last_hit_stack: Vec::new(),
+            last_click_primary: None,
             same_position_threshold: 5.0,
         }
     }
 
-    /// Pick entities at a screen position.
-    ///
-    /// Returns entities sorted by depth (front to back).
+    /// Pick entities at a screen position when one UI point is one pixel.
     pub fn pick_at_screen_pos(
         &mut self,
         viewport: &SceneViewport,
         screen_pos: Vec2,
         entities: &[PickableEntity],
     ) -> PickResult {
-        let world_pos = viewport.screen_to_world(screen_pos);
-        self.pick_at_world_pos(world_pos, screen_pos, entities)
+        self.pick_at_scaled_screen_pos(viewport, screen_pos, 1.0, entities)
     }
 
-    /// Pick entities at a world position.
+    /// Pick entities at a screen position in points, keeping the margin in pixels.
+    pub fn pick_at_scaled_screen_pos(
+        &mut self,
+        viewport: &SceneViewport,
+        screen_pos: Vec2,
+        pixels_per_point: f32,
+        entities: &[PickableEntity],
+    ) -> PickResult {
+        let margin = self.pick_margin / pixels_per_point;
+        let hits = sorted_hits(entities, |entity| {
+            entity.screen_bounds(viewport).is_some_and(|bounds| bounds.contains(screen_pos, margin))
+        });
+        self.cycle_click(screen_pos, hits)
+    }
+
+    /// Pick a sprite for a texture drop without advancing the click cycle.
+    pub fn sprite_at_screen_pos(
+        &self,
+        viewport: &SceneViewport,
+        screen_pos: Vec2,
+        pixels_per_point: f32,
+        entities: &[PickableEntity],
+    ) -> Option<EntityId> {
+        let margin = self.pick_margin / pixels_per_point;
+        entities.iter().filter(|entity| {
+            entity.is_sprite()
+                && entity.screen_bounds(viewport).is_some_and(|bounds| bounds.contains(screen_pos, margin))
+        })
+        .min_by(|first, second| first.front_first(second))
+        .map(|entity| entity.entity_id)
+    }
+
+    /// Pick at a world position without projection, using the margin at unit zoom and scale.
     pub fn pick_at_world_pos(
         &mut self,
         world_pos: Vec2,
         screen_pos: Vec2,
         entities: &[PickableEntity],
     ) -> PickResult {
-        // Check if this is a repeat click at the same position
+        let hits = sorted_hits(entities, |entity| {
+            entity.world_box().is_some_and(|bounds| bounds.contains(world_pos, self.pick_margin))
+        });
+        self.cycle_click(screen_pos, hits)
+    }
+
+    fn cycle_click(&mut self, screen_pos: Vec2, mut hits: PickResult) -> PickResult {
         let is_same_position = self.last_pick_pos.is_some_and(|last| {
             (screen_pos - last).length() < self.same_position_threshold
         });
-
-        // Find all entities that contain the point
-        let mut hits: Vec<(EntityId, f32)> = entities
-            .iter()
-            .filter(|e| {
-                let aabb = e.aabb().expand(self.pick_margin);
-                aabb.contains_point(world_pos)
-            })
-            .map(|e| (e.entity_id, e.depth))
-            .collect();
-
-        // Sort by depth (higher depth = in front); ids break equal-depth ties
-        // so downstream selection order (and thus the primary) is deterministic.
-        hits.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.value().cmp(&b.0.value())));
-
-        // Handle cycling for overlapping entities
-        if is_same_position && hits.len() > 1 {
+        if is_same_position && hits.len() > 1 && hits.hits == self.last_hit_stack {
             self.cycle_index = (self.cycle_index + 1) % hits.len();
-            // Rotate the list so the cycled entity is first
-            let cycled: Vec<_> = hits
-                .iter()
-                .cycle()
-                .skip(self.cycle_index)
-                .take(hits.len())
-                .map(|(id, _)| *id)
-                .collect();
-
-            self.last_pick_pos = Some(screen_pos);
-            return PickResult { hits: cycled };
+        } else {
+            self.cycle_index = 0;
+            self.last_hit_stack.clone_from(&hits.hits);
         }
-
-        // Reset cycle for new position
-        self.cycle_index = 0;
+        hits.hits.rotate_left(self.cycle_index);
         self.last_pick_pos = Some(screen_pos);
+        hits
+    }
 
-        PickResult {
-            hits: hits.into_iter().map(|(id, _)| id).collect(),
+    /// Start a fresh cycle after a non-click selection gesture.
+    pub fn reset_cycle(&mut self) {
+        self.cycle_index = 0;
+        self.last_pick_pos = None;
+        self.last_hit_stack.clear();
+        self.last_click_primary = None;
+    }
+
+    /// Discard a previous click's cycle if another control changed the primary selection.
+    pub fn reset_cycle_if_primary_changed(&mut self, primary: Option<EntityId>) {
+        if self.last_click_primary != primary {
+            self.reset_cycle();
         }
+    }
+
+    /// Remember the primary left by the click, including Shift and Ctrl behavior.
+    pub fn note_click_selection(&mut self, primary: Option<EntityId>) {
+        self.last_click_primary = primary;
     }
 
     /// Pick all entities within a screen rectangle.
@@ -230,38 +345,24 @@ impl EntityPicker {
         screen_end: Vec2,
         entities: &[PickableEntity],
     ) -> PickResult {
-        // Convert screen rect to world rect
-        let world_start = viewport.screen_to_world(screen_start);
-        let world_end = viewport.screen_to_world(screen_end);
-
-        // Create selection AABB (handle any corner order)
-        let selection_aabb = AABB::new(
-            Vec2::new(world_start.x.min(world_end.x), world_start.y.min(world_end.y)),
-            Vec2::new(world_start.x.max(world_end.x), world_start.y.max(world_end.y)),
-        );
-
-        self.pick_in_world_rect(selection_aabb, entities)
+        let rect = AABB::new(screen_start.min(screen_end), screen_start.max(screen_end));
+        sorted_hits(entities, |entity| {
+            entity.screen_bounds(viewport).is_some_and(|bounds| bounds.overlaps(rect))
+        })
     }
 
     /// Pick all entities within a world rectangle.
     pub fn pick_in_world_rect(&self, rect: AABB, entities: &[PickableEntity]) -> PickResult {
-        let mut hits: Vec<(EntityId, f32)> = entities
-            .iter()
-            .filter(|e| {
-                let aabb = e.aabb();
-                aabb.intersects(&rect)
-            })
-            .map(|e| (e.entity_id, e.depth))
-            .collect();
-
-        // Sort by depth (higher depth = in front); ids break equal-depth ties
-        // so downstream selection order (and thus the primary) is deterministic.
-        hits.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.value().cmp(&b.0.value())));
-
-        PickResult {
-            hits: hits.into_iter().map(|(id, _)| id).collect(),
-        }
+        sorted_hits(entities, |entity| {
+            entity.world_box().is_some_and(|bounds| bounds.overlaps(rect))
+        })
     }
+}
+
+fn sorted_hits(entities: &[PickableEntity], hit: impl Fn(&PickableEntity) -> bool) -> PickResult {
+    let mut hits: Vec<_> = entities.iter().filter(|entity| hit(entity)).collect();
+    hits.sort_by(|first, second| first.front_first(second));
+    PickResult { hits: hits.into_iter().map(|entity| entity.entity_id).collect() }
 }
 
 #[cfg(test)]

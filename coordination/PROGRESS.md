@@ -873,6 +873,10 @@ Tracked `edit_buffer_untouched` across `WidgetPersistentState`, `UIContext::focu
 - Raised dock headers to 28 UI points and kept clipped, shortened titles clear of the one-point inactive tab separator. The scene header now uses the same title layout (`beinsiculous/insiculous_2d#139`).
 - Verified the scope-aware scrub fix from Playground UX batch 10b still blocks presses under overlays. Added a regression test in which the floating overlay's own field scrubs and commits while the covered field stays unchanged (`beinsiculous/insiculous_2d#134`). A drag that starts in the open retains ownership across chrome, as settled in batch 10b.
 
+2026-12-02 — Editor viewport picking (beinsiculous/insiculous_2d#136):
+- Click, marquee, hover, and outline drawing use the same projected geometry. Sprites use the art's rotated offset, world rotation, and absolute rendered size. Click slack stays at two physical pixels across camera and editor zooms.
+- Non-sprite transforms use small origin handles. HUD elements use viewport-anchored handles that stay fixed under camera movement. Frame Selected leaves a HUD-only selection alone, and texture drops still search only sprites.
+- Repeated clicks cycle only through an unchanged stack with the same primary. Marquee completion restarts the cycle, and offscreen handles emit no draw commands.
 2026-12-02 — Verify pinned sprites when building web bundles:
 - The build script checks each pinned game's or playground project's sprites before compilation and checks the packaged bytes again before site sync. Site sync requires the art checkout for pinned projects. Local standalone builds can use the shipped copies (`beinsiculous/insiculous_2d#68`).
 ## 2026-12-02 — Retire the Junie mirror
