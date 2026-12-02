@@ -881,3 +881,5 @@ audit plan moves to `coordination/audit-unit-tests.md`. The Junie extension and 
 retired with the tree. The MCP configuration contained a committed credential, whose revocation is
 tracked at beinsiculous/insiculous_2d#267; no secret is copied into this record. Historical cleanup
 plans keep their Junie references as records of what was true when written.
+
+2026-12-02 — Limited `ecs_macros` to the `syn` features used to parse `ComponentMeta` input and emit diagnostics (`beinsiculous/insiculous_2d#83`). The script registry still has one built-in descriptor, `engine::rotate`. The decision to generate descriptors stays with `beinsiculous/insiculous_2d#111`, where actual parser needs can inform the feature list.
