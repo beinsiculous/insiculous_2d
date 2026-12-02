@@ -164,6 +164,11 @@ fn build_inspector_extras<'a>(
         drag_drop: &mut editor.drag_drop,
         inspector_state: &mut editor.inspector_state,
         texture_display,
+        animation_sidecar_display: world
+            .get::<ecs::SpriteAnimation>(entity_id)
+            .and_then(|animation| animation.sheet.as_deref())
+            .map(|sheet| engine_core::sheet_file::sidecar_path_for(sheet).display().to_string()),
+        animation_driven_by_state_machine: world.get::<ecs::ClipStateMachine>(entity_id).is_some(),
         warnings: Vec::new(),
         scroll_target: editor.inspector_scroll_request,
         scroll_target_y: None,

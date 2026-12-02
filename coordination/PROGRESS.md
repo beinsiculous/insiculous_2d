@@ -872,3 +872,7 @@ Tracked `edit_buffer_untouched` across `WidgetPersistentState`, `UIContext::focu
 2026-12-02 — Editor Sprint 7, dock headers and float scrub overlays:
 - Raised dock headers to 28 UI points and kept clipped, shortened titles clear of the one-point inactive tab separator. The scene header now uses the same title layout (`beinsiculous/insiculous_2d#139`).
 - Verified the scope-aware scrub fix from Playground UX batch 10b still blocks presses under overlays. Added a regression test in which the floating overlay's own field scrubs and commits while the covered field stays unchanged (`beinsiculous/insiculous_2d#134`). A drag that starts in the open retains ownership across chrome, as settled in batch 10b.
+
+2026-12-02 — SpriteAnimation in the Inspector:
+- Added typed inline columns and rows, named autoplay, and a read-only view of sheet-owned grid and clips through the existing component registry. Panel tests cover input validation, undo and scene reload (`beinsiculous/insiculous_2d#67`).
+- Stop → Keep Edits replays paused animation edits against refreshed sheet data and reports an autoplay edit as dropped when its clip is missing.

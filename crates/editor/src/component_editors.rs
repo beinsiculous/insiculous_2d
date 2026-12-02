@@ -16,6 +16,8 @@ pub mod grid_backdrop;
 pub use grid_backdrop::edit_grid_backdrop;
 pub mod sound_emitter;
 pub use sound_emitter::{edit_sound_emitter, EditBindingState};
+mod sprite_animation;
+pub(crate) use sprite_animation::edit_sprite_animation;
 pub mod sprite_tiling;
 pub use sprite_tiling::edit_sprite_tiling;
 

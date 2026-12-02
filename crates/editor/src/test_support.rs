@@ -67,6 +67,8 @@ pub(crate) fn extras<'a>(
         drag_drop,
         inspector_state,
         texture_display: None,
+        animation_sidecar_display: None,
+        animation_driven_by_state_machine: false,
         warnings: Vec::new(),
         scroll_target: None,
         scroll_target_y: None,

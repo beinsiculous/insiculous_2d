@@ -11,12 +11,14 @@ mod component_commands;
 mod entity_commands;
 mod rebase;
 mod set_commands;
+mod sprite_animation;
 
 pub use component_commands::{
     AddComponentCommand, RemoveComponentCommand, SetComponentValueCommand,
 };
 pub use entity_commands::{CreateEntityCommand, DeleteEntityCommand, MacroCommand};
 pub use rebase::Rebase;
+pub(crate) use sprite_animation::{frame_outside_grid, SetSpriteAnimationCommand};
 pub(crate) use rebase::{entity_is_alive, patch_changed_leaves, script_references_resolve};
 pub use set_commands::{
     NudgeCommand, RenameEntityCommand, SetBehaviorCommand, SetColliderCommand,
