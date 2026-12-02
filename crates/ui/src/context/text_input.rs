@@ -146,7 +146,7 @@ impl UIContext {
             .get_state_if_exists(id)
             .and_then(|s| s.scrub)
             .is_some_and(|s| s.active);
-        if input.mouse_just_released {
+        if input.mouse_just_released || !input.mouse_down {
             self.interaction.get_state(id).scrub = None;
         }
 
@@ -196,7 +196,7 @@ impl UIContext {
                 FloatInputResult { invalid, ..FloatInputResult::unchanged(value) }
             }
             EditFieldEvent::Committed { text, untouched } => {
-                self.commit_float_input(value, &text, untouched, &opts, bounds, font)
+                self.commit_float_input(id, value, &text, untouched, &opts, bounds)
             }
         }
     }
@@ -239,17 +239,21 @@ impl UIContext {
 
         let scrub = self.interaction.get_state_if_exists(id).and_then(|s| s.scrub)?;
 
-        // Escape mid-scrub: restore the start value and end the gesture.
-        if input.escape_pressed {
+        // Escape or focus loss mid-scrub: restore the start value and end the
+        // gesture without firing a click or keeping a scrub live.
+        if input.escape_pressed || input.focus_lost {
             self.interaction.get_state(id).scrub = None;
             self.draw_float_value(bounds, scrub.start_value, opts.suffix, false, font);
-            self.note_edit_commit();
-            return Some(FloatInputResult {
-                value: scrub.start_value,
-                changed: (scrub.start_value - value).abs() > f32::EPSILON,
-                committed: true,
-                ..FloatInputResult::default()
-            });
+            if input.escape_pressed || scrub.active {
+                self.note_edit_commit(id);
+                return Some(FloatInputResult {
+                    value: scrub.start_value,
+                    changed: (scrub.start_value - value).abs() > f32::EPSILON,
+                    committed: true,
+                    ..FloatInputResult::default()
+                });
+            }
+            return Some(FloatInputResult::unchanged(value));
         }
 
         if input.mouse_down {
@@ -286,7 +290,7 @@ impl UIContext {
             // Scrub release: the last emitted value stands; seal the gesture.
             self.interaction.get_state(id).scrub = None;
             self.draw_float_value(bounds, value, opts.suffix, false, font);
-            self.note_edit_commit();
+            self.note_edit_commit(id);
             return Some(FloatInputResult {
                 value,
                 committed: true,
@@ -331,7 +335,7 @@ impl UIContext {
         match self.edit_field(id, bounds, font, value, || value.to_string(), is_valid) {
             EditFieldEvent::Committed { text: new_text, .. } => {
                 self.draw_text_input_box(bounds, &new_text, false, font);
-                self.note_edit_commit();
+                self.note_edit_commit(id);
                 Some(new_text)
             }
             _ => None,
@@ -347,13 +351,14 @@ impl UIContext {
     /// reverts to the pre-edit value — never a silent half-result.
     fn commit_float_input(
         &mut self,
+        id: WidgetId,
         fallback: f32,
         text: &str,
         untouched: bool,
         opts: &FloatFieldOpts,
         bounds: Rect,
-        font: Option<FontHandle>,
     ) -> FloatInputResult {
+        let font = self.resolve_font(opts.font);
         if untouched {
             let new_value = if opts.hard_clamp {
                 fallback.clamp(opts.min, opts.max)
@@ -361,7 +366,7 @@ impl UIContext {
                 fallback
             };
             self.draw_float_value(bounds, new_value, opts.suffix, false, font);
-            self.note_edit_commit();
+            self.note_edit_commit(id);
             return FloatInputResult {
                 value: new_value,
                 changed: (new_value - fallback).abs() > f32::EPSILON,
@@ -379,7 +384,7 @@ impl UIContext {
             None => fallback,
         };
         self.draw_float_value(bounds, new_value, opts.suffix, false, font);
-        self.note_edit_commit();
+        self.note_edit_commit(id);
         let changed = (new_value - fallback).abs() > f32::EPSILON;
         // Only a NEW typed value warns — a parse failure reverts, and a
         // value that was already outside its range is not the user's doing.

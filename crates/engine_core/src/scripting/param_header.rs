@@ -2,15 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use glam::Vec2;
-
-use ecs::script::ScriptValue;
+use crate::script_data::ScriptValueData;
 
 use super::rhai_bindings::create_rhai_engine;
 use super::runner::{ScriptError, ScriptErrorKind};
 
 /// Parsed header block with owned default values.
-pub fn parse_param_header(source: &str) -> Result<BTreeMap<String, ScriptValue>, ScriptError> {
+pub fn parse_param_header(source: &str) -> Result<BTreeMap<String, ScriptValueData>, ScriptError> {
     let mut params = BTreeMap::new();
 
     for (line_index, line) in source.lines().enumerate() {
@@ -49,7 +47,7 @@ pub fn parse_param_header(source: &str) -> Result<BTreeMap<String, ScriptValue>,
                     kind: ScriptErrorKind::Header,
                     message: format!("Invalid f32 literal '{default_str}': {e}"),
                 })?;
-                ScriptValue::F32(parsed)
+                ScriptValueData::F32(parsed)
             }
             "i32" => {
                 let parsed: i32 = default_str.parse().map_err(|e| ScriptError {
@@ -58,7 +56,7 @@ pub fn parse_param_header(source: &str) -> Result<BTreeMap<String, ScriptValue>,
                     kind: ScriptErrorKind::Header,
                     message: format!("Invalid i32 literal '{default_str}': {e}"),
                 })?;
-                ScriptValue::I32(parsed)
+                ScriptValueData::I32(parsed)
             }
             "bool" => {
                 let parsed: bool = default_str.parse().map_err(|e| ScriptError {
@@ -67,11 +65,11 @@ pub fn parse_param_header(source: &str) -> Result<BTreeMap<String, ScriptValue>,
                     kind: ScriptErrorKind::Header,
                     message: format!("Invalid bool literal '{default_str}': {e}"),
                 })?;
-                ScriptValue::Bool(parsed)
+                ScriptValueData::Bool(parsed)
             }
             "str" => {
                 let unquoted = default_str.trim_matches('"').trim_matches('\'');
-                ScriptValue::Str(unquoted.to_string())
+                ScriptValueData::Str(unquoted.to_string())
             }
             "vec2" => {
                 let stripped = default_str
@@ -99,11 +97,11 @@ pub fn parse_param_header(source: &str) -> Result<BTreeMap<String, ScriptValue>,
                     kind: ScriptErrorKind::Header,
                     message: format!("Invalid vec2 y '{}': {e}", parts[1]),
                 })?;
-                ScriptValue::Vec2(Vec2::new(x, y))
+                ScriptValueData::Vec2((x, y))
             }
             "entity" => {
                 let unquoted = default_str.trim_matches('"').trim_matches('\'');
-                ScriptValue::Str(unquoted.to_string())
+                ScriptValueData::Entity(unquoted.to_string())
             }
             "color" => {
                 let stripped = default_str
@@ -129,7 +127,7 @@ pub fn parse_param_header(source: &str) -> Result<BTreeMap<String, ScriptValue>,
                         message: format!("Invalid color channel '{p}': {e}"),
                     })?;
                 }
-                ScriptValue::Color(c)
+                ScriptValueData::Color((c[0], c[1], c[2], c[3]))
             }
             other => {
                 return Err(ScriptError {

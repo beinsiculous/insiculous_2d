@@ -2,9 +2,10 @@
 
 The engine and the website (`beinsiculous.com`, repo `insiculous_web`) share
 one origin, so **localStorage is the integration surface** for player
-progress. This document is the contract; the site's reader
-(`insiculous_web/src/lib/games-achievements.js`) and the engine's save-store seam
-(`crates/engine_core/src/save_store/mod.rs`) both conform to it. Settled on
+progress. This document is the contract; the site's readers
+(`insiculous_web/src/lib/games-achievements.js` and `games-scores.js`), its
+versioned backup writer (`games-backup.js`) and the engine's save-store seam
+(`crates/engine_core/src/save_store/mod.rs`) conform to it. Settled on
 beinsiculous/insiculous_2d#17.
 
 ## Keys
@@ -100,6 +101,41 @@ Mode strings are game-defined (lowercase, stable — e.g. `"single"`,
 The site does not read this key; it exists so bindings survive a reload. A
 renamed game's engine reads its former key when the new one is absent.
 
+## The site's progress display and backup writer
+
+The game page and `/profile/` read achievements and scores from both current and
+former keys. `insiculous-save` is their immediate same-tab refresh path; polling
+is only a compatibility fallback for older bundles.
+
+`/profile/` also exports a versioned game-progress backup and restores it by
+merging into the same native documents. Restore and game-progress deletion use
+the origin-wide `beinsiculous.games.progress-writers` Web Lock exclusively;
+playable game pages hold it shared while their engine runs. The engine's
+`pagehide` guard stops the frame loop permanently and its key-handler gate refuses
+pre-frame events, so a back/forward-cache entry does not resume as a stale writer.
+The site reacquires the shared lock when such a page is restored. A game that had
+to boot without a lock because storage was unavailable keeps its game writes fenced
+for that document's life.
+
+The site writes only nonnegative JavaScript-safe integers, well-formed Unicode
+ids/modes, and the exact native shapes above. Valid bidirectional fixtures in
+`crates/engine_core/fixtures/game-progress-v1/` are deserialized by these Rust
+types and accepted by the JavaScript reader. Invalid numeric-token and Unicode
+fixtures are rejected by both sides, before JavaScript can round them into a
+different value. Both repositories pin the same fixture-directory digest and the
+working set compares the copies byte for byte.
+An unreadable destination is skipped, never treated as empty. Import stages
+writes and rolls back original bytes/key absence on failure.
+
+One deliberate display/merge distinction: the site's reader treats zero and
+out-of-display-range timestamps as undated, and its backup merge prefers a
+displayable date over an undated record. The engine's native achievement merge
+uses numeric `min`, so zero wins there: if a former key holds zero for an id and
+the current key holds a real date, the next native fold and save permanently
+replaces that current date with zero. Restore refuses both sides of such a
+current/former conflict and names the skipped pair rather than claiming or
+accelerating that loss.
+
 ## The save event
 
 Same-tab localStorage writes never fire the browser's `storage` event, so
@@ -160,5 +196,5 @@ in registration order:
   gamepad backends are still probed on the way (they degrade to disabled). `scripts/build_wasm.sh`
   runs this host build on every bundle build and refuses an empty manifest.
 - **Who reads it:** The site (`insiculous_web`) reads each game's manifest at build time.
-  `/achievements/` lists every achievement (locked and unlocked) with full titles and descriptions;
-  `/games/` and `/profile/` take real names from the manifest for unlocked achievements.
+  `/profile/` lists every achievement (locked and unlocked) with full titles and descriptions;
+  `/games/` and the game pages take real names from the manifest.

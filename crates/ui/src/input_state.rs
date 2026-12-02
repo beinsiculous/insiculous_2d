@@ -56,6 +56,8 @@ pub struct InputState {
     /// Whether either Ctrl key is held (snaps scrub gestures to whole
     /// steps)
     pub ctrl_down: bool,
+    /// Whether the window lost focus on this frame.
+    pub focus_lost: bool,
 }
 
 impl Default for InputState {
@@ -81,7 +83,48 @@ impl Default for InputState {
             down_pressed: false,
             shift_down: false,
             ctrl_down: false,
+            focus_lost: false,
         }
+    }
+}
+
+/// Saved UI mouse button and wheel flags for temporarily masking pointer
+/// actions inside a scoped update without losing end-of-frame cleanup.
+#[derive(Debug, Clone, Copy)]
+pub struct MaskedMouseInput {
+    mouse_down: bool,
+    mouse_just_pressed: bool,
+    mouse_just_released: bool,
+    mouse_right_just_pressed: bool,
+    scroll_delta: f32,
+}
+
+impl InputState {
+    /// Save the current mouse button and wheel state and clear it for the
+    /// remainder of a scoped pass.
+    pub fn mask_mouse(&mut self) -> MaskedMouseInput {
+        let saved = MaskedMouseInput {
+            mouse_down: self.mouse_down,
+            mouse_just_pressed: self.mouse_just_pressed,
+            mouse_just_released: self.mouse_just_released,
+            mouse_right_just_pressed: self.mouse_right_just_pressed,
+            scroll_delta: self.scroll_delta,
+        };
+        self.mouse_down = false;
+        self.mouse_just_pressed = false;
+        self.mouse_just_released = false;
+        self.mouse_right_just_pressed = false;
+        self.scroll_delta = 0.0;
+        saved
+    }
+
+    /// Restore the mouse button and wheel state previously saved by [`Self::mask_mouse`].
+    pub fn restore_mouse(&mut self, saved: MaskedMouseInput) {
+        self.mouse_down = saved.mouse_down;
+        self.mouse_just_pressed = saved.mouse_just_pressed;
+        self.mouse_just_released = saved.mouse_just_released;
+        self.mouse_right_just_pressed = saved.mouse_right_just_pressed;
+        self.scroll_delta = saved.scroll_delta;
     }
 }
 
@@ -227,6 +270,7 @@ impl InputState {
             down_pressed,
             shift_down: shift,
             ctrl_down: ctrl,
+            focus_lost: input.focus_lost(),
         }
     }
 }

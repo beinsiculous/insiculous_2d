@@ -94,6 +94,11 @@ pub fn script_ref_from_data(
                     .params
                     .insert(key.clone(), ScriptValue::Color([*r, *g, *b, *a]));
             }
+            ScriptValueData::Entity(target_name) if target_name.is_empty() => {
+                script
+                    .params
+                    .insert(key.clone(), ScriptValue::Entity(ScriptValue::unset_entity()));
+            }
             ScriptValueData::Entity(target_name) => {
                 pending.0.push(PendingScriptTarget {
                     owner,
@@ -162,9 +167,10 @@ pub fn scripts_to_data(world: &World, scripts: &Scripts) -> Vec<ScriptRefData> {
                     ScriptValue::Vec2(v) => ScriptValueData::Vec2((v.x, v.y)),
                     ScriptValue::Color(c) => ScriptValueData::Color((c[0], c[1], c[2], c[3])),
                     ScriptValue::Entity(id) if *id == ScriptValue::unset_entity() => {
-                        // Placeholder — never chosen; dropping it is not
-                        // data loss.
-                        continue;
+                        // Persist unset entity params as an empty name so an
+                        // unresolved default stays unset across save/load
+                        // instead of falling back to a header default on reload.
+                        ScriptValueData::Entity(String::new())
                     }
                     ScriptValue::Entity(id) => match world.get::<Name>(*id) {
                         Some(name) => ScriptValueData::Entity(name.0.clone()),

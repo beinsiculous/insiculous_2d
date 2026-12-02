@@ -7,6 +7,10 @@ use std::rc::Rc;
 use rhai::{Engine, Scope, AST};
 
 use ecs::script::ScriptValue;
+use ecs::sprite_components::Name;
+use ecs::World;
+
+use crate::script_data::ScriptValueData;
 
 use super::commands::ScriptCommandsHandle;
 use super::param_header::parse_param_header;
@@ -20,7 +24,7 @@ pub struct RhaiCompiledScript {
     pub ast: AST,
     /// Hash of the source the unit was compiled from; a byte-identical source is not recompiled.
     pub source_hash: u64,
-    pub header_defaults: BTreeMap<String, ScriptValue>,
+    pub header_defaults: BTreeMap<String, ScriptValueData>,
     pub has_early_update: bool,
     pub has_update: bool,
 }
@@ -210,4 +214,59 @@ fn classify_runtime_error(error: &rhai::EvalAltResult) -> ScriptErrorKind {
         }
         _ => ScriptErrorKind::Runtime,
     }
+}
+
+/// Convert a runtime [`ScriptValue`] into a Rhai `Dynamic` and insert it into `map`.
+pub(super) fn insert_rhai_value(
+    map: &mut rhai::Map,
+    key: &str,
+    value: &ScriptValue,
+    world: &World,
+) {
+    let dynamic = match value {
+        ScriptValue::F32(v) => rhai::Dynamic::from_float(*v),
+        ScriptValue::I32(v) => rhai::Dynamic::from_int(*v as i64),
+        ScriptValue::Bool(v) => rhai::Dynamic::from_bool(*v),
+        ScriptValue::Str(v) => rhai::Dynamic::from(v.clone()),
+        ScriptValue::Vec2(v) => rhai::Dynamic::from(*v),
+        ScriptValue::Entity(id) => {
+            let target_name = world
+                .get::<Name>(*id)
+                .map(|name| name.as_str().to_string())
+                .unwrap_or_default();
+            rhai::Dynamic::from(target_name)
+        }
+        ScriptValue::Color(c) => {
+            let arr = vec![
+                rhai::Dynamic::from_float(c[0]),
+                rhai::Dynamic::from_float(c[1]),
+                rhai::Dynamic::from_float(c[2]),
+                rhai::Dynamic::from_float(c[3]),
+            ];
+            rhai::Dynamic::from_array(arr)
+        }
+    };
+    map.insert(key.into(), dynamic);
+}
+
+/// Convert a header default [`ScriptValueData`] into a Rhai `Dynamic` and insert it into `map`.
+pub(super) fn insert_rhai_default(
+    map: &mut rhai::Map,
+    key: &str,
+    value: &ScriptValueData,
+) {
+    let dynamic = match value {
+        ScriptValueData::F32(v) => rhai::Dynamic::from_float(*v),
+        ScriptValueData::I32(v) => rhai::Dynamic::from_int(*v as i64),
+        ScriptValueData::Bool(v) => rhai::Dynamic::from_bool(*v),
+        ScriptValueData::Str(v) | ScriptValueData::Entity(v) => rhai::Dynamic::from(v.clone()),
+        ScriptValueData::Vec2((x, y)) => rhai::Dynamic::from(glam::Vec2::new(*x, *y)),
+        ScriptValueData::Color((r, g, b, a)) => rhai::Dynamic::from_array(vec![
+            rhai::Dynamic::from_float(*r),
+            rhai::Dynamic::from_float(*g),
+            rhai::Dynamic::from_float(*b),
+            rhai::Dynamic::from_float(*a),
+        ]),
+    };
+    map.insert(key.into(), dynamic);
 }

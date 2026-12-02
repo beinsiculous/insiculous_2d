@@ -169,7 +169,9 @@ pub use stored_component::{
     edit_all_components, registered_component_type_ids,
     restore_components, ComponentCategory, ComponentKind, ComponentRef, StoredComponent,
 };
-pub use script_editor::ScriptCatalogEntry;
+pub use script_editor::{
+    instantiate_script_ref, named_entities_by_name, NamedEntityLookup, ScriptCatalogEntry,
+};
 pub use theme::EditorTheme;
 pub use toolbar::{EditorTool, Toolbar};
 pub use viewport::SceneViewport;

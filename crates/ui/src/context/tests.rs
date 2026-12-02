@@ -332,7 +332,45 @@ fn test_text_input_click_focuses_with_the_value_selected_and_typing_replaces_it_
     let committed = type_key(&mut ui, &mut input, KeyCode::Enter, field);
     assert_eq!(committed, Some("hiA_ 2".to_string()));
     assert!(!ui.wants_keyboard(), "commit releases the keyboard");
-    assert!(ui.take_edit_commit(), "the commit flag reaches the host");
+    assert!(ui.take_edit_commit_for("txt_sel"), "the commit flag reaches the host");
+}
+
+#[test]
+fn test_edit_commits_clear_on_begin_frame_and_scope_by_widget_id() {
+    let mut ui = UIContext::new();
+    let mut input = input::InputHandler::new();
+    let other_bounds = Rect::new(220.0, 100.0, 100.0, 24.0);
+    let draw = |ui: &mut UIContext| {
+        let first = ui.text_input("first_box", "alpha", FIELD);
+        let second = ui.text_input("second_box", "beta", other_bounds);
+        (first, second)
+    };
+
+    // Commit in first_box leaves second_box's queries false and preserves first_box until taken.
+    focus_field(&mut ui, &mut input, FIELD, draw);
+    type_key(&mut ui, &mut input, KeyCode::KeyA, draw);
+    type_key(&mut ui, &mut input, KeyCode::Enter, draw);
+    assert!(!ui.take_edit_commit_for("second_box"));
+    assert!(ui.take_edit_commit_for("first_box"));
+    assert!(!ui.take_edit_commit_for("first_box"));
+
+    // An unconsumed commit from one frame clears at the next begin_frame.
+    focus_field(&mut ui, &mut input, FIELD, draw);
+    type_key(&mut ui, &mut input, KeyCode::KeyB, draw);
+    type_key(&mut ui, &mut input, KeyCode::Enter, draw);
+    assert!(!ui.edit_commits().is_empty());
+    idle(&mut ui, &mut input, draw);
+    assert!(ui.edit_commits().is_empty());
+
+    // take_edit_commits_since consumes only the tail after the bookmark.
+    focus_field(&mut ui, &mut input, FIELD, draw);
+    type_key(&mut ui, &mut input, KeyCode::KeyC, draw);
+    type_key(&mut ui, &mut input, KeyCode::Enter, draw);
+    let mark = ui.edit_commits().len();
+    assert_eq!(mark, 1);
+    assert!(!ui.take_edit_commits_since(mark));
+    assert!(ui.take_edit_commit_for("first_box"));
+    assert!(ui.edit_commits().is_empty());
 }
 
 #[test]

@@ -415,3 +415,52 @@ fn test_export_snapshot_refuses_a_scene_entry_outside_assets_scenes() {
         );
     }
 }
+
+#[test]
+fn test_export_project_refuses_compressible_project_exceeding_decompressed_cap() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let root = temp_dir.path();
+    let assets_dir = root.join("assets");
+    std::fs::create_dir_all(&assets_dir).unwrap();
+
+    let half_exceeding_bytes = vec![0u8; 33 * 1024 * 1024];
+    std::fs::write(assets_dir.join("first.bin"), &half_exceeding_bytes).unwrap();
+    std::fs::write(assets_dir.join("second.bin"), &half_exceeding_bytes).unwrap();
+
+    let manifest: ProjectManifest = ron::from_str(&valid_manifest_ron("compressible-cap")).unwrap();
+    let result = export_project(root, &manifest);
+    assert_eq!(result, Err(ArchiveError::TooLarge));
+}
+
+#[test]
+fn test_export_snapshot_refuses_live_entry_exceeding_decompressed_cap() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let root = temp_dir.path();
+    let manifest = two_scene_project(root);
+    let live = r#"SceneData(name: "main", entities: [])"#;
+    let oversized_bytes = vec![0u8; (MAX_DECOMPRESSED_BYTES as usize) + 1];
+    let live_files = vec![("assets/zeros.bin".to_string(), oversized_bytes)];
+
+    let result = export_snapshot(root, &manifest, "assets/scenes/main.scene.ron", live, &live_files);
+    assert_eq!(result, Err(ArchiveError::TooLarge));
+}
+
+#[test]
+fn test_write_archive_accepts_exact_decompressed_cap_and_refuses_one_byte_over() {
+    let manifest: ProjectManifest = ron::from_str(&valid_manifest_ron("exact-cap")).unwrap();
+    let ron_manifest =
+        ron::ser::to_string_pretty(&manifest, ron::ser::PrettyConfig::default()).unwrap();
+    let overhead_bytes = ron_manifest.len() as u64;
+    let remaining_budget = (MAX_DECOMPRESSED_BYTES - overhead_bytes) as usize;
+
+    let at_cap = vec![("assets/zeros.bin".to_string(), vec![0u8; remaining_budget])];
+    let zip_bytes = write_archive(at_cap, &manifest).unwrap();
+    let (imported_manifest, stored_files) = import_project(&zip_bytes, "v1").unwrap();
+    assert_eq!(imported_manifest.slug, "exact-cap");
+    assert_eq!(stored_files.len(), 1);
+    assert_eq!(stored_files[0].bytes.len(), remaining_budget);
+
+    let one_over = vec![("assets/zeros.bin".to_string(), vec![0u8; remaining_budget + 1])];
+    let over_result = write_archive(one_over, &manifest);
+    assert_eq!(over_result, Err(ArchiveError::TooLarge));
+}

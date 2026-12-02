@@ -272,6 +272,16 @@ fn test_rhai_param_header_defaults_run_and_catalog_lists_them() {
 }
 
 #[test]
+fn test_parse_param_header_parses_entity_default_as_entity_wire_data() {
+    let defaults = parse_param_header("// @param target: entity = \"Ball\"")
+        .expect("entity header should parse");
+    assert_eq!(
+        defaults.get("target"),
+        Some(&crate::script_data::ScriptValueData::Entity("Ball".to_string()))
+    );
+}
+
+#[test]
 fn test_compile_error_reaches_error_list_and_leaves_others_running() {
     let mut world = test_world();
     let (input, players) = test_inputs();

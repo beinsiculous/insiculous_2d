@@ -261,3 +261,24 @@ fn write_manifest_creates_the_parent_directory() {
     assert_eq!(parsed[0].id, "first");
     assert_eq!(parsed[1].id, "second");
 }
+
+#[test]
+fn game_progress_fixtures_match_the_native_achievement_shape() {
+    // Paired with insiculous_web/tests/fixtures/game-progress-v1; the shared digest is pinned in scores.rs.
+    let site: SaveFile = serde_json::from_str(include_str!("../../fixtures/game-progress-v1/site-achievements.json"))
+        .expect("site merge output deserializes");
+    assert_eq!(site.unlocks["__proto__"].unlocked_at, 0);
+    assert_eq!(site.unlocks["constructor"].unlocked_at, 1_756_252_800);
+    assert_eq!(site.unlocks["dated"].unlocked_at, 9_007_199_254_740_991);
+    assert_eq!(site.unlocks["unicode😀"].unlocked_at, 1_756_252_800);
+
+    let rust_text = include_str!("../../fixtures/game-progress-v1/rust-achievements.json");
+    let rust: SaveFile = serde_json::from_str(rust_text).expect("Rust fixture deserializes");
+    assert_eq!(rust.unlocks["rust"].unlocked_at, 1_756_252_800);
+    assert_eq!(format!("{}\n", serde_json::to_string_pretty(&rust).expect("serialize")), rust_text);
+
+    assert!(serde_json::from_str::<SaveFile>(include_str!(
+        "../../fixtures/game-progress-v1/invalid-achievement-unicode.json"
+    ))
+    .is_err());
+}

@@ -493,3 +493,80 @@ fn left_and_right_behind_tabs_change_the_tab_and_put_the_cursor_at_its_top() {
     state.step_sidebar_section(false);
     assert_eq!((state.sidebar_section, state.sidebar_control), (SidebarSection::Bindings, 0));
 }
+
+fn setup_short_gain_sidebar() -> (SongDocument, EditorTheme, ConductorState, UIContext, input::InputHandler, f32, Vec2) {
+    let mut song = melody();
+    let wav = DragPayload::Sound { path: "sounds/kick.wav".to_string() };
+    let ConductorAction::Edit(add) = drop_action(Some(&song), &wav) else {
+        panic!("a .wav adds an instrument");
+    };
+    song.apply(add, Gesture::Discrete).expect("the sample lands");
+    let theme = EditorTheme::default();
+    let mut state = sidebar_state();
+    state.sidebar_section = SidebarSection::Instruments;
+    let short_sidebar = Rect::new(0.0, 0.0, 300.0, 140.0);
+    let mut ui = UIContext::new();
+    let input = input::InputHandler::new();
+    frame(&mut ui, &input, |ui| {
+        render_sidebar(ui, &theme, &mut state, SIDEBAR, None, &context(Some(&song), false, None))
+    });
+    let visible_offset = (label_position(&ui, "Gain").y - 60.0).max(0.0);
+    state.sidebar_scroll.scroll_to(visible_offset);
+    frame(&mut ui, &input, |ui| {
+        render_sidebar(ui, &theme, &mut state, short_sidebar, None, &context(Some(&song), false, None))
+    });
+    let on_gain = Vec2::new(short_sidebar.right() - 40.0, label_position(&ui, "Gain").y);
+    (song, theme, state, ui, input, visible_offset, on_gain)
+}
+
+#[test]
+fn scrubbing_past_a_scroll_out_and_back_stays_one_gesture_and_releasing_or_escaping_out_of_view_closes_it() {
+    let short_sidebar = Rect::new(0.0, 0.0, 300.0, 140.0);
+    let (mut song, theme, mut state, mut ui, mut input, visible_offset, on_gain) =
+        setup_short_gain_sidebar();
+    let draw = |ui: &mut UIContext, state: &mut ConductorState, song: &SongDocument| {
+        render_sidebar(ui, &theme, state, short_sidebar, None, &context(Some(song), false, None))
+    };
+    let gain_id = ui::WidgetId::from_str_index("conductor_instrument_gain", 0);
+
+    press_at(&mut ui, &mut input, on_gain, |ui| draw(ui, &mut state, &song));
+    let opened = sample_fields(&move_to(&mut ui, &mut input, on_gain + Vec2::new(20.0, 0.0), |ui| draw(ui, &mut state, &song)));
+    assert!(opened.2, "initial scrub opens gesture");
+    assert_eq!(state.field_gesture, Some(gain_id));
+
+    state.sidebar_scroll.scroll_to(0.0);
+    assert!(move_to(&mut ui, &mut input, on_gain + Vec2::new(30.0, 0.0), |ui| draw(ui, &mut state, &song)).is_empty());
+    assert_eq!(state.field_gesture, Some(gain_id));
+
+    state.sidebar_scroll.scroll_to(visible_offset);
+    let resumed = sample_fields(&move_to(&mut ui, &mut input, on_gain + Vec2::new(40.0, 0.0), |ui| draw(ui, &mut state, &song)));
+    assert!(!resumed.2, "resuming scrub after scroll back must keep first == false: {resumed:?}");
+    assert_eq!(state.field_gesture, Some(gain_id));
+
+    state.sidebar_scroll.scroll_to(0.0);
+    release(&mut ui, &mut input, |ui| draw(ui, &mut state, &song));
+    assert_eq!(state.field_gesture, None);
+
+    state.sidebar_scroll.scroll_to(visible_offset);
+    frame(&mut ui, &input, |ui| draw(ui, &mut state, &song));
+    press_at(&mut ui, &mut input, on_gain, |ui| draw(ui, &mut state, &song));
+    let moved = sample_fields(&move_to(&mut ui, &mut input, on_gain + Vec2::new(20.0, 0.0), |ui| draw(ui, &mut state, &song)));
+    assert!(moved.2, "next scrub after out-of-view release starts fresh");
+    let mut instrument = song.file().instruments[0].clone();
+    if let InstrumentSource::Sample { ref mut gain, .. } = instrument.source {
+        *gain = moved.1;
+    }
+    song.apply(SongEdit::SetInstrument { name: "kick".to_string(), instrument }, Gesture::Continuing)
+        .expect("dragged gain lands");
+
+    // Scroll Gain out of view, press Escape with Left held, then scroll back without releasing.
+    state.sidebar_scroll.scroll_to(0.0);
+    move_to(&mut ui, &mut input, on_gain + Vec2::new(30.0, 0.0), |ui| draw(ui, &mut state, &song));
+    let rollback = sample_fields(&type_key(&mut ui, &mut input, KeyCode::Escape, |ui| draw(ui, &mut state, &song)));
+    assert!((rollback.1 - 1.0).abs() < 1e-3 && !rollback.2);
+    assert_eq!(state.field_gesture, None);
+
+    state.sidebar_scroll.scroll_to(visible_offset);
+    let after = move_to(&mut ui, &mut input, on_gain + Vec2::new(45.0, 0.0), |ui| draw(ui, &mut state, &song));
+    assert!(after.is_empty(), "after Escape, scroll-back must not resume: {after:?}");
+}

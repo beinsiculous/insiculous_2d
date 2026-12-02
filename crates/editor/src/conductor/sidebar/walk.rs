@@ -212,8 +212,8 @@ impl<'a> SidebarWalk<'a> {
     /// with only the commit flag set, so a host that waited for the commit would see the
     /// document's own value back. The gesture closes on the field's commit (a release,
     /// Enter, Escape), when the field is drawn neither focused nor scrubbing, and when it
-    /// is not drawn at all — the walk decides from the field itself, so no ui-wide commit
-    /// flag is shared with another panel.
+    /// is not drawn unless `ui.is_scrubbing(id)` remains true — the walk decides from the
+    /// field itself, so no ui-wide commit flag is shared with another panel.
     pub fn number(&mut self, id: WidgetId, label: &str, value: f32, options: FloatFieldOpts) -> Option<(f32, bool)> {
         let row = self.row(ROW_HEIGHT);
         let (at_cursor, activated) = self.take_control(row);
@@ -236,6 +236,13 @@ impl<'a> SidebarWalk<'a> {
                     self.gesture_live = true;
                 }
             }
+        } else if !self.read_only {
+            if let Some(start_value) = self.ui.cancel_scrub_on_escape(id) {
+                if (start_value - value).abs() > f32::EPSILON {
+                    changed = Some((start_value, self.field_gesture != Some(id)));
+                }
+                self.field_gesture = None;
+            }
         }
         if activated && !self.read_only {
             self.ui.focus_text_input(id, &value.to_string());
@@ -252,17 +259,22 @@ impl<'a> SidebarWalk<'a> {
         )
     }
 
-    /// End the walk: hand back its actions and what the state keeps. A field gesture whose
-    /// field was not drawn live this frame is closed here.
+    /// End the walk: hand back its actions and what the state keeps. A field gesture
+    /// whose field was neither drawn live nor still actively scrubbing is closed here.
     pub fn finish(mut self, actions: &mut Vec<ConductorAction>) -> WalkEnd {
         self.ui.pop_clip_rect();
         actions.append(&mut self.actions);
+        let read_only = self.read_only;
+        let gesture_live = self.gesture_live;
+        let field_gesture = self
+            .field_gesture
+            .filter(|&id| gesture_live || (!read_only && self.ui.is_scrubbing(id)));
         WalkEnd {
             content_height: self.y - self.top + INSET,
             control_count: self.control,
             cursor: self.cursor,
             reveal_top: if self.reveal { self.cursor_top } else { None },
-            field_gesture: self.field_gesture.filter(|_| self.gesture_live),
+            field_gesture,
         }
     }
 }

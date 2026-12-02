@@ -31,7 +31,86 @@ pub struct ScriptCatalogEntry {
     pub display_name: String,
     pub category: String,
     pub params: BTreeMap<String, ScriptValue>,
+    /// Header-declared `entity` parameter defaults keyed by param name -> target entity `Name`.
+    pub entity_param_defaults: BTreeMap<String, String>,
     pub source_path: Option<String>,
+}
+
+/// Outcome of looking up a scene entity by `Name` for script default resolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NamedEntityLookup {
+    /// Exactly one entity in the scene carries this `Name`.
+    Unique(ecs::EntityId),
+    /// Two or more entities share this `Name`, so attaching cannot pick one unambiguously.
+    Ambiguous(usize),
+}
+
+/// Build a `name -> NamedEntityLookup` table from the open scene's named entities.
+pub fn named_entities_by_name(world: &ecs::World) -> BTreeMap<String, NamedEntityLookup> {
+    let mut counts: BTreeMap<String, (ecs::EntityId, usize)> = BTreeMap::new();
+    for entity_id in world.query_entities::<ecs::Single<ecs::sprite_components::Name>>() {
+        if let Some(name) = world.get::<ecs::sprite_components::Name>(entity_id) {
+            counts
+                .entry(name.as_str().to_string())
+                .and_modify(|(_, count)| *count += 1)
+                .or_insert((entity_id, 1));
+        }
+    }
+    counts
+        .into_iter()
+        .map(|(name, (entity_id, count))| {
+            let entry = if count == 1 {
+                NamedEntityLookup::Unique(entity_id)
+            } else {
+                NamedEntityLookup::Ambiguous(count)
+            };
+            (name, entry)
+        })
+        .collect()
+}
+
+/// Build a [`ScriptRef`] from a catalog entry, resolving any by-name entity defaults
+/// against `named_entities` and falling back to [`ScriptValue::unset_entity`] with a
+/// warning when a named target is missing or ambiguous in the scene.
+pub fn instantiate_script_ref(
+    entry: &ScriptCatalogEntry,
+    named_entities: &BTreeMap<String, NamedEntityLookup>,
+) -> (ScriptRef, Vec<String>) {
+    let mut script_ref = ScriptRef::new(&entry.id);
+    if let Some(source_path) = &entry.source_path {
+        script_ref.source_path = source_path.clone();
+    }
+    script_ref.params = entry.params.clone();
+
+    let mut warnings = Vec::new();
+    for (param_name, target_name) in &entry.entity_param_defaults {
+        let resolved = if target_name.is_empty() {
+            ScriptValue::unset_entity()
+        } else {
+            match named_entities.get(target_name) {
+                Some(NamedEntityLookup::Unique(target_id)) => *target_id,
+                Some(NamedEntityLookup::Ambiguous(count)) => {
+                    warnings.push(format!(
+                        "script '{}' param '{}' default entity '{}' is ambiguous ({count} entities share that name) — left unset",
+                        entry.id, param_name, target_name
+                    ));
+                    ScriptValue::unset_entity()
+                }
+                None => {
+                    warnings.push(format!(
+                        "script '{}' param '{}' default entity '{}' not found — left unset",
+                        entry.id, param_name, target_name
+                    ));
+                    ScriptValue::unset_entity()
+                }
+            }
+        };
+        script_ref
+            .params
+            .insert(param_name.clone(), ScriptValue::Entity(resolved));
+    }
+
+    (script_ref, warnings)
 }
 
 /// Edit a `Scripts` component. One change per frame wins (full-value edit).
@@ -67,12 +146,10 @@ pub fn edit_scripts(
             for entry in entries {
                 if inspector.action_button(&entry.display_name) {
                     let mut new = scripts.clone();
-                    let mut script_ref = ScriptRef::new(&entry.id);
-                    if let Some(src) = &entry.source_path {
-                        script_ref.source_path = src.clone();
-                    }
-                    script_ref.params = entry.params.clone();
+                    let (script_ref, warnings) =
+                        instantiate_script_ref(entry, &extras.named_entities);
                     new.0.push(script_ref);
+                    extras.warnings.extend(warnings);
                     extras.script_picker_open = false;
                     edit = Some(ComponentEdit {
                         new_value: new,
@@ -380,6 +457,7 @@ mod tests {
             source_path: None,
             category: "Built-in".to_string(),
             params: catalog_params,
+            entity_param_defaults: BTreeMap::new(),
         }];
         inspector_extras.script_catalog = &catalog;
         inspector_extras.script_picker_open = true;
@@ -441,5 +519,65 @@ mod tests {
             Some(OpenRequest { path: "scripts/paddle.rhai".into(), location: Location::None }),
             "clicking Open source asks for the script's file in its external tool"
         );
+    }
+
+    #[test]
+    fn test_picker_resolves_entity_header_default_and_warns_when_missing() {
+        let mut ui = ui::UIContext::new();
+        let mut input = input::InputHandler::new();
+        let mut drag_drop = crate::DragDropState::new();
+        let mut inspector_state = crate::InspectorState::default();
+        let style = EditableFieldStyle::default();
+
+        let mut world = ecs::World::new();
+        let ball = world.create_entity();
+        world
+            .add_component(&ball, ecs::sprite_components::Name::new("Ball"))
+            .unwrap();
+        let dup_first = world.create_entity();
+        world
+            .add_component(&dup_first, ecs::sprite_components::Name::new("Dup"))
+            .unwrap();
+        let dup_second = world.create_entity();
+        world
+            .add_component(&dup_second, ecs::sprite_components::Name::new("Dup"))
+            .unwrap();
+
+        let mut entity_defaults = BTreeMap::new();
+        entity_defaults.insert("target".to_string(), "Ball".to_string());
+        entity_defaults.insert("missing".to_string(), "Ghost".to_string());
+        entity_defaults.insert("ambiguous".to_string(), "Dup".to_string());
+        let catalog = vec![ScriptCatalogEntry {
+            id: "paddle".to_string(),
+            display_name: "paddle".to_string(),
+            source_path: Some("scripts/paddle.rhai".to_string()),
+            category: "Project".to_string(),
+            params: BTreeMap::new(),
+            entity_param_defaults: entity_defaults,
+        }];
+
+        let mut inspector_extras = extras(&mut drag_drop, &mut inspector_state);
+        inspector_extras.script_catalog = &catalog;
+        inspector_extras.script_picker_open = true;
+        inspector_extras.named_entities = named_entities_by_name(&world);
+
+        let (_, release) = click_through(&mut ui, &mut input, action_button_center(2), |ui| {
+            let mut inspector = EditableInspector::new(ui, &style, ORIGIN.x, ORIGIN.y);
+            edit_scripts(&mut inspector, &Scripts::default(), &mut inspector_extras)
+        });
+        let edit = release.expect("picking catalog item emits an edit");
+        let attached = &edit.new_value.0[0];
+        assert_eq!(attached.params.get("target"), Some(&ScriptValue::Entity(ball)));
+        assert_eq!(
+            attached.params.get("missing"),
+            Some(&ScriptValue::Entity(ScriptValue::unset_entity()))
+        );
+        assert_eq!(
+            attached.params.get("ambiguous"),
+            Some(&ScriptValue::Entity(ScriptValue::unset_entity()))
+        );
+        assert_eq!(inspector_extras.warnings.len(), 2);
+        assert!(inspector_extras.warnings.iter().any(|w| w.contains("Ghost")));
+        assert!(inspector_extras.warnings.iter().any(|w| w.contains("Dup") && w.contains("ambiguous")));
     }
 }
