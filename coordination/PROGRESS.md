@@ -863,3 +863,7 @@ Tracked `edit_buffer_untouched` across `WidgetPersistentState`, `UIContext::focu
 - Validated named fields and `Dynamic` keys on appended overrides in `SceneLoader::merge_components` so misspelled fields on prefab-less or uninherited overrides report `SceneLoadError::ComponentError` (`beinsiculous/insiculous_2d#175`).
 - Updated `CLAUDE.md` with the `ADV_REVIEWED=1` assertion vs signed skip-trailer rule (`beinsiculous/insiculous#25`).
 - Re-aimed wrap-boundary quantized triggers in `music_midi` onto tick 0 / sample 0 of the next pass across loop wraps, updated `docs/SONG_FORMAT.md`, and pinned looping vs non-looping behavior in `conductor::tests::triggering` (`beinsiculous/insiculous_2d#201`).
+
+2026-12-02 — Editor Sprint 7, dock headers and float scrub overlays:
+- Raised dock headers to 28 UI points and kept clipped, shortened titles clear of the one-point inactive tab separator. The scene header now uses the same title layout (`beinsiculous/insiculous_2d#139`).
+- Verified the scope-aware scrub fix from Playground UX batch 10b still blocks presses under overlays. Added a regression test in which the floating overlay's own field scrubs and commits while the covered field stays unchanged (`beinsiculous/insiculous_2d#134`). A drag that starts in the open retains ownership across chrome, as settled in batch 10b.
