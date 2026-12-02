@@ -205,6 +205,7 @@ fn test_sprite_deserializes_omitted_region_and_visibility_to_full_and_visible() 
     assert_eq!(sprite.tex_region, [0.0, 0.0, 1.0, 1.0]);
     assert!(sprite.visible);
     assert_eq!(sprite.emissive, 0.0);
+    assert_eq!(sprite.alpha_cutoff, 0.0);
     Ok(())
 }
 
@@ -215,7 +216,10 @@ fn test_component_meta_field_order_matches_the_inspector() {
         (Transform2D::type_name(), &["position", "rotation", "scale"]),
         (
             Sprite::type_name(),
-            &["offset", "rotation", "scale", "tex_region", "color", "depth", "visible", "emissive", "texture_handle"],
+            &[
+                "offset", "rotation", "scale", "tex_region", "color", "depth", "visible", "emissive",
+                "alpha_cutoff", "texture_handle",
+            ],
         ),
         (
             Camera::type_name(),

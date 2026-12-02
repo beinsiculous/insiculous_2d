@@ -11,6 +11,9 @@
 # playground has no binary and registers no achievements, so that step is games-only)
 # (requires pkg-config, libasound2-dev and libudev-dev for alsa and libudev).
 #
+# Bundles check pinned sprites against deion_assets before compilation and after
+# copying them. Local builds can run without that private clone. Site sync requires it.
+#
 # Usage: scripts/build_wasm.sh <crate_dir> <slug> [--kind games|playground|editor] [--project <slug>=<title>=<dir>]... [--version vN] [--serve] [--sync <site_public_dir>]
 #   crate_dir  path to the crate (e.g. ../games/pong or crates/playground)
 #   slug       the site slug — for a game it names the output dir
@@ -109,6 +112,55 @@ if [[ "$BUILD_KIND" == "playground" && ${#PROJECT_DEFINITIONS[@]} -eq 0 ]]; then
     echo "ERROR: --kind playground needs at least one --project <slug>=<title>=<dir>." >&2
     echo "       A deployed bundle with no projects cannot be fixed without a version bump and a redeploy, so the build refuses early." >&2
     exit 2
+fi
+
+# A source build outside the working set can use the shipped copies. A site
+# sync must be able to verify them against the exact artwork commit.
+SPRITE_SYNC_SCRIPT="$(dirname "${BASH_SOURCE[0]}")/../../deion_assets/scripts/sync_sprites.py"
+check_sprite_sync() {
+    local sync_list="$1"
+    [[ -f "$sync_list" || -L "$sync_list" ]] || return 0
+    if [[ -L "$sync_list" || -L "${sync_list%/*}" ]]; then
+        echo "ERROR: Use a regular sprites directory and sync.list for pinned sprites ($sync_list)." >&2
+        return 1
+    fi
+    if [[ -f "$SPRITE_SYNC_SCRIPT" ]]; then
+        python3 "$SPRITE_SYNC_SCRIPT" --list "$sync_list" --check
+    elif [[ -n "$SYNC_DIR" ]]; then
+        echo "ERROR: Cannot verify $sync_list. Clone or update deion_assets beside the engine before syncing to the site." >&2
+        return 1
+    else
+        echo "WARNING: Skipping verification of $sync_list because deion_assets is unavailable." >&2
+    fi
+}
+
+STAGED_SPRITE_LISTS=()
+REQUIRED_SPRITE_LISTS=()
+preflight_sprite_sync() {
+    local source_list="$1/assets/sprites/sync.list"
+    local staged_list="$2/sprites/sync.list"
+    STAGED_SPRITE_LISTS+=("$staged_list")
+    if [[ -f "$source_list" ]]; then
+        REQUIRED_SPRITE_LISTS+=("$staged_list")
+    fi
+    check_sprite_sync "$source_list"
+}
+
+PROJECT_FIELDS=()
+if [[ "$BUILD_KIND" == "playground" ]]; then
+    for project_definition in "${PROJECT_DEFINITIONS[@]}"; do
+        if [[ "$project_definition" != *=*=* ]]; then
+            echo "ERROR: invalid --project spec: $project_definition" >&2
+            exit 1
+        fi
+        project_slug="${project_definition%%=*}"
+        title_and_directory="${project_definition#*=}"
+        project_directory="${title_and_directory#*=}"
+        preflight_sprite_sync "${project_directory:-.}" "assets/projects/$project_slug/assets"
+        PROJECT_FIELDS+=("$project_slug" "${title_and_directory%%=*}" "$project_directory")
+    done
+else
+    preflight_sprite_sync "$GAME_DIR" assets
 fi
 
 # --- ASSET_BASE must agree with the version we are building ----------------
@@ -241,7 +293,7 @@ wasm-bindgen --target web --no-typescript --out-name game --out-dir "$OUT_DIR" "
 # assets/ tree of its own and no projects.json.
 mkdir -p "$OUT_DIR/assets"
 if [[ "$BUILD_KIND" == "playground" ]]; then
-    python3 - "$OUT_DIR/assets" "$VERSION" "${PROJECT_DEFINITIONS[@]}" <<'EOF'
+    python3 - "$OUT_DIR/assets" "$VERSION" "${PROJECT_FIELDS[@]}" <<'EOF'
 import hashlib
 import json
 import os
@@ -249,15 +301,11 @@ import sys
 
 output_assets_dir = sys.argv[1]
 bundle_version = sys.argv[2]
-project_definitions = sys.argv[3:]
+project_fields = sys.argv[3:]
 
 manifests = []
-for project_definition in project_definitions:
-    parts = project_definition.split("=", 2)
-    if len(parts) != 3:
-        sys.stderr.write(f"ERROR: invalid --project spec: {project_definition}\n")
-        sys.exit(1)
-    project_slug, project_title, project_source_dir = parts
+for offset in range(0, len(project_fields), 3):
+    project_slug, project_title, project_source_dir = project_fields[offset:offset + 3]
     assets_source_dir = os.path.join(project_source_dir, "assets")
     if not os.path.isdir(assets_source_dir):
         sys.stderr.write(f"ERROR: project assets directory not found: {assets_source_dir}\n")
@@ -284,8 +332,8 @@ for project_definition in project_definitions:
     for relative_path in file_relative_paths:
         hasher.update(relative_path.encode("utf-8"))
         hasher.update(b"\0")
-        source_file_path = os.path.join(assets_source_dir, relative_path)
-        with open(source_file_path, "rb") as file_handle:
+        target_file_path = os.path.join(target_project_assets_dir, relative_path)
+        with open(target_file_path, "rb") as file_handle:
             while chunk := file_handle.read(65536):
                 hasher.update(chunk)
 
@@ -306,6 +354,20 @@ else
     if [[ -d "$GAME_DIR/assets" ]]; then
         cp -r "$GAME_DIR/assets/." "$OUT_DIR/assets/"
     fi
+fi
+
+# Cargo may run long enough for the source sprites to change. Check the copies
+# that the bundle will publish, and refuse a pin that vanished during the build.
+for staged_list in "${REQUIRED_SPRITE_LISTS[@]}"; do
+    if [[ ! -f "$OUT_DIR/$staged_list" ]]; then
+        echo "ERROR: Sprite pin disappeared during build ($staged_list)." >&2
+        exit 1
+    fi
+done
+if [[ -f "$SPRITE_SYNC_SCRIPT" || -n "$SYNC_DIR" ]]; then
+    for staged_list in "${STAGED_SPRITE_LISTS[@]}"; do
+        check_sprite_sync "$OUT_DIR/$staged_list"
+    done
 fi
 
 # manifest.json is generated LAST so it lists projects.json and every copied

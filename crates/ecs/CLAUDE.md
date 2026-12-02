@@ -20,7 +20,7 @@ Query types: Single<T>, Pair<T, U>, Triple<T, U, V>
 ## Built-in Components
 - `Transform2D` — position (Vec2), rotation (f32), scale (Vec2)
 - `GlobalTransform2D` — computed world-space transform
-- `Sprite` — texture_handle, offset, rotation, scale, color, depth, tex_region
+- `Sprite` — texture_handle, offset, rotation, scale, color, depth, tex_region, alpha_cutoff. The cutoff defaults to zero and the game renderer applies it to the sampled texture alpha before tint.
 - `SpriteTiling` — source-frame pixel size and fixed left/top/right/bottom borders; `tiles()` repeats the interior at native pixel size within the destination rectangle, including animated atlas regions.
 - `Camera` / `Camera2D` — viewport, zoom, main camera flag
 - `Name` — entity display name

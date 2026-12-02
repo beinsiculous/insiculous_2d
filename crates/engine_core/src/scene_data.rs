@@ -170,6 +170,9 @@ pub enum ComponentData {
         /// Emissive strength for bloom (0.0 = no glow)
         #[serde(default)]
         emissive: f32,
+        /// Discard texture alpha below this setting before tint (0.0 = no cutoff).
+        #[serde(default)]
+        alpha_cutoff: f32,
         /// Texture sub-region (x, y, w, h) in normalized [0, 1] coordinates.
         /// Omitted means the full texture — a plain serde default would be
         /// the empty region (0,0,0,0) and render nothing. For an entity with

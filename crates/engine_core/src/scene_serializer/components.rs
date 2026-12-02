@@ -149,6 +149,7 @@ fn extract_sprite(
         color: sprite.color.into(),
         depth: sprite.depth,
         emissive: sprite.emissive,
+        alpha_cutoff: sprite.alpha_cutoff,
         tex_region: (
             sprite.tex_region[0],
             sprite.tex_region[1],

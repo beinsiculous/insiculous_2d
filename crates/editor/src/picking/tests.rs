@@ -92,3 +92,52 @@ fn test_flip_scaled_sprite_is_picked_at_its_visual_bounds() {
     let miss = picker.pick_at_screen_pos(&viewport, OVER_ORIGIN + Vec2::new(100.0, 0.0), &flipped);
     assert!(miss.is_empty(), "a click well outside the sprite misses");
 }
+
+#[test]
+fn a_rotated_sprite_hits_at_its_tip_and_misses_in_the_enclosing_box_corner() {
+    let viewport = test_viewport();
+    let sprite = pickable(1, Vec2::ZERO, Vec2::new(120.0, 12.0), 0.0)
+        .with_rotation(std::f32::consts::FRAC_PI_4);
+    let targets = [sprite];
+    let tip = OVER_ORIGIN + Vec2::new(39.0, -39.0);
+    let empty_corner = OVER_ORIGIN + Vec2::new(37.0, 37.0);
+    let mut picker = EntityPicker::new();
+
+    for (point, expected) in [(tip, Some(entity(1))), (empty_corner, None)] {
+        let padding = Vec2::splat(3.0);
+        assert_eq!(picker.pick_at_screen_pos(&viewport, point, &targets).topmost(), expected);
+        assert_eq!(
+            picker.pick_in_screen_rect(&viewport, point - padding, point + padding, &targets).topmost(),
+            expected,
+        );
+        assert_eq!(crate::hover_entity_at(point, &viewport, &targets), expected);
+    }
+}
+
+#[test]
+fn texture_drops_ignore_origin_handles_and_leave_the_next_click_at_the_front_sprite() {
+    let viewport = test_viewport();
+    let front = pickable(1, Vec2::ZERO, SIZE, -1.0);
+    let back = pickable(2, Vec2::ZERO, SIZE, -2.0);
+    let handle = PickableEntity::origin_handle(entity(3), Vec2::ZERO);
+    let targets = [handle.clone(), back, front];
+    let mut picker = EntityPicker::new();
+    assert_eq!(picker.sprite_at_screen_pos(&viewport, OVER_ORIGIN, 1.0, &[handle]), None);
+    assert_eq!(picker.sprite_at_screen_pos(&viewport, OVER_ORIGIN, 1.0, &targets), Some(entity(1)));
+    for expected in [entity(1), entity(2), entity(3)] {
+        assert_eq!(picker.pick_at_screen_pos(&viewport, OVER_ORIGIN, &targets).topmost(), Some(expected));
+    }
+}
+
+#[test]
+fn an_overlapping_target_appearing_under_the_pointer_restarts_the_click_cycle() {
+    let viewport = test_viewport();
+    let mut picker = EntityPicker::new();
+    let front = pickable(1, Vec2::ZERO, SIZE, 1.0);
+    let handle = PickableEntity::origin_handle(entity(2), Vec2::ZERO);
+    let last_stack = [front.clone(), handle.clone()];
+    assert_eq!(picker.pick_at_screen_pos(&viewport, OVER_ORIGIN, &last_stack).topmost(), Some(entity(1)));
+    let new_front = pickable(3, Vec2::ZERO, SIZE, 2.0);
+    let new_stack = [front, new_front, handle];
+    assert_eq!(picker.pick_at_screen_pos(&viewport, OVER_ORIGIN, &new_stack).topmost(), Some(entity(3)));
+}

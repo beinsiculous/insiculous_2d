@@ -42,6 +42,31 @@ fn sprite_fields_default_when_omitted_and_parse_when_explicit() {
 }
 
 #[test]
+fn scene_sprites_default_to_no_cutoff_and_a_prefab_override_can_turn_it_off() {
+    let (world, instance) = load_ron(
+        r##"SceneData(
+            name: "Alpha Cutoff Test",
+            prefabs: {
+                "PixelArt": PrefabData(components: [Sprite(texture: "#white", alpha_cutoff: 0.5)]),
+                "SmoothArt": PrefabData(components: [Sprite(texture: "#white")]),
+            },
+            entities: [
+                EntityData(name: Some("Legacy"), components: [Sprite(texture: "#white")]),
+                EntityData(name: Some("Pixel Art"), prefab: Some("PixelArt")),
+                EntityData(name: Some("Disabled"), prefab: Some("PixelArt"),
+                    overrides: [Sprite(alpha_cutoff: 0.0)]),
+                EntityData(name: Some("Enabled"), prefab: Some("SmoothArt"),
+                    overrides: [Sprite(alpha_cutoff: 0.75)]),
+            ],
+        )"##,
+    );
+    assert_eq!(instance.entities.len(), 4);
+    for (entity, expected) in instance.entities.into_iter().zip([0.0, 0.5, 0.0, 0.75]) {
+        assert_eq!(world.get::<ecs::Sprite>(entity).expect("sprite loaded").alpha_cutoff, expected);
+    }
+}
+
+#[test]
 fn tilemap_parses_and_instantiates_with_a_resolved_tileset() {
     let (world, instance) = load_ron(
         r##"SceneData(

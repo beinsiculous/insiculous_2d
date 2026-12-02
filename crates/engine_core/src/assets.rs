@@ -412,9 +412,8 @@ impl AssetManager {
     /// input returns [`AssetError::InvalidData`], never panics.
     ///
     /// The handle's recorded path is the sentinel `"#rgba"` — it is
-    /// **non-unique** and cannot be resolved back to pixel data, so textures
-    /// created here do not survive scene save/load or any path-based lookup
-    /// (unlike `create_solid_color`, whose `#solid:RRGGBB` path rebuilds).
+    /// **non-unique** and cannot be resolved back to pixel data. Scene
+    /// serialization refuses references to these textures.
     pub fn create_texture_from_rgba(
         &mut self,
         width: u32,
@@ -429,7 +428,7 @@ impl AssetManager {
         let handle = self
             .texture_manager
             .load_texture_from_rgba(width, height, rgba, config)?;
-        self.handle_to_path.insert(handle.id, "#rgba".to_string());
+        self.handle_to_path.insert(handle.id, crate::texture_ref::RUNTIME_RGBA_TEXTURE_REF.to_string());
         Ok(handle)
     }
 

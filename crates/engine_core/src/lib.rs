@@ -91,7 +91,7 @@ pub use scripting::{
     ScriptError, ScriptErrorKind, ScriptErrors, ScriptRegistry, ScriptRunner, ScriptView,
     SelfView, Target,
 };
-pub use game::{run_game, Game};
+pub use game::{run_game, sprite_draw_position, Game};
 pub use scene::Scene;
 pub use lifecycle::{Lifecycle, LifecycleManager, LifecycleState};
 pub use assets::{

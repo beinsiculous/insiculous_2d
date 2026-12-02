@@ -1,5 +1,5 @@
 //! Viewport interaction against the real drag state and picking path:
-//! chrome owns the mouse through the release frame, and picking AABBs match
+//! chrome owns the mouse through the release frame, and sprite bounds match
 //! the `RENDER_UNIT`-scaled render.
 
 use ecs::{GlobalTransform2D, World};
@@ -58,7 +58,7 @@ fn test_chrome_owns_mouse_through_the_release_frame_and_under_an_overlay() {
 }
 
 #[test]
-fn test_pickables_need_sprite_and_global_transform_and_match_the_rendered_size() {
+fn test_pickables_match_sprite_size_and_offer_an_origin_for_transform_only_entities() {
     let mut world = World::new();
     let both = world.create_entity();
     world
@@ -76,15 +76,21 @@ fn test_pickables_need_sprite_and_global_transform_and_match_the_rendered_size()
     let sprite_only = world.create_entity();
     world.add_component(&sprite_only, ecs::sprite_components::Sprite::new(0)).ok();
 
-    let pickables = build_pickable_entities(&world);
+    let pickables = build_pickable_entities(&world, 1.0);
 
-    assert_eq!(pickables.len(), 1, "a sprite without a global transform (or vice versa) is unpickable");
-    assert_eq!(pickables[0].entity_id, both);
-    assert_eq!(pickables[0].position, Vec2::new(100.0, 200.0));
+    assert_eq!(pickables.len(), 2, "only the sprite without any transform is unpickable");
+    let sprite = pickables.iter().find(|pickable| pickable.entity_id == both).unwrap();
+    assert_eq!(sprite.position, Vec2::new(100.0, 200.0));
     // Size matches the render path: sprite.scale * transform.scale *
     // RENDER_UNIT = (0.5, 0.5) * (2, 2) * 80 = (80, 80) pixels.
-    assert_eq!(pickables[0].size, Vec2::new(80.0, 80.0));
-    assert_eq!(pickables[0].depth, 5.0);
+    assert_eq!(sprite.size, Vec2::new(80.0, 80.0));
+    assert_eq!(sprite.depth, 5.0);
+
+    let viewport = editor::SceneViewport::new();
+    let pick = editor::EntityPicker::new().pick_at_screen_pos(
+        &viewport, viewport.world_to_screen(Vec2::ZERO), &pickables,
+    );
+    assert_eq!(pick.topmost(), Some(transform_only));
 }
 
 #[test]
@@ -101,7 +107,7 @@ fn test_pick_hits_sprite_at_rendered_size_with_offset_panel() {
     world.add_component(&entity, ecs::sprite_components::Sprite::new(0)).ok();
     let mut viewport = editor::SceneViewport::new();
     viewport.set_viewport_bounds(common::Rect::new(300.0, 100.0, 800.0, 600.0));
-    let pickables = build_pickable_entities(&world);
+    let pickables = build_pickable_entities(&world, 1.0);
     let mut picker = editor::EntityPicker::new();
 
     // Click 30px off-center — inside the rendered 80x80 sprite, but a miss
@@ -114,6 +120,33 @@ fn test_pick_hits_sprite_at_rendered_size_with_offset_panel() {
     let miss = viewport.world_to_screen(Vec2::new(100.0, 50.0)) + Vec2::new(90.0, 0.0);
     let result = picker.pick_at_screen_pos(&viewport, miss, &pickables);
     assert_eq!(result.topmost(), None);
+}
+
+#[test]
+fn dropping_a_texture_on_an_empty_entitys_handle_creates_a_sprite() {
+    let mut game = editor_game();
+    game.editor.update_layout(Vec2::new(1280.0, 720.0));
+    let mut world = World::new();
+    let empty = world.create_entity();
+    world.add_component(&empty, GlobalTransform2D::default()).unwrap();
+    let position = game.editor.world_to_screen(Vec2::ZERO);
+    game.editor.drag_drop.arm(
+        editor::DragPayload::Texture { handle: 17, path: "assets/sprites/crate.png".into() },
+        position - Vec2::new(20.0, 0.0),
+    );
+    game.editor.drag_drop.begin_frame(position, true, false);
+    game.editor.drag_drop.begin_frame(position, false, true);
+    let pickables = build_pickable_entities(&world, 1.0);
+
+    game.handle_viewport_picking(
+        &mut ui::UIContext::new(), &input::InputHandler::new(), &mut world, &pickables,
+    );
+
+    let spawned = game.editor.selection.primary().expect("drop selects the new sprite");
+    assert_ne!(spawned, empty);
+    assert!(world.get::<ecs::Sprite>(empty).is_none());
+    assert_eq!(world.get::<ecs::Sprite>(spawned).unwrap().texture_handle, 17);
+    assert_eq!(world.get::<common::Transform2D>(spawned).unwrap().position, Vec2::ZERO);
 }
 
 // ---------------------------------------------------------------------------
@@ -147,7 +180,7 @@ fn test_marquee_modifiers_match_click_selection() {
     world.add_component(&far, ecs::sprite_components::Sprite::new(0)).ok();
 
     // Plain: replaces. A marquee over empty space clears.
-    let pickables = super::viewport_interaction::build_pickable_entities(&world);
+    let pickables = super::viewport_interaction::build_pickable_entities(&world, 1.0);
     game.editor.selection.select(far);
     game.apply_marquee_selection(&pickables, HIT_START, HIT_END, false, false);
     assert!(game.editor.selection.contains(entity));
@@ -221,13 +254,13 @@ fn test_viewport_click_selects_while_editing_and_nothing_while_playing() {
     // 1. While Editing: press frame then release frame selects the entity.
     press_mouse(&mut input, click_position);
     ui_frame(&mut ui, &input, window, |_| {});
-    let pickables = build_pickable_entities(&world);
+    let pickables = build_pickable_entities(&world, 1.0);
     game.handle_viewport_picking(&mut ui, &input, &mut world, &pickables);
     assert!(game.editor.selection.is_empty(), "press alone does not select yet");
 
     release_mouse(&mut input);
     ui_frame(&mut ui, &input, window, |_| {});
-    let pickables = build_pickable_entities(&world);
+    let pickables = build_pickable_entities(&world, 1.0);
     game.handle_viewport_picking(&mut ui, &input, &mut world, &pickables);
     assert_eq!(game.editor.selection.primary(), Some(entity), "release frame completes the click pick");
 
@@ -237,12 +270,12 @@ fn test_viewport_click_selects_while_editing_and_nothing_while_playing() {
 
     press_mouse(&mut input, click_position);
     ui_frame(&mut ui, &input, window, |_| {});
-    let pickables = build_pickable_entities(&world);
+    let pickables = build_pickable_entities(&world, 1.0);
     game.handle_viewport_picking(&mut ui, &input, &mut world, &pickables);
 
     release_mouse(&mut input);
     ui_frame(&mut ui, &input, window, |_| {});
-    let pickables = build_pickable_entities(&world);
+    let pickables = build_pickable_entities(&world, 1.0);
     game.handle_viewport_picking(&mut ui, &input, &mut world, &pickables);
     assert!(game.editor.selection.is_empty(), "picking is completely disabled while playing");
 }
