@@ -928,3 +928,7 @@ plans keep their Junie references as records of what was true when written.
 
 2026-12-03 — Conductor's native examples own their driver assets:
 - Moved the Conductor demo scene and the background example's trigger script beside their Rust drivers. The playground's Examples bundle carries its data-driven scenes and the shareable song and SoundFont (`beinsiculous/insiculous_2d#251`).
+
+2026-12-03 — Browser audio without JavaScript eval:
+- The first activation gesture opens CPAL's Web Audio device directly. The existing AudioContext constructor still reports unavailable output through the audio manager's error path.
+- The web bundle build rejects generated glue with a JavaScript eval import.

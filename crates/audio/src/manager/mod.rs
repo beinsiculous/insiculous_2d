@@ -230,16 +230,22 @@ impl AudioManager {
     ///
     /// This is the web upgrade path: browsers refuse an `AudioContext`
     /// created outside a user gesture, so the engine calls this from the
-    /// first activation gesture. A successful `OutputStream::try_default()`
-    /// at startup does NOT prove the context is running — only construction
-    /// inside a gesture handler does.
+    /// first activation gesture. Constructing the stream inside that gesture
+    /// lets the browser run the context immediately.
     pub fn enable_output(&mut self) -> AudioResult<()> {
         if self.output.is_some() {
             return Ok(());
         }
 
-        let (stream, stream_handle) = OutputStream::try_default()
-            .map_err(|e| AudioError::DeviceInitError(e.to_string()))?;
+        #[cfg(target_arch = "wasm32")]
+        // CPAL has one browser output device. Opening it directly lets the
+        // AudioContext constructor report availability without CPAL's eval probe.
+        let output = OutputStream::try_from_device(&rodio::cpal::platform::WebAudioDevice.into());
+        #[cfg(not(target_arch = "wasm32"))]
+        let output = OutputStream::try_default();
+
+        let (stream, stream_handle) =
+            output.map_err(|error| AudioError::DeviceInitError(error.to_string()))?;
 
         self.output = Some(AudioOutput {
             _stream: stream,
