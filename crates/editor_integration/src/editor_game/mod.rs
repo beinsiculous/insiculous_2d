@@ -49,6 +49,9 @@ mod song_preview;
 mod stop_confirm;
 #[cfg(test)]
 mod stop_confirm_tests;
+mod system_clipboard;
+#[cfg(test)]
+mod system_clipboard_tests;
 mod script_status;
 mod shortcuts;
 mod viewport_interaction;
@@ -56,6 +59,7 @@ mod viewport_interaction;
 pub(crate) use viewport_interaction::{build_pickable_entities, chrome_owns_mouse};
 pub use run_options::{run_game_with_editor, run_game_with_editor_opts, EditorRunOptions, SongImport, FileMutation, FileMutationGuard, MutationPhase};
 pub use snapshot::{Completion, SceneSnapshot, SceneSnapshotRequest};
+pub use system_clipboard::TextClipboard;
 
 /// Wraps a user's `Game` with the full editor UI overlay.
 struct EditorGame<G: Game> {
@@ -140,6 +144,10 @@ struct EditorGame<G: Game> {
     pub(super) open_song_mirror: Option<std::sync::Arc<std::sync::Mutex<Option<std::path::PathBuf>>>>,
     /// The import of the open song's `.mid` a wasm host filed, drained once a frame.
     pub(super) song_import: Option<std::sync::Arc<std::sync::Mutex<Option<SongImport>>>>,
+    /// The status bar's shown text for a host's accessibility surface.
+    pub(super) status_text_mirror: Option<std::sync::Arc<std::sync::Mutex<editor::status_bar::StatusMirror>>>,
+    /// The host's text clipboard, distinct from the entity clipboard above.
+    pub(super) system_clipboard: Option<std::sync::Arc<dyn TextClipboard>>,
     /// Opens requested files in their external tools and collects what the launches report.
     launcher: external_tools::Launcher,
     /// The watched project files, and what their changes on disk wait on.
@@ -195,6 +203,8 @@ impl<G: Game> EditorGame<G> {
             preview_open: None,
             open_song_mirror: None,
             song_import: None,
+            status_text_mirror: None,
+            system_clipboard: None,
             launcher: external_tools::Launcher::new(),
             hot_reload: hot_reload::HotReload::default(),
             chrome_mouse_gesture: false,

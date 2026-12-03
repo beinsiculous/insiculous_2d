@@ -446,6 +446,7 @@ impl<G: Game> EditorGame<G> {
         self.editor.menu_bar.sync_ui_scale(self.ui_scale, ctx.display_scale);
         self.sync_view_menu_checks();
         self.sync_open_project_item();
+        self.sync_copy_status_item();
         if let Some(label) = self.editor.menu_bar.render(ctx.ui, window_size.x, &self.editor.theme) {
             self.dispatch_menu_label(&label, ctx);
         }

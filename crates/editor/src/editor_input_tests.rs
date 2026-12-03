@@ -43,6 +43,7 @@ fn test_every_default_chord_resolves_to_its_action() {
         (KeyCode::KeyO, true, false, A::OpenScene),
         (KeyCode::KeyD, true, false, A::Duplicate),
         (KeyCode::KeyC, true, false, A::Copy),
+        (KeyCode::KeyC, true, true, A::CopyStatus),
         (KeyCode::KeyC, false, false, A::ToggleColliders),
         (KeyCode::KeyV, true, false, A::Paste),
         (KeyCode::KeyX, true, false, A::Cut),

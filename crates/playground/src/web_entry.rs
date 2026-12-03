@@ -2,11 +2,11 @@
 //!
 //! # Version contract
 //! `ASSET_BASE` and `BUNDLE_VERSION` are tied to deployment routes:
-//! 1. `ASSET_BASE` = `"/playground/v7/assets"`
-//! 2. `BUNDLE_VERSION` = `"v7"`
-//! 3. Deployed assets live at `insiculous_web/public/playground/v7/assets/`
-//! 4. Projects metadata served from `/playground/v7/assets/projects.json`
-//! 5. `scripts/build_wasm.sh` produces `playground/v7/`
+//! 1. `ASSET_BASE` = `"/playground/v8/assets"`
+//! 2. `BUNDLE_VERSION` = `"v8"`
+//! 3. Deployed assets live at `insiculous_web/public/playground/v8/assets/`
+//! 4. Projects metadata served from `/playground/v8/assets/projects.json`
+//! 5. `scripts/build_wasm.sh` produces `playground/v8/`
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -28,9 +28,9 @@ use crate::store::memory::MemoryStore;
 use crate::store::ProjectStore;
 
 /// Canonical asset base path for the deployed playground.
-pub const ASSET_BASE: &str = "/playground/v7/assets";
+pub const ASSET_BASE: &str = "/playground/v8/assets";
 /// Bundle version contract string.
-pub const BUNDLE_VERSION: &str = "v7";
+pub const BUNDLE_VERSION: &str = "v8";
 
 thread_local! {
     static ACTIVE_STORE: RefCell<Option<Arc<dyn ProjectStore>>> = const { RefCell::new(None) };
@@ -244,6 +244,7 @@ async fn run_playground() -> Result<(), String> {
     let preview_open = Arc::new(AtomicBool::new(false));
     let open_song = Arc::new(Mutex::new(None));
     let song_import = Arc::new(Mutex::new(None));
+    let status_text = Arc::new(Mutex::new(editor::status_bar::StatusMirror::default()));
     let hooks = crate::bridge::Hooks {
         source_check: Some(|source: &str| {
             engine_core::scripting::check_source(source).map_err(|e| e.to_string())
@@ -258,6 +259,7 @@ async fn run_playground() -> Result<(), String> {
         preview_open: Some(Arc::clone(&preview_open)),
         open_song: Some(Arc::clone(&open_song)),
         song_import: Some(Arc::clone(&song_import)),
+        status_text: Some(Arc::clone(&status_text)),
     };
     crate::bridge::set_hooks(hooks);
 
@@ -285,6 +287,8 @@ async fn run_playground() -> Result<(), String> {
         preview_open: Some(preview_open),
         open_song: Some(open_song),
         song_import: Some(song_import),
+        status_text: Some(status_text),
+        system_clipboard: None,
         file_mutation_guard: Some(crate::bridge::files::guard_file_mutation),
     };
 

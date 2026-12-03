@@ -1,9 +1,8 @@
 //! Editor status bar displayed at the bottom of the window.
 //!
-//! Shows contextual status messages (left), runtime stats (center),
-//! and version info (right). Status messages auto-clear after a timeout.
-//! An error naming a file carries the request that opens it, and a click on
-//! the message reports it.
+//! Shows contextual status messages (left), runtime stats (center), and version info
+//! (right). Ordinary messages auto-clear; errors persist. A linked error's click opens its
+//! file, and the Copy button reports the full shown text to the host.
 
 use glam::Vec2;
 use ui::{Rect, UIContext};
@@ -26,6 +25,41 @@ pub struct StatusBarStats {
     pub fps: f32,
 }
 
+/// An action a click on the status bar asks the host to take.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatusBarAction {
+    /// Open the file a linked error names.
+    Open(OpenRequest),
+    /// Copy the full shown text, including an error's prefix.
+    Copy(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CopyFeedback {
+    Copied,
+    Failed(String),
+}
+
+/// The shown status and the revision that produced it, for a host's accessibility mirror.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct StatusText {
+    /// Which message revision this is; it advances even when the text repeats.
+    pub revision: u64,
+    /// The full shown text, empty while the bar says Ready.
+    pub text: String,
+    /// Whether the message is a persistent error.
+    pub error: bool,
+}
+
+/// The current status and every error awaiting a host's next accessibility poll.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StatusMirror {
+    /// The status currently shown on the bar, for the Copy control.
+    pub current: StatusText,
+    /// Every error awaiting the next host poll, in emission order.
+    pub pending_errors: Vec<StatusText>,
+}
+
 /// The editor status bar widget.
 #[derive(Debug, Clone)]
 pub struct StatusBar {
@@ -38,6 +72,14 @@ pub struct StatusBar {
     /// What a click on the shown error opens; any other message drops it, so a click on
     /// "Saved" never opens a stale script.
     link: Option<OpenRequest>,
+    /// Whether this host offers a clipboard; a web page exposes its own DOM Copy button.
+    copy_available: bool,
+    /// Clipboard feedback on the button, leaving the message and its link untouched.
+    copy_feedback: Option<CopyFeedback>,
+    /// Incremented whenever the shown message changes, including a repeat of the same text.
+    revision: u64,
+    /// Errors not yet handed to the host, including several raised in one frame.
+    pending_errors: Vec<StatusText>,
     /// Version string (right section).
     version: String,
     /// Runtime stats updated each frame.
@@ -58,6 +100,10 @@ impl StatusBar {
             message_timer: 0.0,
             message_persistent: false,
             link: None,
+            copy_available: true,
+            copy_feedback: None,
+            revision: 0,
+            pending_errors: Vec::new(),
             version: String::from("v0.1.0"),
             stats: StatusBarStats::default(),
         }
@@ -69,6 +115,8 @@ impl StatusBar {
         self.message_timer = MESSAGE_TIMEOUT;
         self.message_persistent = false;
         self.link = None;
+        self.copy_feedback = None;
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// Show a persistent status message (stays until explicitly cleared or replaced by a
@@ -86,6 +134,21 @@ impl StatusBar {
         self.message_timer = 0.0;
         self.message_persistent = true;
         self.link = link;
+        self.copy_feedback = None;
+        self.revision = self.revision.wrapping_add(1);
+        self.pending_errors.push(self.snapshot());
+    }
+
+    /// Acknowledge a copy without replacing the message or its link.
+    pub fn show_copy_success(&mut self) {
+        self.copy_feedback = Some(CopyFeedback::Copied);
+    }
+
+    /// Report a refused copy on the button, so a retry still copies the original message.
+    pub fn show_copy_failure(&mut self, error: impl Into<String>) {
+        let error = error.into();
+        log::error!("Copy failed: {error}");
+        self.copy_feedback = Some(CopyFeedback::Failed(error));
     }
 
     /// A message the editor shows by itself rather than for a user's action: it never
@@ -109,17 +172,40 @@ impl StatusBar {
         })
     }
 
+    /// The text, severity and revision a host announces. Repeated identical messages carry
+    /// different revisions so a screen reader can announce each refusal.
+    pub fn snapshot(&self) -> StatusText {
+        StatusText {
+            revision: self.revision,
+            text: self.shown_text().unwrap_or_default(),
+            error: self.is_showing_error(),
+        }
+    }
+
+    /// Drain errors waiting for a host's accessibility mirror, in emission order. Replacing
+    /// or clearing the bar does not discard an error the host has not received.
+    pub fn take_pending_errors(&mut self) -> Vec<StatusText> {
+        std::mem::take(&mut self.pending_errors)
+    }
+
     /// Clear the current status message.
     pub fn clear_message(&mut self) {
         self.message = None;
         self.message_timer = 0.0;
         self.message_persistent = false;
         self.link = None;
+        self.copy_feedback = None;
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// What a click on the shown message opens, if it names a file.
     pub fn link(&self) -> Option<&OpenRequest> {
         self.link.as_ref()
+    }
+
+    /// Show the canvas Copy button only when this host owns a clipboard.
+    pub fn set_copy_available(&mut self, available: bool) {
+        self.copy_available = available;
     }
 
     /// The message's tooltip: the whole text when it was `ellipsized`, then, for a linked
@@ -159,19 +245,20 @@ impl StatusBar {
             if self.message_timer <= 0.0 {
                 self.message = None;
                 self.message_timer = 0.0;
+                self.revision = self.revision.wrapping_add(1);
             }
         }
     }
 
-    /// Render the status bar at the bottom of the given `window_size`. Returns the request
-    /// a click on a linked error filed this frame, which the host queues. The click goes
-    /// through the ui's interaction, so a dialog's scrim or an open menu blocks it.
+    /// Render the status bar at the bottom of the given `window_size`. Returns the open or
+    /// copy request a click filed this frame. Every click goes through the ui's interaction,
+    /// so a dialog's scrim or an open menu blocks it.
     pub fn render(
         &self,
         ui: &mut UIContext,
         window_size: Vec2,
         theme: &EditorTheme,
-    ) -> Option<OpenRequest> {
+    ) -> Option<StatusBarAction> {
         let bar = Rect::new(0.0, window_size.y - STATUS_BAR_HEIGHT, window_size.x, STATUS_BAR_HEIGHT);
 
         // Background
@@ -201,10 +288,20 @@ impl StatusBar {
             self.stats.entity_count,
             self.stats.fps,
         );
-        // The message has the room up to the version: an error cut short loses the words
-        // that say what to do, so the stats step aside while a long one shows, and only a
-        // message longer than that is shortened, its whole text kept as the tooltip.
-        let message_room = (bar.width - measure(&self.version) - 4.0 * padding).max(0.0);
+        let version_left = bar.right() - padding - measure(&self.version);
+        let copy_label = match &self.copy_feedback {
+            Some(CopyFeedback::Copied) => "Copied",
+            Some(CopyFeedback::Failed(_)) => "Copy failed",
+            None => "Copy",
+        };
+        let copy_bounds = self.message.as_ref().filter(|_| self.copy_available).map(|_| {
+            let width = measure(copy_label) + 2.0 * padding;
+            Rect::new(version_left - padding - width, bar.y + 2.0, width, bar.height - 4.0)
+        });
+        let message_right = copy_bounds.as_ref().map_or(version_left, |bounds| bounds.x) - padding;
+        // An error cut short loses the words that say what to do, so the stats step aside
+        // while a long one shows, and only a message longer than its room is shortened.
+        let message_room = (message_right - bar.x - 2.0 * padding).max(0.0);
         let shown = crate::row_layout::ellipsize(status_text, message_room, measure);
         let stats_left = bar.center().x - measure(&stats_text) / 2.0;
         let shown_width = measure(&shown);
@@ -221,6 +318,10 @@ impl StatusBar {
             }
             result.clicked.then(|| link.clone())
         });
+        let copy_clicked = copy_bounds.is_some_and(|bounds| ui.button("status_bar_copy", copy_label, bounds));
+        if let (Some(bounds), Some(CopyFeedback::Failed(reason))) = (copy_bounds, &self.copy_feedback) {
+            ui.tooltip(bounds, &format!("Copy failed: {reason} — activate to retry"));
+        }
         if let Some(tooltip) = self.message_tooltip(shown != status_text) {
             ui.tooltip(text_bounds, &tooltip);
         }
@@ -229,7 +330,11 @@ impl StatusBar {
         }
         ui.label_in_bounds_styled(&self.version, bar, ui::TextAlign::Right, theme.accent_cyan, font_size, padding);
 
-        clicked
+        if copy_clicked {
+            shown_message.map(StatusBarAction::Copy)
+        } else {
+            clicked.map(StatusBarAction::Open)
+        }
     }
 }
 
@@ -355,13 +460,56 @@ mod tests {
         let mut ui = UIContext::new();
         let on_message = Vec2::new(12.0, crate::test_support::WINDOW.y - STATUS_BAR_HEIGHT / 2.0);
         let window = crate::test_support::WINDOW;
-        let (_, clicked) =
+        let (_, action) =
             crate::test_support::click_through(&mut ui, &mut input, on_message, |ui| bar.render(ui, window, &theme));
+        let clicked = action.and_then(|action| match action {
+            StatusBarAction::Open(request) => Some(request),
+            StatusBarAction::Copy(_) => None,
+        });
         let cursor = crate::test_support::move_to(&mut ui, &mut input, on_message, |ui| {
             bar.render(ui, window, &theme);
             ui.requested_cursor()
         });
         (clicked, cursor)
+    }
+
+    fn click_copy(bar: &StatusBar) -> Option<StatusBarAction> {
+        let theme = EditorTheme::default();
+        let window = crate::test_support::WINDOW;
+        let mut measuring_ui = UIContext::new();
+        let input = input::InputHandler::new();
+        measuring_ui.begin_frame(&input, window);
+        let version_width = measuring_ui.measure_text_styled("v0.1.0", theme.fonts.small).x;
+        let copy_width = measuring_ui.measure_text_styled("Copy", theme.fonts.small).x + 2.0 * crate::layout::PADDING;
+        measuring_ui.end_frame();
+        let on_copy = Vec2::new(
+            window.x - 2.0 * crate::layout::PADDING - version_width - copy_width / 2.0,
+            window.y - STATUS_BAR_HEIGHT / 2.0,
+        );
+        let mut input = input::InputHandler::new();
+        let mut ui = UIContext::new();
+        let (_, action) =
+            crate::test_support::click_through(&mut ui, &mut input, on_copy, |ui| bar.render(ui, window, &theme));
+        action
+    }
+
+    #[test]
+    fn the_copy_button_reports_the_full_shown_text() {
+        let mut bar = StatusBar::new();
+        bar.show_linked_error("scripts/paddle.rhai:12: [Syntax] expected ';'", Some(paddle_at_line_12()));
+        assert_eq!(
+            click_copy(&bar),
+            Some(StatusBarAction::Copy("Error: scripts/paddle.rhai:12: [Syntax] expected ';'".to_string()))
+        );
+        assert_eq!(click_message(&bar).0, Some(paddle_at_line_12()), "the error's own click still opens its file");
+
+        bar.show_message("Saved");
+        assert_eq!(click_copy(&bar), Some(StatusBarAction::Copy("Saved".to_string())));
+        bar.clear_message();
+        assert_eq!(click_copy(&bar), None, "Ready has no message to copy");
+        bar.show_error("Preview failed");
+        bar.set_copy_available(false);
+        assert_eq!(click_copy(&bar), None, "a host with its own DOM control hides the canvas button");
     }
 
     #[test]
