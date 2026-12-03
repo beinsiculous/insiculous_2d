@@ -932,3 +932,5 @@ plans keep their Junie references as records of what was true when written.
 2026-12-03 — Browser audio without JavaScript eval:
 - The first activation gesture opens CPAL's Web Audio device directly. The existing AudioContext constructor still reports unavailable output through the audio manager's error path.
 - The web bundle build rejects generated glue with a JavaScript eval import.
+
+2026-12-03 — Added the Phase J Steam release checklist for Insiculous Arcade. It records Valve's onboarding and review sequence, native package and paid asset checks, SteamPipe testing, and store deliverables.
