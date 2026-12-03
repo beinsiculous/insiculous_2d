@@ -919,3 +919,6 @@ plans keep their Junie references as records of what was true when written.
 
 2026-12-03 — The playground Pong paddle stops at the court walls:
 - The bundled neon scene clamps to 220 pixels and its test drives the actual script to both wall faces. The arcade Tong's clamp already uses its own tong and court measurements (`beinsiculous/pong#2`).
+
+2026-12-03 — Conductor's native examples own their driver assets:
+- Moved the Conductor demo scene and the background example's trigger script beside their Rust drivers. The playground's Examples bundle carries its data-driven scenes and the shareable song and SoundFont (`beinsiculous/insiculous_2d#251`).

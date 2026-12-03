@@ -35,6 +35,7 @@ crates into the wasm gate.
 - `preview.rs` — target-agnostic: `unpack_preview` (the importer's refusals plus `MissingScene`) and `preview_state`, the rule behind the page's readiness question (a scene error, then the boot status by phase: progress before the first frame, terminal after it).
 - `preview_entry.rs` (wasm) — the `?mode=preview` runtime: `announce_preview_mode` and the four `playground_preview_*` / `playground_load_preview` exports. No store, no chains, no bridge, no preload.
 - `assets/projects/pong/` — bundled project: pong scene (`scenes/pong.scene.ron`), paddle/ball sprites with their sidecars (`sprites/`), and gameplay scripts (`scripts/{paddle,ball,goal,scoreboard}.rhai`).
+- The bundle's Examples project takes `examples/assets/` from the engine root. The Conductor demo scene and the background example's trigger script live beside their native drivers, outside that tree.
 
 ## Pitfalls and their guard tests
 
