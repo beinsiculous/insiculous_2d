@@ -72,6 +72,13 @@ impl<G: Game> EditorGame<G> {
         if let Some(action @ (EditorAction::UiScaleUp | EditorAction::UiScaleDown | EditorAction::UiScaleReset)) = action {
             return KeyRoute::Editor { action, shift: false };
         }
+        if action == Some(EditorAction::CopyStatus) {
+            return if self.system_clipboard.is_some() {
+                KeyRoute::Editor { action: EditorAction::CopyStatus, shift: false }
+            } else {
+                KeyRoute::Consumed
+            };
+        }
 
         // Play-control actions (always intercepted, in any play state)
         match action {
@@ -304,6 +311,13 @@ impl<G: Game> EditorGame<G> {
                 self.delete_selected_entities(ctx.world);
             }
             A::Copy => self.copy_selection(ctx.world),
+            A::CopyStatus => {
+                if let Some(text) = self.editor.status_bar.shown_text() {
+                    self.copy_status_text(text);
+                } else {
+                    self.editor.status_bar.show_notice("No status message to copy");
+                }
+            }
             A::Paste => {
                 if self.refuse_during_drag() {
                     return;
@@ -423,6 +437,7 @@ impl<G: Game> EditorGame<G> {
             | A::Duplicate
             | A::Delete
             | A::Copy
+            | A::CopyStatus
             | A::Paste
             | A::Cut
             | A::SelectAll

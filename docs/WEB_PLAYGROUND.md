@@ -26,7 +26,7 @@ playground/<version>/
 
 Invocation of record, run from the engine root:
 ```sh
-scripts/build_wasm.sh crates/playground playground --kind playground --version v7 \
+scripts/build_wasm.sh crates/playground playground --kind playground --version v8 \
     --project examples=Examples=examples \
     --project pong=Pong=crates/playground/assets/projects/pong \
     --project game-template="Game Template"=../games/game-template \
@@ -42,7 +42,7 @@ Each entry carries:
 {
   "slug": "examples",
   "title": "Examples",
-  "bundle_version": "v7",
+  "bundle_version": "v8",
   "content_hash": "<sha256-hex>",
   "origin": "bundled"
 }
@@ -52,16 +52,16 @@ the project's `<dir>/assets`.
 
 ## The bundle contract
 
-`ASSET_BASE = "/playground/v7/assets"` and `BUNDLE_VERSION = "v7"` (`web_entry.rs`). The
+`ASSET_BASE = "/playground/v8/assets"` and `BUNDLE_VERSION = "v8"` (`web_entry.rs`). The
 version token appears in five places, listed in that file's header: the deployed directory
-`public/playground/v7/`, the asset URLs the engine fetches, `projects.json`'s
+`public/playground/v8/`, the asset URLs the engine fetches, `projects.json`'s
 `bundle_version`, the build script's output directory, and every `StoredFile`'s
 `bundle_version`. Bumping it is a coordinated change across all five.
 
 A project's root is computed, never stored: `{ASSET_BASE}/projects/<slug>` on the web,
 `<dir>/projects/<slug>` natively; its asset base is `{root}/assets`. Every file the engine
 reads or writes is keyed by that base-joined string (`common::vfs`'s canonical key), e.g.
-`/playground/v7/assets/projects/examples/assets/scenes/behavior_demo.scene.ron`. A relative
+`/playground/v8/assets/projects/examples/assets/scenes/behavior_demo.scene.ron`. A relative
 key never resolves; relative paths given to the editor or the API are joined to the open
 project's asset base first.
 
@@ -561,9 +561,10 @@ A refused archive touches nothing; a failed `replace_project` restores the epoch
 ## Acceptance
 
 Run these by hand in a real browser against a staged deploy before each playground
-release, and record the result in the pull request. None of them is covered by an
-automated run: each needs a real keyboard, pointer and audio device, and the editor
-inside a page is where the engine's input path can break in ways no headless test sees.
+release, and record the result in the pull request. The boot gate covers the status mirror
+and clipboard round-trip, but not a screen reader's speech; every row still needs a real
+keyboard, pointer and audio device, and the editor inside a page is where the engine's
+input path can break in ways no headless test sees.
 `/playground/` is also the only surface the engine shares with a page that has its own
 shortcuts, its own scroll and its own zoom.
 
@@ -579,6 +580,7 @@ shortcuts, its own scroll and its own zoom.
 | The song preview after the first gesture | Open a project, import a `.mid` with "Import a song, sample or SoundFont" and send `song open music/<its name>` from the command input — the Conductor panel's Songs list opens it too, but that click on the canvas would be the first gesture — and before clicking the canvas send `song play`: the transport says "Playing · waiting for the first click" and nothing sounds. Click the canvas: the song is heard, the playhead moves, and Space (with the Conductor panel focused) stops it. The playhead may lead the sound by the browser's own output buffer, which the engine cannot measure |
 | Play hears the saved song | Save the song, play the preview, then press scene Play: the saved song plays as the game's music from the session's first frame. Stop: the music stops, and the transport's Play hears the document again |
 | An imported sample travels | Import a `.wav` with "Import a song, sample or SoundFont", Rescan Assets, drop it on the Conductor panel, give it and the song an author and a license, press Trigger while the preview plays, Save, reload the page and reopen the song: the sample plays. Export, import the archive back, and it still plays |
+| Status announcement and Copy | Cause the same status-bar error twice, then two errors in one frame. A screen reader announces every full text in order, prefix included, from the error-only live region; ordinary save/load messages stay with their existing page regions. Tab to **Copy editor status** and press Enter: the clipboard holds the latest nonempty status, even after its canvas display expires, and visible feedback confirms the copy without moving keyboard focus. A clipboard refusal is announced and shown rather than reported as success |
 | Typing stays in its field | With a script open in Scripts, and with an inspector text field focused, type Delete, Ctrl/Cmd+Z, letters and spaces. The scene does not change: no entity is deleted, no tool shortcut fires, no undo runs |
 
 ## Budget

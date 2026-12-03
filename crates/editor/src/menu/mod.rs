@@ -221,6 +221,7 @@ impl MenuBar {
                 MenuItem::separator(),
                 MenuItem::action_with_shortcut("Cut", "Ctrl+X"),
                 MenuItem::action_with_shortcut("Copy", "Ctrl+C"),
+                MenuItem::action_with_shortcut("Copy Status Message", "Ctrl+Shift+C"),
                 MenuItem::action_with_shortcut("Paste", "Ctrl+V"),
                 MenuItem::separator(),
                 MenuItem::action_with_shortcut("Delete", "Del"),

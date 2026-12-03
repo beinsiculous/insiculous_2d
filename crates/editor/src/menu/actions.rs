@@ -50,6 +50,7 @@ pub fn action_for_menu_label(label: &str) -> Option<EditorAction> {
         "Redo" => EditorAction::Redo,
         "Cut" => EditorAction::Cut,
         "Copy" => EditorAction::Copy,
+        "Copy Status Message" => EditorAction::CopyStatus,
         "Paste" => EditorAction::Paste,
         "Delete" => EditorAction::Delete,
         "Duplicate" => EditorAction::Duplicate,

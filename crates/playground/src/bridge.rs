@@ -23,7 +23,8 @@ pub type ScriptErrorsFn = Rc<dyn Fn() -> Vec<String>>;
 /// The hooks the web entry installs: the syntax check a `.rhai` write runs, the reader of
 /// the runner's error list, the editor's snapshot mailbox, the flag that reserves the
 /// simulation for a preview window, the open song's `.mid`, and the mailbox an import of
-/// that `.mid` is handed to the editor through. All `None` until `set_hooks` runs.
+/// that `.mid` is handed to the editor through, and the status mirror the page announces.
+/// All `None` until `set_hooks` runs.
 #[derive(Default)]
 pub struct Hooks {
     pub source_check: Option<SourceCheckFn>,
@@ -32,6 +33,7 @@ pub struct Hooks {
     pub preview_open: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub open_song: Option<std::sync::Arc<std::sync::Mutex<Option<PathBuf>>>>,
     pub song_import: Option<std::sync::Arc<std::sync::Mutex<Option<editor_integration::SongImport>>>>,
+    pub status_text: Option<std::sync::Arc<std::sync::Mutex<editor::status_bar::StatusMirror>>>,
 }
 
 thread_local! {
@@ -530,6 +532,25 @@ pub fn playground_save_state() -> String {
         .map(|flag_cell| flag_cell.load(Ordering::Relaxed))
         .unwrap_or(false);
     serde_json::to_string(&crate::persist::save_status(history_dirty)).unwrap_or_default()
+}
+
+/// The current status and pending errors for the page's live region and Copy button. Each
+/// poll drains the errors so an error is announced once, including several raised in one frame.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn playground_status_text() -> String {
+    HOOKS.with(|hooks_cell| {
+        let mirror = hooks_cell.borrow().status_text.clone();
+        let Some(mirror) = mirror else { return "{}".to_string() };
+        let Ok(mut mirror) = mirror.lock() else { return "{}".to_string() };
+        let answer = serde_json::json!({
+            "current": &mirror.current,
+            "pending": &mirror.pending_errors,
+        })
+        .to_string();
+        mirror.pending_errors.clear();
+        answer
+    })
 }
 
 #[cfg(target_arch = "wasm32")]

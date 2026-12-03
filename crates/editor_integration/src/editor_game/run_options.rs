@@ -66,6 +66,12 @@ pub struct EditorRunOptions {
     /// The mailbox a host with no file watcher files an import of the open song's `.mid` in;
     /// the frame takes it before the watcher's changes and the document adopts its score.
     pub song_import: Option<Arc<Mutex<Option<SongImport>>>>,
+    /// The status bar's current snapshot and pending errors, mirrored after every frame for
+    /// the host's live region and Copy control.
+    pub status_text: Option<Arc<Mutex<editor::status_bar::StatusMirror>>>,
+    /// The host's clipboard. Native runners default to `arboard`; the web page uses the
+    /// status mirror for its own DOM Copy button instead.
+    pub system_clipboard: Option<Arc<dyn super::TextClipboard>>,
 }
 
 /// A `.mid` a host wrote over the open song's own file, as the bytes it wrote.
@@ -116,6 +122,16 @@ pub fn run_game_with_editor_opts<G: Game>(
     editor_game.preview_open = options.preview_open;
     editor_game.open_song_mirror = options.open_song;
     editor_game.song_import = options.song_import;
+    editor_game.status_text_mirror = options.status_text;
+    editor_game.system_clipboard = options.system_clipboard;
+    #[cfg(not(target_arch = "wasm32"))]
+    if editor_game.system_clipboard.is_none() {
+        editor_game.system_clipboard = Some(Arc::new(super::system_clipboard::ArboardClipboard::default()));
+    }
+    #[cfg(target_arch = "wasm32")]
+    if editor_game.system_clipboard.is_none() {
+        editor_game.editor.status_bar.set_copy_available(false);
+    }
     editor_game.file_mutation_guard = options.file_mutation_guard;
     engine_core::run_game(editor_game, config)
 }
@@ -142,7 +158,10 @@ mod tests {
             .with_startup_splashes(["sprites/studio.png", "sprites/engine.png"])
             .with_window_icon("sprites/icon.png");
         let config = editor_config(game_config);
-        assert!(config.startup_splashes.is_empty(), "no card holds the editor");
+        assert!(
+            config.startup_splashes.is_empty(),
+            "no card holds the editor"
+        );
         assert_eq!(config.window_icon, None);
         assert!(config.surface_follows_web_box);
     }

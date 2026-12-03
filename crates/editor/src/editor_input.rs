@@ -70,6 +70,8 @@ pub enum EditorAction {
     Redo,
     /// Copy selection to the entity clipboard
     Copy,
+    /// Copy the status bar's shown text to the system clipboard
+    CopyStatus,
     /// Paste the entity clipboard
     Paste,
     /// Cut selection to the entity clipboard
@@ -347,6 +349,7 @@ impl EditorInputMapping {
         self.bind(Redo, B::ctrl_shift(KeyCode::KeyZ));
         self.bind(Redo, B::ctrl(KeyCode::KeyY));
         self.bind(Copy, B::ctrl(KeyCode::KeyC));
+        self.bind(CopyStatus, B::ctrl_shift(KeyCode::KeyC));
         self.bind(Paste, B::ctrl(KeyCode::KeyV));
         self.bind(Cut, B::ctrl(KeyCode::KeyX));
         self.bind(RenameSelected, B::key(KeyCode::F2));

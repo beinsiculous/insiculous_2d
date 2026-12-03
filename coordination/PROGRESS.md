@@ -904,3 +904,15 @@ plans keep their Junie references as records of what was true when written.
 2026-12-02 — SpriteAnimation in the Inspector:
 - Added typed inline columns and rows, named autoplay, and a read-only view of sheet-owned grid and clips through the existing component registry. Panel tests cover input validation, undo and scene reload (`beinsiculous/insiculous_2d#67`).
 - Stop → Keep Edits replays paused animation edits against refreshed sheet data and reports an autoplay edit as dropped when its clip is missing.
+
+2026-12-02 — Accessible status errors and clipboard (beinsiculous/insiculous_2d#195):
+- Native status text can be copied from the status bar or Edit → Copy Status Message (Ctrl+Shift+C). A persistent `arboard` handle serves X11 copies, Wayland text support remains, and Copy/Copied/Copy failed feedback leaves the original error and source link intact.
+- The playground publishes the current status and pending errors through `playground_status_text`. The site announces each drained batch without duplicating ordinary save/load speech, keeps the last nonempty status copyable after expiry, and shows clipboard feedback beside the focus-preserving DOM button.
+- Playground bundle v8 carries the feature. Engine workspace tests, clippy, native feature/guide gates and wasm gate pass; site production checks and the browser clipboard round-trip pass. Claude and Codex reviews were adjudicated with Jesse: every finding accepted except the missing-web-half concern, rebutted by the companion site diff and its passing gate.
+- A second review round added unavailable-clipboard and Play-state guards, queued same-frame errors and pending-error copy text, failed-download recovery with cache-busting retries, direct mirror tests and enlarged-text reflow. Manual X11/Wayland verification is tracked separately as beinsiculous/insiculous_2d#276.
+
+2026-12-03 — Playground song-save recovery tests:
+- Reopen persisted MIDI and sidecar files through the editor's song document. At each write boundary the tests check the exact score, the retained map, and the external-change notice when their fingerprints disagree (`beinsiculous/insiculous_2d#237`).
+
+2026-12-03 — Stop waits for a paused session before asking about edits:
+- When the session song is waiting for the first click, the pause refusal leaves the running scene and its edits available. Retrying Stop after the song starts pauses the scene and opens the confirmation (`beinsiculous/insiculous_2d#186`).
