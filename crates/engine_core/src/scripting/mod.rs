@@ -1,6 +1,7 @@
 //! Game scripting subsystem providing native and Rhai runtime environments.
 
 pub mod builtin;
+pub mod collider_commands;
 pub mod commands;
 pub mod param_header;
 pub mod registry;
@@ -15,6 +16,7 @@ pub mod view;
 mod tests;
 
 pub use builtin::rotate::ROTATE_DESCRIPTOR;
+pub use collider_commands::ScriptCapsule;
 pub use commands::{ScriptCommand, ScriptCommands, ScriptCommandsHandle, Target};
 pub use param_header::{check_source, parse_param_header};
 pub use registry::{ParamSpec, ScriptBehavior, ScriptDescriptor, ScriptRegistry};

@@ -87,9 +87,9 @@ pub use behavior_runner::{BehaviorRunner, EntityCollected};
 #[cfg(feature = "physics")]
 pub use scripting::{
     check_source, parse_param_header, ParamSpec, RhaiBackend, RhaiCompiledScript,
-    ScriptBehavior, ScriptCommand, ScriptCommands, ScriptCommandsHandle, ScriptDescriptor,
-    ScriptError, ScriptErrorKind, ScriptErrors, ScriptRegistry, ScriptRunner, ScriptView,
-    SelfView, Target,
+    ScriptBehavior, ScriptCapsule, ScriptCommand, ScriptCommands, ScriptCommandsHandle,
+    ScriptDescriptor, ScriptError, ScriptErrorKind, ScriptErrors, ScriptRegistry, ScriptRunner,
+    ScriptView, SelfView, Target,
 };
 pub use game::{run_game, sprite_draw_position, Game};
 pub use scene::Scene;

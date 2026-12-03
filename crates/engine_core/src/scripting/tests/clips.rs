@@ -238,6 +238,119 @@ fn test_play_clip_is_refused_on_a_machine_entity_and_the_machine_keeps_its_clip(
 }
 
 #[test]
+fn test_clip_frame_is_present_exactly_when_a_clip_is_selected() {
+    let mut world = test_world();
+
+    let plain = world.create_entity();
+
+    let idle = world.create_entity();
+    world.add_component(&idle, animation()).unwrap();
+
+    let walker = world.create_entity();
+    let mut walking = animation();
+    assert!(walking.play("walk"));
+    walking.update(0.1);
+    world.add_component(&walker, walking).unwrap();
+
+    let paused = world.create_entity();
+    let mut paused_animation = animation();
+    assert!(paused_animation.play("walk"));
+    paused_animation.update(0.1);
+    paused_animation.pause();
+    world.add_component(&paused, paused_animation).unwrap();
+
+    assert!(
+        crate::scripting::view::clip_snapshot(&world, plain).is_none(),
+        "an entity with no animation has no snapshot"
+    );
+    let idle_snapshot = crate::scripting::view::clip_snapshot(&world, idle).expect("snapshot");
+    assert_eq!(idle_snapshot.current_clip, None);
+    assert_eq!(
+        idle_snapshot.current_frame, None,
+        "a snapshot with no clip has no frame"
+    );
+
+    let walker_snapshot = crate::scripting::view::clip_snapshot(&world, walker).expect("snapshot");
+    assert_eq!(walker_snapshot.current_clip.as_deref(), Some("walk"));
+    assert_eq!(walker_snapshot.current_frame, Some(1), "one 10fps step");
+
+    let paused_snapshot = crate::scripting::view::clip_snapshot(&world, paused).expect("snapshot");
+    assert_eq!(paused_snapshot.current_frame, Some(1), "a paused clip keeps its frame");
+}
+
+#[test]
+fn test_the_retained_final_frame_stays_readable_after_a_one_shot_finishes() {
+    let mut world = test_world();
+    let entity = world.create_entity();
+    let mut animation = animation();
+    assert!(animation.play("hit"));
+    // Three frames at 10fps: 0.3 s runs past the last one and stops the clip.
+    animation.update(0.3);
+    assert!(animation.is_finished(), "the one-shot has ended");
+    world.add_component(&entity, animation).unwrap();
+
+    let snapshot = crate::scripting::view::clip_snapshot(&world, entity).expect("snapshot");
+    assert!(snapshot.finished);
+    assert_eq!(
+        snapshot.current_frame,
+        Some(2),
+        "a stopped one-shot still shows its last frame, and the snapshot says which"
+    );
+}
+
+#[test]
+fn test_rhai_clip_frame_getters_agree_for_a_name_and_me_and_read_unit_without_a_clip() {
+    let mut world = test_world();
+    let (input, players) = test_inputs();
+    let dir = tempdir().expect("tempdir");
+    fs::write(
+        dir.path().join("frame.rhai"),
+        r#"fn update(me, view, params, cmd, dt) {
+               let mine = view.current_clip_frame(me);
+               let named = view.current_clip_frame("Walker");
+               cmd.set_blackboard_bool("agree", named == mine);
+               cmd.set_blackboard_int("mine", if mine == () { -1 } else { mine });
+               cmd.set_blackboard_bool("missing_is_unit", view.current_clip_frame("Absent") == ());
+               cmd.set_blackboard_bool("noclip_is_unit", view.current_clip_frame("NoClip") == ());
+           }"#,
+    )
+    .expect("wrote script");
+
+    let mut runner = ScriptRunner::new();
+    runner.reset(&mut world, dir.path().to_str().expect("utf-8 path"));
+
+    let walker = world.create_entity();
+    let mut script_ref = ScriptRef::new("frame");
+    script_ref.source_path = "frame.rhai".to_string();
+    world.add_component(&walker, Scripts(vec![script_ref])).unwrap();
+    world.add_component(&walker, ecs::Name::new("Walker")).unwrap();
+    let mut walking = animation();
+    assert!(walking.play("walk"));
+    world.add_component(&walker, walking).unwrap();
+
+    let no_clip = world.create_entity();
+    world.add_component(&no_clip, ecs::Name::new("NoClip")).unwrap();
+    world.add_component(&no_clip, animation()).unwrap();
+
+    frame(&mut world, &mut runner, &input, &players, 0.1);
+
+    let blackboard = world.resource::<Blackboard>().expect("blackboard").clone();
+    assert_eq!(blackboard.get("agree"), Some(&ScriptValue::Bool(true)));
+    assert_eq!(blackboard.get("mine"), Some(&ScriptValue::I32(0)));
+    assert_eq!(
+        blackboard.get("missing_is_unit"),
+        Some(&ScriptValue::Bool(true)),
+        "a name that is no entity reads as ()"
+    );
+    assert_eq!(
+        blackboard.get("noclip_is_unit"),
+        Some(&ScriptValue::Bool(true)),
+        "an animation with no clip reads as ()"
+    );
+    assert!(runner.errors().is_empty(), "{:?}", runner.errors());
+}
+
+#[test]
 fn test_clip_commands_for_a_despawned_entity_never_panic_and_a_missing_name_is_the_documented_error() {
     let mut world = test_world();
     let (input, players) = test_inputs();

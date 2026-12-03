@@ -1,10 +1,12 @@
 //! Headless contract verification tests for the scripting subsystem.
 
 mod clips;
+mod collider;
 mod contracts;
 mod lifecycle;
 mod reload;
 mod rhai;
+mod timing;
 
 use ecs::World;
 use input::{InputHandler, InputSettings};

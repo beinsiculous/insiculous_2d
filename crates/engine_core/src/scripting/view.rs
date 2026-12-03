@@ -94,6 +94,9 @@ pub struct EntityState {
 pub struct ClipSnapshot {
     /// The clip the entity's `SpriteAnimation` is showing, if it has one.
     pub current_clip: Option<String>,
+    /// Clip-relative, zero-based frame of that clip. Present exactly when
+    /// `current_clip` is, so a one-shot stopped on its final frame keeps it.
+    pub current_frame: Option<u32>,
     /// Whether a one-shot clip has finished and stopped.
     pub finished: bool,
     /// The entity's `ClipStateMachine` state, if it has one.
@@ -114,6 +117,14 @@ pub(crate) fn clip_snapshot(world: &World, entity: EntityId) -> Option<ClipSnaps
     }
     Some(ClipSnapshot {
         current_clip: animation.and_then(|animation| animation.current_clip.clone()),
+        current_frame: animation.and_then(|animation| {
+            // Read the clip first: a frame is only meaningful while one is
+            // selected. The index addresses the clip's frame list, so it is
+            // far below `u32::MAX` for any clip a sheet can carry; the
+            // checked conversion keeps a corrupt component from truncating.
+            animation.current_clip.as_ref()?;
+            u32::try_from(animation.current_frame).ok()
+        }),
         finished: animation.is_some_and(SpriteAnimation::is_finished),
         state: machine.map(|machine| machine.state().to_string()),
     })
@@ -298,6 +309,24 @@ impl ScriptView {
             .get(&me.entity)
             .and_then(|snapshot| snapshot.state.clone())
             .unwrap_or_default()
+    }
+
+    /// Clip-relative, zero-based frame of a named entity's selected clip;
+    /// `None` when it has no clip. A finished one-shot keeps its final frame,
+    /// and `clip_finished` remains the completion query.
+    pub fn current_clip_frame(&self, name: &str) -> Option<i64> {
+        self.snapshot_for_name(name)
+            .and_then(|snapshot| snapshot.current_frame)
+            .map(i64::from)
+    }
+
+    /// [`current_clip_frame`](Self::current_clip_frame) for the entity `me`
+    /// stands for.
+    pub fn current_clip_frame_of(&self, me: &SelfView) -> Option<i64> {
+        self.clip_snapshots
+            .get(&me.entity)
+            .and_then(|snapshot| snapshot.current_frame)
+            .map(i64::from)
     }
 
     fn snapshot_for_name(&self, name: &str) -> Option<&ClipSnapshot> {
