@@ -8,6 +8,8 @@ Agents: append entries here after pushing successfully. Most recent at top.
 
 ## Completed Tasks
 
+[2026-12-03] codex | Inspector keyboard entry | Tab and Shift-Tab reach the first and last Inspector fields without a pointer. Traversal reveals fields before they accept edits and cannot transfer pending focus across entities.
+
 [2026-12-03] codex | Compact Conductor transport | The playhead gets a full-width line below the controls in Compact mode, so tempo and meter stay readable. Draw and activation coverage checks the 480- and 719-point layouts.
 
 [2026-12-03] codex | Conductor Compact layout | Section tabs and sidebar buttons fit their labels to the button width. Hovering a truncated label reveals the full name, with tooltips wrapping to the window width. A draw test checks the 480- and 719-point layouts.

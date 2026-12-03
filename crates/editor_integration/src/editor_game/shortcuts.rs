@@ -28,6 +28,7 @@ pub(super) enum KeyRoute {
     /// The External Tools panel's key, while it holds the keyboard.
     Settings(super::settings_keys::SettingsKey),
     DockTabs(super::dock_keys::DockKey),
+    InspectorTab(ecs::EntityId),
 }
 
 impl<G: Game> EditorGame<G> {
@@ -145,7 +146,7 @@ impl<G: Game> EditorGame<G> {
         match action {
             // A strip key with no strip focused was declined by the dock route and every
             // holder above; bound or not, Enter and the menu key are the game's then.
-            Some(EditorAction::ActivateDockTab | EditorAction::DockTabMenu) | None => KeyRoute::ForwardToGame,
+            Some(EditorAction::ActivateDockTab | EditorAction::DockTabMenu) | None => self.inspector_tab_route(key).unwrap_or(KeyRoute::ForwardToGame),
             Some(action) => KeyRoute::Editor {
                 action,
                 shift: modifiers.shift,
@@ -185,6 +186,7 @@ impl<G: Game> EditorGame<G> {
             KeyRoute::Console(console_key) => self.run_console_key(console_key),
             KeyRoute::Settings(settings_key) => self.run_settings_key(settings_key),
             KeyRoute::DockTabs(key) => self.run_dock_key(key),
+            KeyRoute::InspectorTab(entity) => self.enter_inspector(entity, ctx),
         }
     }
 

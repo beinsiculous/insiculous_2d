@@ -245,3 +245,22 @@ fn test_a_target_that_stops_drawing_is_forgotten_and_does_not_steal_focus_on_rea
          from an unrelated field that later reuses its id"
     );
 }
+
+#[test]
+fn an_overlay_at_the_offscreen_position_cannot_prevent_the_scroll_owner_from_revealing_a_field() {
+    let mut ui = UIContext::new();
+    let mut input = input::InputHandler::new();
+    let inspector = WidgetId::hashed("inspector");
+    let viewport = Rect::new(0.0, 0.0, 150.0, 65.0);
+    let draw = |ui: &mut UIContext| {
+        ui.interaction.push_blocking_rect(ROW_3, UiLayer::Floating);
+        ui.with_field_viewport(inspector, viewport, fields).1
+    };
+
+    idle(&mut ui, &mut input, draw);
+    assert!(ui.enter_field_region(inspector, true));
+    input.keyboard_mut().handle_key_press(KeyCode::ShiftLeft);
+    assert_eq!(type_key(&mut ui, &mut input, KeyCode::Tab, draw), Some(ROW_3));
+    assert!(!ui.is_focused("third"), "reveal must happen before focus");
+    assert!(ui.wants_keyboard(), "an offscreen overlay does not own this traversal");
+}
