@@ -23,7 +23,7 @@ use crate::theme::EditorTheme;
 
 pub use walk::ROW_HEIGHT;
 pub(crate) use walk::wrap_to_width;
-use walk::SidebarWalk;
+use walk::{fitted_button, SidebarWalk};
 
 /// The path field's widget, which Save Song As… puts the keyboard in.
 pub fn path_field_id() -> WidgetId {
@@ -158,7 +158,7 @@ fn render_section_tabs(
         } else {
             section.label().to_string()
         };
-        if ui.button(("conductor_section_tab", index), &label, tab) {
+        if fitted_button(ui, ("conductor_section_tab", index), &label, tab, true, None) {
             state.sidebar_section = section;
             state.sidebar_control = 0;
             actions.push(ConductorAction::Focus(ConductorFocus::Sidebar));
@@ -217,7 +217,8 @@ fn sound_font_row(walk: &mut SidebarWalk, song: &SongDocument, state: &Conductor
     let current = &song.file().soundfont;
     let banks = &state.sound_fonts.banks;
     let label = format!("SoundFont: {current}");
-    if walk.button(WidgetId::hashed("conductor_song_sound_font"), &label, !banks.is_empty()) {
+    let tooltip = "The bank the song's background plays on: click for the next one under soundfonts/";
+    if walk.button_with_tooltip(WidgetId::hashed("conductor_song_sound_font"), &label, !banks.is_empty(), Some(tooltip)) {
         let next = banks
             .iter()
             .position(|bank| bank == current)
@@ -226,7 +227,6 @@ fn sound_font_row(walk: &mut SidebarWalk, song: &SongDocument, state: &Conductor
             walk.push(ConductorAction::Edit(SongEdit::SetSoundFont { path: bank.clone() }));
         }
     }
-    walk.tooltip("The bank the song's background plays on: click for the next one under soundfonts/");
     if !context.sound_font_present {
         walk.warning(&format!(
             "No SoundFont at {current} — put an .sf2 under soundfonts/ and pick it on the SoundFont row"
