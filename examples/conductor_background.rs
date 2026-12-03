@@ -224,9 +224,6 @@ struct ConductorBackground {
     /// The replacement's MIDI file until it is asked for; its directory goes then.
     replacement: Option<PathBuf>,
     window: FrameWindow,
-    /// Keys down now: the window system repeats a held key's press, and a held trigger
-    /// key would fire at the keyboard's repeat rate.
-    keys_down: Vec<KeyCode>,
 }
 
 impl ConductorBackground {
@@ -241,7 +238,6 @@ impl ConductorBackground {
             seeked_halfway: false,
             replacement: None,
             window: FrameWindow::default(),
-            keys_down: Vec::new(),
         }
     }
 
@@ -458,10 +454,9 @@ impl Game for ConductorBackground {
     }
 
     fn on_key_pressed(&mut self, key: KeyCode, ctx: &mut GameContext) {
-        if self.keys_down.contains(&key) {
+        if ctx.is_key_repeat() {
             return;
         }
-        self.keys_down.push(key);
         match key {
             KeyCode::Space => {
                 let paused = ctx
@@ -497,10 +492,6 @@ impl Game for ConductorBackground {
             KeyCode::Escape => ctx.request_exit(),
             _ => {}
         }
-    }
-
-    fn on_key_released(&mut self, key: KeyCode, _ctx: &mut GameContext) {
-        self.keys_down.retain(|down| *down != key);
     }
 }
 

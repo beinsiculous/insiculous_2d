@@ -19,6 +19,7 @@ use ecs::World;
 use glam::Vec2;
 use input::InputHandler;
 use renderer::TextureHandle;
+use winit::{event::ElementState, keyboard::KeyCode};
 
 /// The event type [`GameHarness::step`] and [`frame`] take. Re-exported here
 /// because a game crate depends on `engine_core` alone, and the prelude does
@@ -198,9 +199,21 @@ impl<G: Game> GameHarness<G> {
     ) {
         for event in events {
             self.runner.queue_input_event(event.clone());
-            self.runner.dispatch_key_event(event, self.window_size);
+            let (key, state) = match *event {
+                InputEvent::KeyPressed(key) => (key, ElementState::Pressed),
+                InputEvent::KeyReleased(key) => (key, ElementState::Released),
+                _ => continue,
+            };
+            self.runner.dispatch_key_event(key, state, false, self.window_size);
         }
         self.ui_commands = self.runner.step_frame_at(delta_time, self.window_size, now);
+    }
+
+    /// Deliver a platform auto-repeat for a held key. The callback runs now,
+    /// and the input layer sees the press on the next step.
+    pub fn repeat_key_press(&mut self, key: KeyCode) {
+        self.runner.queue_input_event(InputEvent::KeyPressed(key));
+        self.runner.dispatch_key_event(key, ElementState::Pressed, true, self.window_size);
     }
 
     /// The UI draw commands the last [`step`](Self::step) produced, in the order
