@@ -164,6 +164,11 @@ fn build_inspector_extras<'a>(
         drag_drop: &mut editor.drag_drop,
         inspector_state: &mut editor.inspector_state,
         texture_display,
+        animation_sidecar_display: world
+            .get::<ecs::SpriteAnimation>(entity_id)
+            .and_then(|animation| animation.sheet.as_deref())
+            .map(|sheet| engine_core::sheet_file::sidecar_path_for(sheet).display().to_string()),
+        animation_driven_by_state_machine: world.get::<ecs::ClipStateMachine>(entity_id).is_some(),
         warnings: Vec::new(),
         scroll_target: editor.inspector_scroll_request,
         scroll_target_y: None,
@@ -284,9 +289,11 @@ fn render_inspector_rows(
     editor.script_picker_open = script_picker_open;
 
     let row_committed = ui.take_edit_commits_since(commit_mark);
-    let color_editor_committed = (0..=4).fold(false, |any, channel| {
-        ui.take_edit_commit_for(editor::color_editor_channel_id(channel)) || any
-    });
+    let mut color_editor_committed = false;
+    // Consume every channel's commit, even when another channel already committed.
+    for channel in 0..=4 {
+        color_editor_committed |= ui.take_edit_commit_for(editor::color_editor_channel_id(channel));
+    }
 
     if let Some(target_y) = target_y {
         let target_offset =

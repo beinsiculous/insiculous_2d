@@ -227,6 +227,15 @@ song is a .mid under music/ or ai/music/".
 
 ## Hot reload
 
+The **SpriteAnimation** section of the Inspector shows the linked sidecar path, its grid,
+and named clip summaries under **Advanced**. Edit a linked grid or its clips in the
+sheet's `.sheet.ron` file. For an inline animation, edit **Columns** and **Rows**
+in the Inspector. **Autoplay** chooses a named clip to start when the scene opens.
+When a clip state machine controls playback, the Inspector shows that ownership
+on the Autoplay row.
+**Stop → Keep Edits** replays a paused Autoplay change against the latest sheet
+and drops the change if its chosen clip is gone.
+
 The desktop editor watches the files the open project uses, polling them every 500 ms on a
 thread of its own and acting on a change once the file has held still for one further poll,
 so a file written in steps is never read half-written. It watches the open scene, every
