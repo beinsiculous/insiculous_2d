@@ -111,8 +111,16 @@ Gate: `cargo test -p engine_core`, then `cargo check --workspace`.
 
 ### Batch 2 — separate Classic migration and direct recovery (playground)
 
+**Pre-handoff corrections, re-verified after Batch 1.** The store entry is `crates/playground/src/store.rs`,
+not `store/mod.rs`. Use a sorted, structured `SourceStamp` of `(path, revision, deleted)` records instead
+of a hash fingerprint: every store mutation advances revisions, so this is an exact change detector with
+no new dependency or hash collision. Source bytes still travel in the full migration/recovery snapshot.
+The engine supplies migration/recovery bridge contracts here; the site's pre-Wasm lock routing and picker
+controls land with those contracts in Batch 4.
+
 Files: `crates/playground/src/{projects.rs,web_entry.rs,archive.rs,bridge.rs}`,
-`crates/playground/src/store/{mod.rs,boot.rs,boot_tests.rs,memory.rs,directory.rs,indexed_db/mod.rs}`,
+`crates/playground/src/store.rs`,
+`crates/playground/src/store/{boot.rs,boot_tests.rs,memory.rs,directory.rs,indexed_db/mod.rs}`,
 focused migration/reset modules and tests, `legacy_paths.rs`, `scripts/build_wasm.sh` and packaging
 tests, `docs/WEB_PLAYGROUND.md`, and the playground guide.
 
