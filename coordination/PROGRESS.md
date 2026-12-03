@@ -907,3 +907,6 @@ plans keep their Junie references as records of what was true when written.
 
 2026-12-03 — Playground song-save recovery tests:
 - Reopen persisted MIDI and sidecar files through the editor's song document. At each write boundary the tests check the exact score, the retained map, and the external-change notice when their fingerprints disagree (`beinsiculous/insiculous_2d#237`).
+
+2026-12-03 — Stop waits for a paused session before asking about edits:
+- When the session song is waiting for the first click, the pause refusal leaves the running scene and its edits available. Retrying Stop after the song starts pauses the scene and opens the confirmation (`beinsiculous/insiculous_2d#186`).
