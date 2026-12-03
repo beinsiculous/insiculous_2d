@@ -904,3 +904,6 @@ plans keep their Junie references as records of what was true when written.
 2026-12-02 — SpriteAnimation in the Inspector:
 - Added typed inline columns and rows, named autoplay, and a read-only view of sheet-owned grid and clips through the existing component registry. Panel tests cover input validation, undo and scene reload (`beinsiculous/insiculous_2d#67`).
 - Stop → Keep Edits replays paused animation edits against refreshed sheet data and reports an autoplay edit as dropped when its clip is missing.
+
+2026-12-03 — Playground song-save recovery tests:
+- Reopen persisted MIDI and sidecar files through the editor's song document. At each write boundary the tests check the exact score, the retained map, and the external-change notice when their fingerprints disagree (`beinsiculous/insiculous_2d#237`).
