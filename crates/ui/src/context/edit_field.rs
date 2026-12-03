@@ -90,7 +90,7 @@ impl UIContext {
         seed_on_focus: impl FnOnce() -> String,
         is_valid: impl Fn(&str) -> bool,
     ) -> EditFieldEvent {
-        self.interaction.register_editable_field(id);
+        self.interaction.field_traversal.register(id, bounds);
         let result = self.interact(id, bounds, true);
         let was_focused = self.interaction.is_focused(id);
         let params = EditFieldParams { bounds, font, display_text, result, was_focused };
@@ -122,22 +122,23 @@ impl UIContext {
         // A target hidden behind an overlay opened since the commit stays
         // pending instead of being focused invisibly underneath it.
         let tab_pressed = self.interaction.input().tab_pressed;
-        let is_pending_target = self.interaction.pending_focus_target() == Some(id);
+        let is_pending_target = self.interaction.field_traversal.is_pending(id);
         let blocked = self
             .interaction
             .is_blocked_for_scope(self.interaction.overlay_scope(), self.to_physical(params.bounds).center());
-        if is_pending_target && blocked {
+        let visible = self.interaction.field_traversal.can_focus(params.bounds);
+        if is_pending_target && visible && blocked {
             // Still the scheduled target, but an overlay covers it: leave it
             // pending (the aging logic already tolerates this indefinitely),
             // and say so — a target only shields the keyboard while it is
             // reachable soon, or an open popup would deafen every editor
             // shortcut, play controls included, for as long as it stays open.
-            self.interaction.note_pending_target_blocked();
+            self.interaction.field_traversal.note_blocked();
         }
-        let traversal = is_pending_target && !tab_pressed && !blocked;
+        let traversal = is_pending_target && !tab_pressed && !blocked && visible;
         if traversal || (params.result.clicked && !params.was_focused) {
             if traversal {
-                self.interaction.set_pending_focus_target(None);
+                self.interaction.field_traversal.schedule(None);
             }
             // Enter edit mode with the whole value selected — typing replaces it
             self.interaction.set_focus(id);
@@ -196,8 +197,8 @@ impl UIContext {
                 // frame claims (never this one — see `edit_field_click`).
                 if input.tab_pressed {
                     let neighbour =
-                        self.interaction.traversal_neighbour(id, input.shift_down);
-                    self.interaction.set_pending_focus_target(neighbour);
+                        self.interaction.field_traversal.neighbour(id, input.shift_down);
+                    self.interaction.field_traversal.schedule(neighbour);
                 }
                 return EditFieldEvent::Committed { text, untouched };
             }

@@ -37,6 +37,7 @@ use crate::keyboard::{convert_physical_key, KeyboardState};
 use crate::mouse::MouseState;
 use std::collections::VecDeque;
 use winit::event::{ElementState, WindowEvent};
+use winit::keyboard::KeyCode;
 
 /// Pixels a mouse wheel notch reports where the platform sends pixels
 /// instead of lines. A browser notch is 100 px, and both scales in front of
@@ -207,6 +208,17 @@ impl InputHandler {
     /// Queue an input event for later processing
     pub fn queue_event(&mut self, event: InputEvent) {
         self.event_queue.push_back(event);
+    }
+
+    /// Read a held key as of the current window event, before the queued
+    /// input is applied at frame start.
+    pub fn key_down_with_queued_events(&self, key: KeyCode) -> bool {
+        self.event_queue.iter().rev().find_map(|event| match *event {
+            InputEvent::KeyPressed(pressed) if pressed == key => Some(true),
+            InputEvent::KeyReleased(released) if released == key => Some(false),
+            InputEvent::FocusLost => Some(false),
+            _ => None,
+        }).unwrap_or_else(|| self.keyboard.is_key_pressed(key))
     }
 
     /// Process all queued input events, updating input state.

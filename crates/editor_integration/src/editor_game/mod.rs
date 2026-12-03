@@ -53,6 +53,7 @@ mod system_clipboard;
 #[cfg(test)]
 mod system_clipboard_tests;
 mod script_status;
+mod inspector_keys;
 mod shortcuts;
 mod viewport_interaction;
 
@@ -353,6 +354,8 @@ mod scale_tests;
 
 #[cfg(test)]
 mod dock_keys_tests;
+#[cfg(test)]
+mod inspector_keys_tests;
 #[cfg(test)]
 mod focus_loss_tests;
 #[cfg(all(test, unix))]

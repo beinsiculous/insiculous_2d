@@ -207,6 +207,32 @@ impl UIContext {
         input.enter_pressed || input.tab_pressed
     }
 
+    /// Queue a Tab into the first or last editable field of a region drawn
+    /// in the last frame. The host supplies the direction from the key event.
+    pub fn enter_field_region(&mut self, region: WidgetId, backwards: bool) -> bool {
+        self.interaction.field_traversal.enter(region, backwards)
+    }
+
+    /// Drop a pending entry or traversal for a region the host replaced.
+    pub fn leave_field_region(&mut self, region: WidgetId) {
+        self.interaction.field_traversal.leave(region);
+    }
+
+    /// Give an editable field walk its own Tab order and visibility bounds.
+    /// Returns the pending field's current bounds so the owner can reveal it.
+    pub fn with_field_viewport<Result>(
+        &mut self,
+        region: WidgetId,
+        bounds: Rect,
+        draw: impl FnOnce(&mut Self) -> Result,
+    ) -> (Result, Option<Rect>) {
+        let viewport = crate::interaction::FieldViewport { id: region, bounds };
+        let previous = self.interaction.field_traversal.viewport.replace(viewport);
+        let result = draw(self);
+        self.interaction.field_traversal.viewport = previous;
+        (result, self.interaction.field_traversal.pending_bounds(viewport))
+    }
+
     /// The widget holding keyboard focus as this frame stands: a walk that draws its
     /// fields in order reads it once at its start, since a field drawn earlier may take
     /// the focus a field drawn later still has to commit on.
@@ -337,7 +363,7 @@ impl UIContext {
     /// underneath it.
     pub fn clear_text_focus(&mut self) {
         self.interaction.clear_focus();
-        self.interaction.set_pending_focus_target(None);
+        self.interaction.field_traversal.schedule(None);
     }
 
     /// Programmatically focus a text input before it is next rendered,
@@ -350,7 +376,7 @@ impl UIContext {
     /// it closes — must not then steal focus back from this field.
     pub fn focus_text_input(&mut self, id: impl Into<WidgetId>, initial: &str) {
         let id = id.into();
-        self.interaction.set_pending_focus_target(None);
+        self.interaction.field_traversal.schedule(None);
         self.interaction.set_focus(id);
         let state = self.interaction.get_state(id);
         state.edit.set_text_select_all(initial);

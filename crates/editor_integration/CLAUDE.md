@@ -247,3 +247,5 @@ This crate maps to Godot's editor plugin + node integration layer:
 | A host refusal precedes filesystem work; a later filesystem failure answers Failed | `src/editor_game/asset_mutation_tests.rs a_prepare_refusal_leaves_files_and_the_prompt_unchanged` `src/editor_game/asset_mutation_tests.rs an_approved_rename_that_fails_reports_failed_and_keeps_the_original` |
 | A rename must not report its own old path as deleted during two polls before the host tick | `src/editor_game/asset_mutation_tests.rs an_open_scene_rename_with_two_old_path_polls_before_the_host_tick_reports_no_deletion` |
 | A song deletion removes its sample subtree once, because the web folder disappears with its last file | `src/panel_renderer/asset_browser/remove.rs deleting_a_song_removes_its_implicit_sample_folder_once_and_keeps_its_neighbor` |
+
+Tab and Shift-Tab enter the visible Inspector at its first or last editable field when no other panel owns the keyboard. The Inspector scrolls its pending field into view before focus lands, and the selected entity identifies the field region.

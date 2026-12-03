@@ -434,6 +434,7 @@ pub(crate) mod conductor;
 mod console;
 mod drag_ghost;
 mod inspector;
+pub(crate) use inspector::inspector_field_region;
 mod settings;
 #[cfg(test)]
 mod scene_view_tests;
