@@ -83,6 +83,10 @@ The current Classic manifest records a local source fingerprint and entry scene.
 
 ### Batch 1 — generic animation/collider script seams (engine)
 
+**DONE — `cffd69e`.** Production/docs and tests independently reviewed by Codex; planner review and
+all required gates clean. Kimi timed out without verdicts, DeepSeek's configured model was rejected,
+and Claude was out of credits; those attempts are recorded as no review, not skipped findings.
+
 Files: `crates/engine_core/src/scripting/{view.rs,commands.rs,rhai_bindings.rs}`,
 a focused collider-binding module, scripting tests, `docs/SCRIPTING.md`, and the engine-core guide.
 

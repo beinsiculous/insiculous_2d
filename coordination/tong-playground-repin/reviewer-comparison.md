@@ -11,6 +11,14 @@ real/false/policy are adjudicated dispositions after checking the code.
 | plan 2 | Claude | 9 | 8 | 0 | 1 partial | 323 s | “A returning visitor with saves can never have their old project and Tong together” — led to the separate Pong Classic product decision. |
 | plan 2 | Gemini | 10 | 9 | 0 | 1 partial | 322 s | “Recovery export → canonicalized import either traps users in a permanent recovery loop or silently hides unrecovered edits” — recovery needed provenance, then became direct copy. |
 | plan 2 | Codex | 4 | 4 | 0 | 0 | 143 s | “Export-only reconciliation excludes projects larger than the archive limit” — direct recover-as-copy removed the archive ceiling. |
+| code batch 1 production | Codex | 0 | 0 | 0 | 0 | 70 s | No actionable findings; shape-only writes, ordering and phase timing matched the implementation. |
+| code batch 1 tests | Codex | 0 | 0 | 0 | 0 | 53 s | No actionable findings; static review supplemented by the planner's full green gates. |
+| code batch 1 | Planner | 0 | 0 | 0 | 0 | during gates | Read every production hunk and all new tests; no findings or fix hunks. |
 
 The two partial timing/manifest rebuttals are recorded verbatim in the approved plan. No reviewer
 finding was silently dropped; the user chose full recovery and then separate Pong Classic.
+
+Batch 1 availability record: Kimi timed out on the full and split diffs without verdicts; DeepSeek
+rejected its configured `deepseek-flash` model; Claude reported its five-hour credit limit. These
+were no-review attempts. Codex completed both independent halves, so no finding was skipped and no
+review waiver was used.
