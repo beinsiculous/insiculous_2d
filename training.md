@@ -213,6 +213,9 @@ let window = win_mgr.create(event_loop)?;
 **Files:** `game_loop_manager.rs`, `render_manager.rs`, `window_manager.rs`
 
 ### Simple Game API Pattern
+
+`Game::on_key_pressed` receives both the initial press and platform auto-repeat.
+Use `context.is_key_repeat()` to skip repeat events for actions such as toggles.
 The primary way to create games. Implement the `Game` trait:
 
 ```rust

@@ -52,6 +52,7 @@ impl GlyphCacheKey {
 pub struct GameContext<'a> {
     /// Input handler for keyboard, mouse, and gamepad
     pub input: &'a InputHandler,
+    pub(crate) key_auto_repeat: bool,
     /// Player-aware input bindings: the universal per-player mapping layer.
     /// Query with `ctx.players.is_active(PlayerId::P1, GameAction::Action1,
     /// ctx.input)` or `ctx.players.move_x(PlayerId::P2, ctx.input)`.
@@ -203,6 +204,12 @@ pub(crate) struct FrameOutcome {
 }
 
 impl GameContext<'_> {
+    /// Whether this context came from a platform auto-repeat key press.
+    /// A callback that forwards this context also forwards the flag.
+    pub fn is_key_repeat(&self) -> bool {
+        self.key_auto_repeat
+    }
+
     /// Quit at the end of the frame: the same clean shutdown as closing the window
     /// (`on_exit`, input-settings save, scene teardown).
     pub fn request_exit(&mut self) {
@@ -247,6 +254,7 @@ impl GameContext<'_> {
     ) -> R {
         let mut scoped = GameContext {
             input,
+            key_auto_repeat: self.key_auto_repeat,
             players: self.players,
             world: self.world,
             assets: self.assets,

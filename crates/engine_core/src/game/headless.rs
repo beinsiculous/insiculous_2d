@@ -52,28 +52,6 @@ impl<G: Game> GameRunner<G> {
         self.input.handle_window_event(event);
     }
 
-    /// A key event reaches the game's `on_key_pressed` / `on_key_released`
-    /// the way the window loop delivers it: `init` first if it has not run,
-    /// then the handler at once, through a zero-delta context, with what it
-    /// wrote absorbed. Other events have no handler and pass through.
-    pub(crate) fn dispatch_key_event(&mut self, event: &InputEvent, window_size: Vec2) {
-        if self.startup.holds_keys() {
-            return;
-        }
-        if matches!(event, InputEvent::KeyPressed(_) | InputEvent::KeyReleased(_)) {
-            self.initialize_if_needed(window_size);
-        }
-        match *event {
-            InputEvent::KeyPressed(key) => {
-                self.with_context(0.0, window_size, |game, ctx| game.on_key_pressed(key, ctx));
-            }
-            InputEvent::KeyReleased(key) => {
-                self.with_context(0.0, window_size, |game, ctx| game.on_key_released(key, ctx));
-            }
-            _ => {}
-        }
-    }
-
     /// A resize as the window loop applies one: the window manager, the
     /// render manager (which holds no renderer here) and the game's
     /// `on_resize`.

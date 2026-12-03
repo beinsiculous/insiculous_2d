@@ -5,11 +5,12 @@
 //! `about_to_wait`, on the web from `RedrawRequested` (which maps to
 //! `requestAnimationFrame`).
 
+use glam::Vec2;
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, WindowEvent},
     event_loop::ActiveEventLoop,
-    keyboard::PhysicalKey,
+    keyboard::{KeyCode, PhysicalKey},
     window::WindowId,
 };
 
@@ -56,6 +57,31 @@ fn mouse_button_held(input: &input::InputHandler) -> bool {
 }
 
 impl<G: Game> GameRunner<G> {
+    pub(crate) fn dispatch_key_event(
+        &mut self,
+        key: KeyCode,
+        state: ElementState,
+        repeat: bool,
+        window_size: Vec2,
+    ) {
+        if self.startup.holds_keys() {
+            return;
+        }
+        // A key can arrive before the first frame. Web assets may still be loading,
+        // in which case the event reaches the input queue only.
+        self.initialize_if_needed(window_size);
+        if let Some(asset_manager) = &mut self.asset_manager {
+            let mut context = super::build_context!(self, asset_manager, 0.0, window_size);
+            context.key_auto_repeat = state == ElementState::Pressed && repeat;
+            match state {
+                ElementState::Pressed => self.game.on_key_pressed(key, &mut context),
+                ElementState::Released => self.game.on_key_released(key, &mut context),
+            }
+            let outcome = context.into_outcome();
+            self.absorb(outcome);
+        }
+    }
+
     /// One frame: update + render, honor exit requests, pace (native only),
     /// and re-arm the next redraw. Called from `about_to_wait` natively and
     /// from `RedrawRequested` on the web.
@@ -351,33 +377,8 @@ impl<G: Game> ApplicationHandler<WakeUp> for GameRunner<G> {
                 if crate::web::page_exited() {
                     return;
                 }
-                // While the startup cards show, and through the quiet period after
-                // them, a key is the cards' — it reaches neither `init` nor the
-                // game's handlers.
-                if self.startup.holds_keys() {
-                    return;
-                }
                 if let PhysicalKey::Code(key) = event.physical_key {
-                    // A key can land between `resumed` and the first frame; the
-                    // handler must not see a game whose `init` never ran. On the
-                    // web the asset manager arrives asynchronously, and a key
-                    // before it is queued for the frame's input state but never
-                    // reaches the handler — the `if let` below skips it.
-                    let window_size = self.window_size();
-                    self.initialize_if_needed(window_size);
-                    if let Some(asset_manager) = &mut self.asset_manager {
-                        let mut ctx = super::build_context!(self, asset_manager, 0.0, window_size);
-                        match event.state {
-                            ElementState::Pressed => {
-                                self.game.on_key_pressed(key, &mut ctx);
-                            }
-                            ElementState::Released => {
-                                self.game.on_key_released(key, &mut ctx);
-                            }
-                        }
-                        let outcome = ctx.into_outcome();
-                        self.absorb(outcome);
-                    }
+                    self.dispatch_key_event(key, event.state, event.repeat, self.window_size());
                 }
             }
             WindowEvent::RedrawRequested => {
