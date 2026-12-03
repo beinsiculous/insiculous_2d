@@ -1,6 +1,6 @@
 //! The console's host: the one function that reports a line to the status bar and the
-//! console together, the status bar's drawing with its link queued, and the console's
-//! keyboard on the asset browser's model.
+//! console together, the status bar's open and copy actions, and the console's keyboard
+//! on the asset browser's model.
 //!
 //! A press of either button inside the Console panel gives it the keyboard; a press
 //! elsewhere in the dock, the panel hidden or collapsed, the Conductor panel taking the keyboard,
@@ -10,6 +10,7 @@
 //! the open context menu still come first.
 
 use editor::console::{ConsoleStep, Severity};
+use editor::status_bar::StatusBarAction;
 use editor::external_tools::{Location, OpenRequest};
 use editor::PanelId;
 use engine_core::scripting::{ScriptError, ScriptErrorKind};
@@ -42,12 +43,43 @@ impl<G: Game> EditorGame<G> {
         self.editor.console.push(severity, text, location);
     }
 
-    /// Draw the status bar and queue what a click on its linked error filed. The bar draws
-    /// after this frame's drain of the requests, so the next frame's launches it.
+    /// Draw the status bar and carry out the action its link or Copy button filed.
     pub(super) fn draw_status_bar(&mut self, ui: &mut ui::UIContext, window_size: glam::Vec2) {
-        if let Some(request) = self.editor.status_bar.render(ui, window_size, &self.editor.theme) {
-            self.editor.open_requests.push(request);
+        match self.editor.status_bar.render(ui, window_size, &self.editor.theme) {
+            Some(StatusBarAction::Open(request)) => self.editor.open_requests.push(request),
+            Some(StatusBarAction::Copy(text)) => self.copy_status_text(text),
+            None => {}
         }
+    }
+
+    pub(super) fn sync_status_text_mirror(&mut self) {
+        let Some(mirror) = &self.status_text_mirror else { return };
+        let snapshot = self.editor.status_bar.snapshot();
+        let Ok(mut mirrored) = mirror.lock() else { return };
+        mirrored.current = snapshot;
+        mirrored.pending_errors.extend(self.editor.status_bar.take_pending_errors());
+    }
+
+    pub(super) fn copy_status_text(&mut self, text: String) {
+        let Some(clipboard) = self.system_clipboard.clone() else {
+            self.editor.status_bar.show_copy_failure("Copy is unavailable in this editor");
+            return;
+        };
+        match clipboard.copy(text) {
+            Ok(()) => self.editor.status_bar.show_copy_success(),
+            Err(error) => self.editor.status_bar.show_copy_failure(error),
+        }
+    }
+
+    /// Enable Copy Status Message only where this host owns the clipboard; the playground's
+    /// DOM button owns it there instead.
+    pub(super) fn sync_copy_status_item(&mut self) {
+        self.editor.menu_bar.set_action_by_prefix(
+            "Edit",
+            "Copy Status Message",
+            "Copy Status Message".to_string(),
+            self.system_clipboard.is_some(),
+        );
     }
 
     /// Frame start, after the asset browser settles and before any chrome handles this

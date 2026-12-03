@@ -894,3 +894,10 @@ tracked at beinsiculous/insiculous_2d#267; no secret is copied into this record.
 plans keep their Junie references as records of what was true when written.
 
 2026-12-02 — Limited `ecs_macros` to the `syn` features used to parse `ComponentMeta` input and emit diagnostics (`beinsiculous/insiculous_2d#83`). The script registry still has one built-in descriptor, `engine::rotate`. The decision to generate descriptors stays with `beinsiculous/insiculous_2d#111`, where actual parser needs can inform the feature list.
+
+
+2026-12-02 — Accessible status errors and clipboard (beinsiculous/insiculous_2d#195):
+- Native status text can be copied from the status bar or Edit → Copy Status Message (Ctrl+Shift+C). A persistent `arboard` handle serves X11 copies, Wayland text support remains, and Copy/Copied/Copy failed feedback leaves the original error and source link intact.
+- The playground publishes the current status and pending errors through `playground_status_text`. The site announces each drained batch without duplicating ordinary save/load speech, keeps the last nonempty status copyable after expiry, and shows clipboard feedback beside the focus-preserving DOM button.
+- Playground bundle v8 carries the feature. Engine workspace tests, clippy, native feature/guide gates and wasm gate pass; site production checks and the browser clipboard round-trip pass. Claude and Codex reviews were adjudicated with Jesse: every finding accepted except the missing-web-half concern, rebutted by the companion site diff and its passing gate.
+- A second review round added unavailable-clipboard and Play-state guards, queued same-frame errors and pending-error copy text, failed-download recovery with cache-busting retries, direct mirror tests and enlarged-text reflow. Manual X11/Wayland verification is tracked separately as beinsiculous/insiculous_2d#276.

@@ -219,6 +219,7 @@ impl<G: Game> EditorGame<G> {
         self.editor.status_bar.update(ctx.delta_time);
 
         self.draw_status_bar(ctx.ui, window_size);
+        self.sync_status_text_mirror();
     }
 
     /// Prepare the frame: freeze engine-side time, re-assert the editor font,
