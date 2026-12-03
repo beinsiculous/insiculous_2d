@@ -1,6 +1,6 @@
 ---
 name: new-game
-description: Scaffold a new game for the 20 Games Challenge following the established Pong/Breakout conventions (module layout, chaos modes, achievements, neon look, headless tests). Use when starting any new game in ../games/.
+description: Scaffold a Deion-world game for the 20 Games Challenge in ../games/ using the arcade games' module layout, chaos modes, achievements, sprite sheets, and headless tests.
 ---
 
 # New Game — 20 Games Challenge Scaffold
@@ -38,11 +38,13 @@ below) — pong and space_invaders use the engine defaults directly.
 ## Non-negotiable conventions
 
 1. **Chaos modes**: all four variants (Normal / Insane / Ridiculous /
-   Insiculous) with a per-game meaning for each. The LOOK comes from the
-   engine: `ChaosTheme::for_mode(mode)` (prelude) gives the shared palette
-   (`bg_color`, `structure_color`, `accent_color`, `grid_color`, banner,
-   `particle_count_mult`); override individual fields with struct-update
-   syntax if your game's art differs (see breakout's thin `theme_for()`).
+   Insiculous) with a per-game meaning for each. Use
+   `ChaosTheme::for_mode(mode)` (prelude) for ambient backgrounds, optional
+   grids, the chaos banner, and effects. Use `structure_color` for debug
+   overlays and `accent_color` for particles, pickups, and chaos auras.
+   The mapping in the Deion art guide §4 keeps the gameplay sprites in
+   their authored palette. Override theme fields when the accents need
+   to fit the game, as in breakout's `theme_for()`.
    Mirror the menu selection into `ctx.chaos_mode` (it's read-write and
    persisted by the engine). Insiculous = insane + ridiculous simultaneously —
    `is_insane()`/`is_ridiculous()` both return true for it, so branch on the
@@ -50,13 +52,14 @@ below) — pong and space_invaders use the engine defaults directly.
 2. **Achievements**: engine `AchievementManager`, persisted to
    `saves/<game>_achievements.json`, plus a `DISPLAY_SECTIONS` coverage test
    (every registered achievement appears in a display section).
-3. **Neon look**: `self.grid = Some(default_playfield_grid(&theme))` (prelude)
-   builds the deforming background; drive it per frame with
-   `step_and_emit_grid(self.grid.as_mut(), ctx.world, ctx.lines,
-   ctx.delta_time, self.debug_colliders)` (also prelude — gives you the F1
-   collider overlay). Backdrop sprite via the engine's
-   `spawn_background(world, tex, theme.bg_color, Vec2::new(WIN_W, WIN_H))`.
-   Emissive sprites, particle bursts via `ParticleConfig`.
+3. **Deion look**. From the engine root, read
+   `../deion_assets/DEION_STYLE.md` for sprite metrics,
+   palette, asset sync and release rules, and clip names (§§2–4, 6, 8–9).
+   Build the gameplay visuals from the synced sprite sheets in
+   `assets/sprites/`. Load each PNG with `ctx.assets.load_sprite_sheet`
+   so it uses the generated same-stem `.sheet.ron`. Select animations by
+   clip name. Use the guide's accent mapping for optional backdrops,
+   grids, and bloom effects such as power-up flashes.
 4. **Sizing**: `RENDER_UNIT` (prelude, = 80) — `Transform2D.scale × RENDER_UNIT`
    = pixel size. Do NOT redefine it locally.
    **Colliders use absolute pixels; physics IGNORES Transform2D.scale.** Size
