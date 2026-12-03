@@ -40,6 +40,7 @@ crates into the wasm gate.
 
 | Pitfall | Guard Test |
 |---|---|
+| The bundled neon Pong's paddle stops against its scene's wall and capsule geometry. The arcade's Tong court uses its own geometry. | `tests/pong_rules.rs paddle_stops_flush_with_both_court_walls` |
 | A put issued while one is in flight for the same path must chain behind it with `base + 1`, never race it into a `StaleRevision` | `persist/tests/chains.rs test_two_puts_chain_with_gated_store` |
 | The save indicator reads two signals: chain state alone calls a dirty history "Saved", the history flag alone calls a pending put "Saved" | `persist/tests/chains.rs test_save_status_walks_the_four_states_and_the_dirty_flag` |
 | The history half of that signal must be the history-only flag, not the combined one the window title renders: the combined flag lags a put that completes between frames, and a poll landing in that window reports unsaved edits over a fully saved scene | `editor_integration/src/editor_game/history_dirty_tests.rs test_history_dirty_flag_tracks_command_history_alone_not_the_combined_signal` |

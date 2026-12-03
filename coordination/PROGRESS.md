@@ -916,3 +916,6 @@ plans keep their Junie references as records of what was true when written.
 
 2026-12-03 — Stop waits for a paused session before asking about edits:
 - When the session song is waiting for the first click, the pause refusal leaves the running scene and its edits available. Retrying Stop after the song starts pauses the scene and opens the confirmation (`beinsiculous/insiculous_2d#186`).
+
+2026-12-03 — The playground Pong paddle stops at the court walls:
+- The bundled neon scene clamps to 220 pixels and its test drives the actual script to both wall faces. The arcade Tong's clamp already uses its own tong and court measurements (`beinsiculous/pong#2`).
