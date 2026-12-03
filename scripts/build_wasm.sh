@@ -284,6 +284,10 @@ fi
 rm -rf "$DIST_BASE"
 mkdir -p "$OUT_DIR"
 wasm-bindgen --target web --no-typescript --out-name game --out-dir "$OUT_DIR" "$WASM_FILE"
+if grep -q '__wbg_eval_' "$OUT_DIR/game.js"; then
+    echo "ERROR: the WASM bundle imports JavaScript eval, which a strict Content Security Policy blocks." >&2
+    exit 1
+fi
 
 # --- assets + manifest -----------------------------------------------------
 # manifest.json lists every asset file relative to assets/; the web boot

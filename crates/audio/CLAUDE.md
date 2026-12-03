@@ -10,6 +10,11 @@ on its own. **The crate knows no scene and no space**: the scene's `SoundEmitter
 (`ecs`) and its spatial mix — distance attenuation and pan from the main camera — live in
 `engine_core`'s `sound_emitters.rs`, which plays through this crate's instance API.
 
+Browser output opens CPAL's Web Audio device directly at the first activation
+gesture. This bypasses its JavaScript eval availability probe. The fallible
+AudioContext constructor reports unavailable browser output through the existing
+device-initialization error. Native output uses rodio's default-device search.
+
 ## Files
 - `manager/mod.rs` — **the device**: `AudioManager`, its output (`enable_output`, the
   disabled and gesture-gated modes), sound loading and SFX playback (`play_with_settings`
