@@ -160,6 +160,9 @@ the same games, beyond hand-drawn art (J4); launcher/wrapper design (one
 binary hosting six games vs a hub scene); Steamworks packaging; input/UX for
 storefront certification; the Arcade's up-front price.
 
+The [Steam release checklist](docs/STEAM_CHECKLIST.md) records the native packaging
+and Steamworks steps for Insiculous Arcade.
+
 Note: "arcade scaffolding" in engine_core docs (`MenuInput`,
 `spawn_background`, …) is unrelated engine vocabulary predating this product
 name — leave it.
