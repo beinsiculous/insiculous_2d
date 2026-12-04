@@ -125,6 +125,18 @@ becomes the stored-only **Pong Classic** once, then later writes recover as
 `pong-recovered[-N]` copies. Only a source or target request reads the legacy records; the
 picker's real state is fetched lazily by `playground_refresh_project_list()`.
 
+## Tong's source project
+
+The fresh bundled project is `tong`, sourced from
+`crates/playground/assets/projects/tong/`: the measured 800x600 court, the seven synced
+tong, meatball, grill and court sheets under `sprites/` (its `sync.list` pins the
+`deion_assets` commit), the entry scene `assets/scenes/tong.scene.ron`, and the four rule
+scripts `assets/scripts/{tong,ball,goal,scoreboard}.rhai`. It is the normal single-player,
+medium-CPU core match — serving, the animated jaws, goals and the first-to-seven restart.
+The title, difficulty, chaos, power-up, achievement, music and localization shell is out of
+its scope, as are the detached goal fire, particles and grid ripples. The bundle that serves
+it and the site's cutover are the v9 work; v8 remains the live bundle until that lands.
+
 
 ## The store
 
