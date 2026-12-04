@@ -84,3 +84,15 @@ fn test_file_changes_drain_once_without_consuming_command_responses() {
     record_file_change(&root.join("assets/scripts/paddle.rhai"));
     assert_eq!(take_file_changes(), vec!["assets/scripts/paddle.rhai"]);
 }
+
+#[test]
+fn a_failed_post_drain_operation_restores_the_write_epoch_once() {
+    let mut restored = 0;
+    let success: Result<u8, String> = restore_on_error(Ok(7), || restored += 1);
+    assert_eq!(success, Ok(7));
+    assert_eq!(restored, 0, "a successful operation keeps the drain for the navigation");
+
+    let failure: Result<u8, String> = restore_on_error(Err("quota".to_string()), || restored += 1);
+    assert_eq!(failure, Err("quota".to_string()));
+    assert_eq!(restored, 1, "a failed operation restores the active project's writes");
+}

@@ -7,13 +7,7 @@ use super::*;
 use crate::projects::{ProjectManifest, ProjectOrigin};
 
 pub(super) fn valid_manifest_ron(slug: &str) -> String {
-    let manifest = ProjectManifest {
-        slug: slug.to_string(),
-        title: "Test".to_string(),
-        bundle_version: "v1".to_string(),
-        content_hash: String::new(),
-        origin: ProjectOrigin::Bundled,
-    };
+    let manifest = ProjectManifest::new(slug, "Test", "v1", "", ProjectOrigin::Bundled);
     ron::ser::to_string_pretty(&manifest, ron::ser::PrettyConfig::default()).unwrap()
 }
 
@@ -74,13 +68,7 @@ fn test_export_then_import_round_trip_valid_project() {
     std::fs::write(images_dir.join("x.png"), &image_bytes).unwrap();
     std::fs::write(images_dir.join("x.sheet.ron"), sheet_content).unwrap();
 
-    let manifest = ProjectManifest {
-        slug: "round-trip".to_string(),
-        title: "Round Trip".to_string(),
-        bundle_version: "v1".to_string(),
-        content_hash: "initial_hash".to_string(),
-        origin: ProjectOrigin::Bundled,
-    };
+    let manifest = ProjectManifest::new("round-trip", "Round Trip", "v1", "initial_hash", ProjectOrigin::Bundled);
 
     let zip_bytes = export_project(root, &manifest).unwrap();
     let (imported_manifest, stored_files) = import_project(&zip_bytes, "v1").unwrap();
@@ -124,13 +112,7 @@ fn test_tree_holding_own_project_ron_exports_without_duplicate_entry() {
     std::fs::write(root.join("README.md"), "existing readme").unwrap();
     std::fs::write(assets_dir.join("test.txt"), b"test").unwrap();
 
-    let manifest = ProjectManifest {
-        slug: "tree-test".to_string(),
-        title: "Tree Test".to_string(),
-        bundle_version: "v1".to_string(),
-        content_hash: "hash".to_string(),
-        origin: ProjectOrigin::Saved,
-    };
+    let manifest = ProjectManifest::new("tree-test", "Tree Test", "v1", "hash", ProjectOrigin::Saved);
 
     let zip_bytes = export_project(root, &manifest).unwrap();
     let (imported_manifest, files) = import_project(&zip_bytes, "v1").unwrap();
@@ -337,13 +319,7 @@ pub(super) fn two_scene_project(root: &std::path::Path) -> ProjectManifest {
         r#"SceneData(name: "other", entities: [EntityData(name: Some("keeper"), components: [])])"#,
     )
     .unwrap();
-    ProjectManifest {
-        slug: "two-scenes".to_string(),
-        title: "Two Scenes".to_string(),
-        bundle_version: "v1".to_string(),
-        content_hash: String::new(),
-        origin: ProjectOrigin::Bundled,
-    }
+    ProjectManifest::new("two-scenes", "Two Scenes", "v1", "", ProjectOrigin::Bundled)
 }
 
 #[test]
@@ -463,4 +439,126 @@ fn test_write_archive_accepts_exact_decompressed_cap_and_refuses_one_byte_over()
     let one_over = vec![("assets/zeros.bin".to_string(), vec![0u8; remaining_budget + 1])];
     let over_result = write_archive(one_over, &manifest);
     assert_eq!(over_result, Err(ArchiveError::TooLarge));
+}
+
+#[test]
+fn an_archive_carries_self_containment_and_entry_scene_but_not_local_compatibility() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let root = temp_dir.path();
+    let mut manifest = two_scene_project(root);
+    manifest.self_contained = true;
+    manifest.entry_scene = Some("assets/scenes/main.scene.ron".to_string());
+    manifest.compatibility = Some(crate::projects::ProjectCompatibility {
+        source_slug: "pong".to_string(),
+        consumed: None,
+        recovered: None,
+        suppressed: true,
+    });
+
+    let zip_bytes = export_project(root, &manifest).unwrap();
+    let (imported_manifest, _) = import_project(&zip_bytes, "v9").unwrap();
+
+    assert!(imported_manifest.self_contained, "a whole-project archive is self-contained");
+    assert_eq!(
+        imported_manifest.entry_scene.as_deref(),
+        Some("assets/scenes/main.scene.ron"),
+        "the entry scene is portable"
+    );
+    assert_eq!(
+        imported_manifest.compatibility, None,
+        "suppression and source stamps are this browser's state, never an archive's"
+    );
+}
+
+#[test]
+fn an_old_source_archive_gains_the_legacy_aliases_it_still_names() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let root = temp_dir.path();
+    let sprites = root.join("assets/sprites");
+    std::fs::create_dir_all(&sprites).unwrap();
+    std::fs::create_dir_all(root.join("assets/scenes")).unwrap();
+    std::fs::write(sprites.join("paddle_16px.png"), b"the sprite").unwrap();
+    std::fs::write(
+        root.join("assets/scenes/pong.scene.ron"),
+        "SceneData(name: \"pong\", entities: [], images: [\"images/paddle_16px.png\"])",
+    )
+    .unwrap();
+    let manifest = ProjectManifest::new("pong", "Pong", "v6", "", ProjectOrigin::Bundled);
+
+    let zip_bytes = export_project(root, &manifest).unwrap();
+    let (_, stored_files) = import_project(&zip_bytes, "v9").unwrap();
+    let alias = stored_files
+        .iter()
+        .find(|file| file.path == "assets/images/paddle_16px.png")
+        .expect("the old key is materialized from the bundle-named file");
+    assert_eq!(alias.bytes, b"the sprite");
+}
+
+#[test]
+fn an_archive_already_carrying_its_old_key_keeps_that_file() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let root = temp_dir.path();
+    std::fs::create_dir_all(root.join("assets/sprites")).unwrap();
+    std::fs::create_dir_all(root.join("assets/images")).unwrap();
+    std::fs::create_dir_all(root.join("assets/scenes")).unwrap();
+    std::fs::write(root.join("assets/sprites/paddle_16px.png"), b"new name").unwrap();
+    std::fs::write(root.join("assets/images/paddle_16px.png"), b"the visitor's own").unwrap();
+    std::fs::write(
+        root.join("assets/scenes/pong.scene.ron"),
+        "SceneData(name: \"pong\", entities: [])",
+    )
+    .unwrap();
+    let manifest = ProjectManifest::new("pong", "Pong", "v6", "", ProjectOrigin::Bundled);
+
+    let zip_bytes = export_project(root, &manifest).unwrap();
+    let (_, stored_files) = import_project(&zip_bytes, "v9").unwrap();
+    let alias = stored_files
+        .iter()
+        .find(|file| file.path == "assets/images/paddle_16px.png")
+        .unwrap();
+    assert_eq!(alias.bytes, b"the visitor's own", "the archive's own file is not replaced");
+}
+
+#[test]
+fn an_unnamed_old_key_is_not_materialized() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let root = temp_dir.path();
+    std::fs::create_dir_all(root.join("assets/sprites")).unwrap();
+    std::fs::create_dir_all(root.join("assets/scenes")).unwrap();
+    std::fs::write(root.join("assets/sprites/paddle_16px.png"), b"the sprite").unwrap();
+    std::fs::write(
+        root.join("assets/scenes/pong.scene.ron"),
+        "SceneData(name: \"pong\", entities: [])",
+    )
+    .unwrap();
+    let manifest = ProjectManifest::new("pong", "Pong", "v6", "", ProjectOrigin::Bundled);
+
+    let zip_bytes = export_project(root, &manifest).unwrap();
+    let (_, stored_files) = import_project(&zip_bytes, "v9").unwrap();
+    assert!(
+        stored_files
+            .iter()
+            .all(|file| file.path != "assets/images/paddle_16px.png"),
+        "an old key no scene or script names is not copied"
+    );
+}
+
+#[test]
+fn materialized_aliases_count_against_the_decompressed_cap() {
+    let manifest = valid_manifest_ron("pong");
+    let large = vec![0u8; MAX_DECOMPRESSED_BYTES as usize - 1024];
+    let zip_bytes = create_test_zip(&[
+        ("project.ron", manifest.as_bytes()),
+        (
+            "assets/scenes/pong.scene.ron",
+            b"SceneData(name: \"images/paddle_16px.png\", entities: [])",
+        ),
+        ("assets/sprites/paddle_16px.png", &large),
+    ]);
+
+    assert_eq!(
+        import_project(&zip_bytes, "v1"),
+        Err(ArchiveError::TooLarge),
+        "the materialized alias would cross the decompressed budget"
+    );
 }

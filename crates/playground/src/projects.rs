@@ -27,6 +27,89 @@ pub struct ProjectManifest {
     pub content_hash: String,
     /// Project provenance.
     pub origin: ProjectOrigin,
+    /// The project's files stand alone: boot removes any bundled root before laying them.
+    /// Portable, so an archive keeps it; absent means false, and every stored-only slug is
+    /// treated as self-contained whether this says so or a v8 writer dropped it.
+    #[serde(default)]
+    pub self_contained: bool,
+    /// The scene the project starts on, project-relative (`assets/scenes/…`). `None`, or a
+    /// scene that is no longer live, leaves the sorted first scene.
+    #[serde(default)]
+    pub entry_scene: Option<String>,
+    /// Local migration bookkeeping. It describes this browser's relationship to a bundled
+    /// source project, so an archive strips it; a missing value disables automatic source
+    /// comparison and leaves only an explicit recover-as-copy.
+    #[serde(default)]
+    pub compatibility: Option<ProjectCompatibility>,
+}
+
+impl ProjectManifest {
+    /// A manifest with no self-containment, entry scene or compatibility metadata.
+    pub fn new(
+        slug: impl Into<String>,
+        title: impl Into<String>,
+        bundle_version: impl Into<String>,
+        content_hash: impl Into<String>,
+        origin: ProjectOrigin,
+    ) -> Self {
+        Self {
+            slug: slug.into(),
+            title: title.into(),
+            bundle_version: bundle_version.into(),
+            content_hash: content_hash.into(),
+            origin,
+            self_contained: false,
+            entry_scene: None,
+            compatibility: None,
+        }
+    }
+}
+
+/// One project's local migration bookkeeping against a bundled source project.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectCompatibility {
+    /// The bundled project this one was migrated or recovered from.
+    pub source_slug: String,
+    /// The source stamp this project was created from. `None` means it was never compared.
+    #[serde(default)]
+    pub consumed: Option<SourceStamp>,
+    /// The source stamp a recovery copy last carried. A notice clears when this equals the
+    /// source's current stamp, without pretending the copy merged into this project.
+    #[serde(default)]
+    pub recovered: Option<SourceStamp>,
+    /// An explicit reset writes this marker: the source never auto-migrates again, and the
+    /// project is not offered as an automatic picker row.
+    #[serde(default)]
+    pub suppressed: bool,
+}
+
+/// An exact source-change test: the sorted `(path, revision, deleted)` records of a project.
+///
+/// Store mutations advance revisions, so equality means the source held the same records at
+/// the same revisions. There is no hash and no file content: a manifest schema addition
+/// cannot make two otherwise identical sources look different.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceStamp {
+    /// Sorted by path.
+    pub records: Vec<SourceStampRecord>,
+}
+
+/// One `(path, revision, deleted)` record of a [`SourceStamp`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceStampRecord {
+    pub path: String,
+    pub revision: u64,
+    #[serde(default)]
+    pub deleted: bool,
+}
+
+impl SourceStamp {
+    /// Build a stamp from records, sorted by path so equal source states compare equal.
+    pub fn from_records(records: impl IntoIterator<Item = SourceStampRecord>) -> Self {
+        let mut records: Vec<SourceStampRecord> = records.into_iter().collect();
+        records.sort_by(|first, second| first.path.cmp(&second.path));
+        Self { records }
+    }
 }
 
 /// Merged project entry for display in the playground UI.
@@ -40,6 +123,51 @@ pub struct ProjectEntry {
     pub has_stored_files: bool,
     /// Whether stored content hash or bundle version differs from the bundled one.
     pub differs_from_bundle: bool,
+    /// The migration relationship this row carries, when it has one. The page renders the
+    /// row from these fields rather than rederiving store rules.
+    #[serde(default)]
+    pub migration: Option<MigrationStatus>,
+}
+
+/// The picker's view of one bundled compatibility relationship.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MigrationStatus {
+    /// The preserved project's stored slug (`pong-classic`).
+    pub target: String,
+    /// The fresh independent project (`tong`).
+    pub fresh: String,
+    /// Saved source data exists and no target does: opening the target migrates.
+    pub needs_migration: bool,
+    /// The source changed since this project consumed or recovered it.
+    pub recovery_available: bool,
+    /// An explicit reset suppressed automatic migration.
+    pub suppressed: bool,
+    /// Why automatic migration or recovery cannot run, when it cannot.
+    pub unavailable_reason: Option<String>,
+}
+
+/// Replace only the `project` parameter of a query string, preserving every other
+/// parameter in its position. A query without one gains `project` at the end; duplicate
+/// `project` keys are dropped. Values are already validated slugs, so no encoding is
+/// needed for the replacement.
+pub fn with_project_parameter(query: &str, project: &str) -> String {
+    let mut replaced = false;
+    let mut parts = Vec::new();
+    for part in query.split('&').filter(|part| !part.is_empty()) {
+        let is_project = part == "project" || part.starts_with("project=");
+        if is_project {
+            if !replaced {
+                parts.push(format!("project={project}"));
+                replaced = true;
+            }
+        } else {
+            parts.push(part.to_string());
+        }
+    }
+    if !replaced {
+        parts.push(format!("project={project}"));
+    }
+    parts.join("&")
 }
 
 /// Validate that a slug matches `^[a-z0-9_-]{1,32}$`.
@@ -85,6 +213,7 @@ pub fn list_projects(
                 is_bundled: true,
                 has_stored_files: true,
                 differs_from_bundle: differs,
+                migration: None,
             });
         } else {
             entries.push(ProjectEntry {
@@ -92,6 +221,7 @@ pub fn list_projects(
                 is_bundled: true,
                 has_stored_files: false,
                 differs_from_bundle: false,
+                migration: None,
             });
         }
     }
@@ -108,6 +238,7 @@ pub fn list_projects(
             is_bundled: false,
             has_stored_files: true,
             differs_from_bundle: false,
+            migration: None,
         });
     }
 
@@ -134,6 +265,30 @@ mod tests {
     }
 
     #[test]
+    fn test_with_project_parameter_replaces_only_the_project_and_keeps_order() {
+        assert_eq!(
+            with_project_parameter("project=pong&move=1&note=x", "tong"),
+            "project=tong&move=1&note=x"
+        );
+        assert_eq!(
+            with_project_parameter("move=1&project=pong", "tong"),
+            "move=1&project=tong",
+            "unrelated parameters keep their positions"
+        );
+        assert_eq!(
+            with_project_parameter("move=1", "tong"),
+            "move=1&project=tong",
+            "a query without a project gains one at the end"
+        );
+        assert_eq!(with_project_parameter("", "tong"), "project=tong");
+        assert_eq!(
+            with_project_parameter("project=pong&project=old&move=1", "tong"),
+            "project=tong&move=1",
+            "a duplicate project key is dropped, never duplicated"
+        );
+    }
+
+    #[test]
     fn test_project_paths_formatting() {
         assert_eq!(
             project_root("/playground/v1/assets", "pong"),
@@ -148,37 +303,13 @@ mod tests {
     #[test]
     fn test_list_projects_merging() {
         let bundled = vec![
-            ProjectManifest {
-                slug: "examples".to_string(),
-                title: "Examples".to_string(),
-                bundle_version: "v1".to_string(),
-                content_hash: "hash_orig".to_string(),
-                origin: ProjectOrigin::Bundled,
-            },
-            ProjectManifest {
-                slug: "pong".to_string(),
-                title: "Pong".to_string(),
-                bundle_version: "v1".to_string(),
-                content_hash: "hash_pong".to_string(),
-                origin: ProjectOrigin::Bundled,
-            },
+            ProjectManifest::new("examples", "Examples", "v1", "hash_orig", ProjectOrigin::Bundled),
+            ProjectManifest::new("pong", "Pong", "v1", "hash_pong", ProjectOrigin::Bundled),
         ];
 
         let stored = vec![
-            ProjectManifest {
-                slug: "examples".to_string(),
-                title: "Examples Modified".to_string(),
-                bundle_version: "v1".to_string(),
-                content_hash: "hash_new".to_string(),
-                origin: ProjectOrigin::Saved,
-            },
-            ProjectManifest {
-                slug: "custom".to_string(),
-                title: "Custom Project".to_string(),
-                bundle_version: "v1".to_string(),
-                content_hash: "".to_string(),
-                origin: ProjectOrigin::Imported,
-            },
+            ProjectManifest::new("examples", "Examples Modified", "v1", "hash_new", ProjectOrigin::Saved),
+            ProjectManifest::new("custom", "Custom Project", "v1", "", ProjectOrigin::Imported),
         ];
 
         let entries = list_projects(&bundled, &stored);
@@ -202,5 +333,42 @@ mod tests {
         assert!(!entries[2].is_bundled);
         assert!(entries[2].has_stored_files);
         assert!(!entries[2].differs_from_bundle);
+    }
+}
+
+#[cfg(test)]
+mod compatibility_tests {
+    use super::*;
+
+    #[test]
+    fn a_v8_manifest_decodes_from_json_and_ron_with_the_new_fields_defaulted() {
+        let json = r#"{"slug":"pong","title":"Pong","bundle_version":"v8","content_hash":"h","origin":"bundled"}"#;
+        let from_json: ProjectManifest = serde_json::from_str(json).expect("v8 JSON");
+        assert!(!from_json.self_contained);
+        assert_eq!(from_json.entry_scene, None);
+        assert_eq!(from_json.compatibility, None);
+
+        let ron = r#"(slug: "pong", title: "Pong", bundle_version: "v8", content_hash: "h", origin: bundled)"#;
+        let from_ron: ProjectManifest = ron::from_str(ron).expect("v8 RON");
+        assert_eq!(from_ron, from_json);
+
+        let with_metadata = ProjectManifest {
+            self_contained: true,
+            entry_scene: Some("assets/scenes/main.scene.ron".to_string()),
+            compatibility: Some(ProjectCompatibility {
+                source_slug: "pong".to_string(),
+                consumed: Some(SourceStamp::from_records([SourceStampRecord {
+                    path: "assets/scenes/main.scene.ron".to_string(),
+                    revision: 2,
+                    deleted: false,
+                }])),
+                recovered: None,
+                suppressed: false,
+            }),
+            ..ProjectManifest::new("pong-classic", "Pong Classic", "v9", "", ProjectOrigin::Saved)
+        };
+        let round_trip: ProjectManifest =
+            ron::from_str(&ron::ser::to_string(&with_metadata).unwrap()).unwrap();
+        assert_eq!(round_trip, with_metadata);
     }
 }

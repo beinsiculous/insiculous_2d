@@ -8,7 +8,9 @@ use web_sys::{Event, IdbCursor, IdbCursorWithValue, IdbKeyRange, IdbObjectStore,
 
 use crate::projects::ProjectManifest;
 use crate::store::idb_transaction::{from_javascript_value, to_javascript_value, TransactionResultHandle};
-use crate::store::{replacement_revision, ManifestList, StoredFile, StoreError};
+use crate::store::{
+    replacement_revision, CreateOutcome, ManifestList, SourceSnapshot, StoredFile, StoreError,
+};
 
 pub type EventClosure = Closure<dyn FnMut(Event)>;
 pub type CallbackCell = Rc<RefCell<Option<EventClosure>>>;
@@ -93,6 +95,238 @@ pub fn load_project_cursor(
 
     attach_request_callback(&cursor_request, &cursor_callback, callback);
     Ok(())
+}
+
+/// Read a project's manifest and every file/tombstone record in one readonly
+/// transaction: the manifest request's callback opens the file cursor, so the cursor is
+/// issued while the transaction is still active. A record that will not decode fails the
+/// read; no partial snapshot is returned.
+pub fn source_snapshot_cursor(
+    files_store: &IdbObjectStore,
+    projects_store: &IdbObjectStore,
+    project_slug: &str,
+    result_cell: TransactionResultHandle<SourceSnapshot>,
+) -> Result<(), StoreError> {
+    let manifest_request = projects_store
+        .get(&JsValue::from_str(project_slug))
+        .map_err(|error| StoreError::Backend(format!("{error:?}")))?;
+
+    let transaction = files_store.transaction();
+    let inner_files_store = files_store.clone();
+    let slug = project_slug.to_string();
+    let callback_cell: CallbackCell = Rc::new(RefCell::new(None));
+    let callback_clone = callback_cell.clone();
+
+    let callback = Closure::wrap(Box::new(move |event: Event| {
+        let opened = extract_request_target_and_result(&event).and_then(|(_, result)| {
+            let manifest = if result.is_null() || result.is_undefined() {
+                None
+            } else {
+                Some(from_javascript_value::<ProjectManifest>(&result).map_err(|error| {
+                    StoreError::Backend(format!(
+                        "the stored project record {slug} cannot be decoded: {error}"
+                    ))
+                })?)
+            };
+            let range = project_range(&slug)?;
+            let cursor_request = inner_files_store
+                .open_cursor_with_range(&range)
+                .map_err(|error| StoreError::Backend(format!("{error:?}")))?;
+            attach_snapshot_cursor(
+                &cursor_request,
+                transaction.clone(),
+                manifest,
+                result_cell.clone(),
+            );
+            Ok(())
+        });
+        if let Err(error) = opened {
+            fail_transaction(&transaction, &result_cell, error);
+        }
+        let _ = callback_clone.borrow_mut().take();
+    }) as Box<dyn FnMut(Event)>);
+
+    attach_request_callback(&manifest_request, &callback_cell, callback);
+    Ok(())
+}
+
+fn attach_snapshot_cursor(
+    cursor_request: &IdbRequest,
+    transaction: IdbTransaction,
+    manifest: Option<ProjectManifest>,
+    result_cell: TransactionResultHandle<SourceSnapshot>,
+) {
+    let accumulated_files = Rc::new(RefCell::new(Vec::new()));
+    let accumulated_clone = accumulated_files.clone();
+    let cursor_callback_cell: CallbackCell = Rc::new(RefCell::new(None));
+    let cursor_callback_clone = cursor_callback_cell.clone();
+
+    let callback = Closure::wrap(Box::new(move |event: Event| {
+        let step = match extract_request_target_and_result(&event) {
+            Err(error) => Err(error),
+            Ok((_, result)) if result.is_null() || result.is_undefined() => {
+                let mut files = accumulated_clone.borrow_mut().clone();
+                files.sort_by(|first: &StoredFile, second: &StoredFile| first.path.cmp(&second.path));
+                *result_cell.borrow_mut() = Some(Ok(SourceSnapshot {
+                    manifest: manifest.clone(),
+                    files,
+                }));
+                let _ = cursor_callback_clone.borrow_mut().take();
+                return;
+            }
+            Ok((_, result)) => {
+                let cursor: IdbCursorWithValue = result.unchecked_into();
+                decode_record::<StoredFile>(&cursor).and_then(|file| {
+                    accumulated_clone.borrow_mut().push(file);
+                    continue_cursor(&cursor)
+                })
+            }
+        };
+        if let Err(error) = step {
+            fail_transaction(&transaction, &result_cell, error);
+            let _ = cursor_callback_clone.borrow_mut().take();
+        }
+    }) as Box<dyn FnMut(Event)>);
+
+    attach_request_callback(cursor_request, &cursor_callback_cell, callback);
+}
+
+/// Compare-and-swap a manifest in one readwrite transaction. A stale or absent record aborts
+/// without a put, so a recovery cannot overwrite a reset or resurrect a removed project.
+pub fn update_manifest_cursor(
+    projects_store: &IdbObjectStore,
+    expected: ProjectManifest,
+    project_manifest: ProjectManifest,
+    result_cell: TransactionResultHandle<()>,
+) -> Result<(), StoreError> {
+    let manifest_request = projects_store
+        .get(&JsValue::from_str(&expected.slug))
+        .map_err(|error| StoreError::Backend(format!("{error:?}")))?;
+    let transaction = projects_store.transaction();
+    let inner_projects_store = projects_store.clone();
+    let callback_cell: CallbackCell = Rc::new(RefCell::new(None));
+    let callback_clone = callback_cell.clone();
+
+    let callback = Closure::wrap(Box::new(move |event: Event| {
+        let step = extract_request_target_and_result(&event).and_then(|(_, result)| {
+            let current = if result.is_null() || result.is_undefined() {
+                None
+            } else {
+                Some(from_javascript_value::<ProjectManifest>(&result)?)
+            };
+            if current != Some(expected.clone()) {
+                return Err(StoreError::StaleManifest);
+            }
+            inner_projects_store
+                .put(&to_javascript_value(&project_manifest)?)
+                .map_err(|error| StoreError::Backend(format!("{error:?}")))?;
+            *result_cell.borrow_mut() = Some(Ok(()));
+            Ok(())
+        });
+        if let Err(error) = step {
+            fail_transaction(&transaction, &result_cell, error);
+        }
+        let _ = callback_clone.borrow_mut().take();
+    }) as Box<dyn FnMut(Event)>);
+
+    attach_request_callback(&manifest_request, &callback_cell, callback);
+    Ok(())
+}
+
+/// Create a project only if neither its manifest nor any file/tombstone record exists,
+/// in one readwrite transaction. The manifest put is the commit marker; a failure
+/// aborts the transaction and keeps nothing.
+pub fn create_project_if_absent_cursor(
+    files_store: &IdbObjectStore,
+    projects_store: &IdbObjectStore,
+    stored_files: Vec<StoredFile>,
+    project_manifest: ProjectManifest,
+    result_cell: TransactionResultHandle<CreateOutcome>,
+) -> Result<(), StoreError> {
+    let project_slug = project_manifest.slug.clone();
+    let manifest_request = projects_store
+        .get(&JsValue::from_str(&project_slug))
+        .map_err(|error| StoreError::Backend(format!("{error:?}")))?;
+
+    let transaction = files_store.transaction();
+    let inner_files_store = files_store.clone();
+    let inner_projects_store = projects_store.clone();
+    let callback_cell: CallbackCell = Rc::new(RefCell::new(None));
+    let callback_clone = callback_cell.clone();
+
+    let callback = Closure::wrap(Box::new(move |event: Event| {
+        let opened = extract_request_target_and_result(&event).and_then(|(_, result)| {
+            if !result.is_null() && !result.is_undefined() {
+                *result_cell.borrow_mut() = Some(Ok(CreateOutcome::AlreadyExists));
+                return Ok(());
+            }
+            let range = project_range(&project_slug)?;
+            let cursor_request = inner_files_store
+                .open_cursor_with_range(&range)
+                .map_err(|error| StoreError::Backend(format!("{error:?}")))?;
+            attach_create_cursor(
+                &cursor_request,
+                transaction.clone(),
+                &inner_files_store,
+                &inner_projects_store,
+                stored_files.clone(),
+                project_manifest.clone(),
+                result_cell.clone(),
+            );
+            Ok(())
+        });
+        if let Err(error) = opened {
+            fail_transaction(&transaction, &result_cell, error);
+        }
+        let _ = callback_clone.borrow_mut().take();
+    }) as Box<dyn FnMut(Event)>);
+
+    attach_request_callback(&manifest_request, &callback_cell, callback);
+    Ok(())
+}
+
+fn attach_create_cursor(
+    cursor_request: &IdbRequest,
+    transaction: IdbTransaction,
+    files_store: &IdbObjectStore,
+    projects_store: &IdbObjectStore,
+    stored_files: Vec<StoredFile>,
+    project_manifest: ProjectManifest,
+    result_cell: TransactionResultHandle<CreateOutcome>,
+) {
+    let inner_files_store = files_store.clone();
+    let inner_projects_store = projects_store.clone();
+    let cursor_callback_cell: CallbackCell = Rc::new(RefCell::new(None));
+    let cursor_callback_clone = cursor_callback_cell.clone();
+
+    let callback = Closure::wrap(Box::new(move |event: Event| {
+        let step = extract_request_target_and_result(&event).and_then(|(_, result)| {
+            if !result.is_null() && !result.is_undefined() {
+                *result_cell.borrow_mut() = Some(Ok(CreateOutcome::AlreadyExists));
+                return Ok(());
+            }
+            let slug = project_manifest.slug.clone();
+            for file in &stored_files {
+                let mut stamped = file.clone();
+                stamped.project = slug.clone();
+                stamped.revision = 1;
+                inner_files_store
+                    .put(&to_javascript_value(&stamped)?)
+                    .map_err(|error| StoreError::Backend(format!("{error:?}")))?;
+            }
+            inner_projects_store
+                .put(&to_javascript_value(&project_manifest)?)
+                .map_err(|error| StoreError::Backend(format!("{error:?}")))?;
+            *result_cell.borrow_mut() = Some(Ok(CreateOutcome::Created));
+            Ok(())
+        });
+        if let Err(error) = step {
+            fail_transaction(&transaction, &result_cell, error);
+        }
+        let _ = cursor_callback_clone.borrow_mut().take();
+    }) as Box<dyn FnMut(Event)>);
+
+    attach_request_callback(cursor_request, &cursor_callback_cell, callback);
 }
 
 /// Replace a project's records in one transaction: every existing record is read for
@@ -260,94 +494,15 @@ pub fn manifests_cursor(
     Ok(())
 }
 
-/// Delete the files of every project not in `known` that has no manifest record now.
-///
-/// The record keys are read in this same transaction, decoded or not, so an import
-/// another tab committed after this boot read its manifests is never taken for an
-/// orphan. Each file's project comes from its key, never its value. Every failure
-/// aborts the transaction, so a sweep that fails part-way deletes nothing.
-pub fn sweep_orphans_cursor(
-    files_store: &IdbObjectStore,
-    projects_store: &IdbObjectStore,
-    known: &[String],
-    result_cell: TransactionResultHandle<()>,
-) -> Result<(), StoreError> {
-    let known_set: std::collections::HashSet<String> = known.iter().cloned().collect();
-    let keys_request = projects_store
-        .get_all_keys()
-        .map_err(|error| StoreError::Backend(format!("{error:?}")))?;
-
-    let transaction = files_store.transaction();
-    let inner_files_store = files_store.clone();
-    let callback_cell: CallbackCell = Rc::new(RefCell::new(None));
-    let callback_clone = callback_cell.clone();
-
-    let callback = Closure::wrap(Box::new(move |event: Event| {
-        let opened = extract_request_target_and_result(&event)
-            .and_then(|(_, keys)| manifest_keys(&keys))
-            .and_then(|manifest_keys| {
-                let mut keep = known_set.clone();
-                keep.extend(manifest_keys);
-                let cursor_request = inner_files_store
-                    .open_cursor()
-                    .map_err(|error| StoreError::Backend(format!("open cursor error: {error:?}")))?;
-                attach_sweep_callback(&cursor_request, keep, transaction.clone(), result_cell.clone());
-                Ok(())
-            });
-        if let Err(error) = opened {
-            fail_transaction(&transaction, &result_cell, error);
-        }
-        let _ = callback_clone.borrow_mut().take();
-    }) as Box<dyn FnMut(Event)>);
-
-    attach_request_callback(&keys_request, &callback_cell, callback);
-    Ok(())
-}
-
-fn attach_sweep_callback(
-    cursor_request: &IdbRequest,
-    keep: std::collections::HashSet<String>,
-    transaction: IdbTransaction,
-    result_cell: TransactionResultHandle<()>,
-) {
-    let sweep_callback_cell: CallbackCell = Rc::new(RefCell::new(None));
-    let sweep_callback_clone = sweep_callback_cell.clone();
-    let sweep_callback = Closure::wrap(Box::new(move |cursor_event: Event| {
-        let step = match extract_request_target_and_result(&cursor_event) {
-            Err(error) => Err(error),
-            Ok((_, cursor_result)) if cursor_result.is_null() || cursor_result.is_undefined() => {
-                *result_cell.borrow_mut() = Some(Ok(()));
-                let _ = sweep_callback_clone.borrow_mut().take();
-                return;
-            }
-            Ok((_, cursor_result)) => {
-                let cursor: IdbCursor = cursor_result.unchecked_into();
-                record_project(&cursor).and_then(|project| {
-                    if !keep.contains(&project) {
-                        cursor
-                            .delete()
-                            .map_err(|error| StoreError::Backend(format!("orphan delete error: {error:?}")))?;
-                    }
-                    continue_cursor(&cursor)
-                })
-            }
-        };
-        if let Err(error) = step {
-            fail_transaction(&transaction, &result_cell, error);
-            let _ = sweep_callback_clone.borrow_mut().take();
-        }
-    }) as Box<dyn FnMut(Event)>);
-    attach_request_callback(cursor_request, &sweep_callback_cell, sweep_callback);
-}
 
 /// Put the error in the result cell and abort, so nothing the transaction wrote is kept
 /// and the adapter's abort handler hands the error on.
-fn fail_transaction<T>(transaction: &IdbTransaction, result_cell: &TransactionResultHandle<T>, error: StoreError) {
+pub(super) fn fail_transaction<T>(transaction: &IdbTransaction, result_cell: &TransactionResultHandle<T>, error: StoreError) {
     *result_cell.borrow_mut() = Some(Err(error));
     let _ = transaction.abort();
 }
 
-fn continue_cursor(cursor: &IdbCursor) -> Result<(), StoreError> {
+pub(super) fn continue_cursor(cursor: &IdbCursor) -> Result<(), StoreError> {
     cursor
         .continue_()
         .map_err(|error| StoreError::Backend(format!("cursor continue error: {error:?}")))
@@ -385,25 +540,4 @@ fn record_key_text(cursor: &IdbCursor) -> Result<String, StoreError> {
         })
         .collect::<Result<Vec<_>, _>>()
         .map(|texts| texts.join("/"))
-}
-
-/// The project a file record belongs to, from its `[project, path]` key.
-fn record_project(cursor: &IdbCursor) -> Result<String, StoreError> {
-    let key = cursor.key().map_err(|error| StoreError::Backend(format!("record key error: {error:?}")))?;
-    key.dyn_ref::<js_sys::Array>()
-        .and_then(|parts| parts.get(0).as_string())
-        .ok_or_else(|| StoreError::Backend(format!("a file record's key names no project: {key:?}")))
-}
-
-/// Every manifest record's key, which is its slug; a key that is not text fails the read.
-fn manifest_keys(keys: &JsValue) -> Result<Vec<String>, StoreError> {
-    let keys = keys
-        .dyn_ref::<js_sys::Array>()
-        .ok_or_else(|| StoreError::Backend("the manifest keys are not a list".to_string()))?;
-    keys.iter()
-        .map(|key| {
-            key.as_string()
-                .ok_or_else(|| StoreError::Backend(format!("a manifest key is not text: {key:?}")))
-        })
-        .collect()
 }

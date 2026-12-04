@@ -15,6 +15,7 @@ playground/<version>/
 └── assets/
     ├── manifest.json
     ├── projects.json
+    ├── migrations.json      # only when the build passed --migration
     └── projects/
         ├── examples/
         │   └── assets/
@@ -114,6 +115,17 @@ editor has nowhere to go, because a game bundle carries no project store, and a 
 brings the game's own layout back. The one thing that survives is the editor's camera and
 panel layout, in the per-game preferences key (`docs/WEB_SAVES.md` § Keys).
 
+## Migrations and the preserved projects
+
+A bundle may declare a compatibility relationship between a bundled source project and a
+fresh one (`--migration target=source=title=fresh`). The detailed descriptor, boot, recovery,
+reset, archive and bridge contracts are in [`WEB_MIGRATIONS.md`](WEB_MIGRATIONS.md). The
+short version: `?project=tong` is independent and reads no legacy state; a saved source
+becomes the stored-only **Pong Classic** once, then later writes recover as
+`pong-recovered[-N]` copies. Only a source or target request reads the legacy records; the
+picker's real state is fetched lazily by `playground_refresh_project_list()`.
+
+
 ## The store
 
 Database `beinsiculous.playground`, version 1, two object stores:
@@ -121,12 +133,18 @@ Database `beinsiculous.playground`, version 1, two object stores:
 | store | key | record |
 |---|---|---|
 | `files` | `[project, path]` | `StoredFile { project, path (project-relative), bytes, revision, bundle_version, deleted }` — `deleted` (default false) marks a tombstone |
-| `projects` | `slug` | `ProjectManifest { slug, title, bundle_version, content_hash, origin: bundled \| saved \| imported }` |
+| `projects` | `slug` | `ProjectManifest { slug, title, bundle_version, content_hash, origin: bundled \| saved \| imported, self_contained, entry_scene?, compatibility? }` — every field added after v8 is serde-defaulted, and `compatibility` is local (`source_slug`, `consumed`, `recovered`, `suppressed`) |
 
 `ProjectStore` (`store.rs`) has three implementations: `IndexedDbStore` (the web),
 `MemoryStore` (the fallback when IndexedDB will not open — private browsing, a sandboxed
 frame — with the banner "Storage unavailable"), and `DirectoryStore` (native, the test
 double; a lock file per project keeps its compare-and-swap honest).
+
+**Migration reads and atomic creation.** `source_snapshot`, `create_project_if_absent` and
+compare-and-swap `update_manifest` are the strict, atomic operations the migration contract
+needs; the full contract is in [`WEB_MIGRATIONS.md`](WEB_MIGRATIONS.md). `sweep_orphans(known,
+protected_prefixes)` keeps the descriptors' exact source/target/fresh slugs and every
+recovery prefix (`pong-recovered…`), so no migration or recovery state is ever swept.
 
 **`put` is a compare-and-swap.** Inside one `readwrite` transaction it reads the stored
 revision, refuses with `StaleRevision { stored, base }` unless it equals the caller's
@@ -147,10 +165,11 @@ held, tombstones included, whatever revision the file carries. An import stamps 
 before the lock, which holds none — would save over the import with no conflict; now its
 next save is `StaleRevision`, and a path the import dropped is absent, which no non-zero base
 matches. A project with a record that will not decode refuses the replacement.
-`sweep_orphans(known)` at boot removes the files of every slug not in `known` — the bundled
-slugs and the decoded manifests' — that has no manifest record at the moment of the sweep,
-decodable or not (an interrupted import); IndexedDB reads those keys in the sweep's own
-transaction, so an import another tab committed after this boot read its manifests is
+`sweep_orphans(known, protected_prefixes)` at boot removes the files of every slug not in
+`known` (the bundled slugs and decoded manifests'), not under a protected prefix (every
+`<source>-recovered…` migration copy), and with no manifest record at the moment of the
+sweep, decodable or not (an interrupted import); IndexedDB reads those keys in the sweep's
+own transaction, so an import another tab committed after this boot read its manifests is
 never taken for an orphan. The open project's own manifest-less files are removed at boot
 too, and the bundled files load instead.
 
@@ -316,14 +335,16 @@ hook, which refreshes its list while keeping the selected script and its unsaved
 | `playground_write_file(path, text)` | `→ Result` | through `vfs::write_string`; a `.rhai` write runs the `source_check` hook first, and a refused script is not written |
 | `playground_read_file(path)` | `→ Result<string>` | |
 | `playground_list_files()` | `→ Result<string[]>` | project-relative |
-| `playground_list_projects()` | `→ ProjectEntry[]` | bundled merged with stored; stored wins on a slug clash; `has_stored_files` gates Reset. The stored list is a boot snapshot: the first put or removal upserts a manifest the list shows after the next reload |
+| `playground_list_projects()` | `→ ProjectEntry[]` | bundled merged with stored; stored wins on a slug clash; `has_stored_files` gates Reset. Each row may carry a structured `migration` (`target`, `fresh`, `needs_migration`, `recovery_available`, `suppressed`, `unavailable_reason`) so the page renders the picker truth table without rederiving store rules. This synchronous call reads the latest stash: the boot's descriptor-only placeholders, or the last `playground_refresh_project_list`. The stored list is a boot snapshot: the first put or removal upserts a manifest the list shows after the next reload |
+| `playground_refresh_project_list()` | `→ Promise<ProjectEntry[]>` | the picker's lazy read: reads every migration source/target and baseline **when called**, stashes the states and returns the structured entries. Call it when the picker opens, never during a fresh or unrelated boot |
 | `playground_open_project(slug)` | `→ Promise` | drains, then resolves; the PAGE sets `?project=<slug>` and reloads |
-| `playground_reset_project(slug)` | `→ Promise` | drains, `remove_project`, resolves; the page reloads and the bundled files come back |
+| `playground_reset_project(slug)` | `→ Promise` | drains, then resolves; `src/bridge/project_ops.rs` removes an ordinary project, while a migration target is replaced by an empty manifest carrying `suppressed` in one transaction — the source's bytes and the suppression survive later saves. The page reloads |
+| `playground_recover_source(target)` | `→ Promise<string>` | `target` names the descriptor from the picker status. Validates the target and the active project (Classic, fresh, or a recovery copy) before draining, then copies the latest complete source state into the first free `pong-recovered[-N]` atomically and with no archive-size limit. It moves only the notice-bearing manifest's `recovered` stamp; the PAGE navigates to the returned slug. A post-drain failure restores the active project's write epoch |
 | `playground_export_zip()` | `→ Promise<Uint8Array>` | the open project's `assets/**` plus `project.ron` and a README as zip bytes, with the **live** scene in place of the saved one — the visitor exports the work they are looking at. A snapshot already in flight is joined, not refused, so Export a moment after Play ↗ works. Refused during Play or Pause, like `playground_snapshot`: the live world is the simulation then, and the saved scene would drop the unsaved edits made before Play — stop first. Refuses an archive over 64 MiB compressed or over 64 MiB uncompressed across `project.ron` and `assets/`, mirroring both of the importer's caps |
 | `playground_snapshot(generation)` | `→ Promise<{ sceneEntry, bytes }>` | the project archive with the active scene's entry replaced by the live world as RON, every other file kept. Answered on the editor's next frame, 5 s cap, then rejected with "the editor did not answer — is its tab visible?". Refused during Play or Pause, and while another generation is pending. **Reserves the preview as it files**, and clears the reservation if it rejects |
 | `playground_set_preview_open(open)` | `→ void` | while true, in-editor Play is refused with "A preview window is open — close it to Play here". The page clears it on `preview-failed`, `preview-closed`, or a window it finds closed — never on silence |
-| `playground_import_zip(bytes)` | `→ Promise<string>` | validates, drains, replaces the project in the store, resolves with the slug; the PAGE then sets `?project=<slug>` and reloads — REQUIRED, same slug or not, as for switch and reset: the drain leaves writes refused until the reload |
-| `playground_archive_slug(bytes)` | `→ Result<string>` | read-only (`bridge/window.rs`): the slug the archive would import as, through the importer's whole validation, so the page can take that project's lock before `playground_import_zip` writes anything |
+| `playground_import_zip(bytes)` | `→ Promise<string>` | validates and selects the destination (async, over the store), then drains, writes and resolves with the slug; the PAGE sets `?project=<slug>` and reloads — REQUIRED, same slug or not, as for switch and reset. An old source archive lands on the first destination with no manifest or file record and is created with `create_project_if_absent`, never over an existing Classic, fresh Tong or the source; any other archive replaces its own slug. A post-drain failure restores the epoch |
+| `playground_archive_slug(bytes)` | `→ Promise<string>` | read-only (`bridge/window.rs`): the exact destination `playground_import_zip` will use, through the importer's validation and the same asynchronous selection. The page **awaits** it, then takes that project's lock before anything is written |
 | `playground_storage_persists()` | `→ bool` | read-only (`bridge/window.rs`): whether the store the engine chose at boot keeps edits past the page — `false` for a page that fell back to memory, for the whole life of that page |
 | `playground_read_file_bytes(path)` | `→ Result<Uint8Array>` | project-relative binary read through `vfs::read` |
 | `playground_write_file_bytes(name, bytes, replace)` | `→ Result<string>` | imports one song, sample or SoundFont by its file name (`upload.rs`), answering the JSON `{written, kind, destination, referenced_by, sidecar_lost, open_song_replaced}`. The name must match `[A-Za-z0-9._-]+` (a sample's or a SoundFont's whitespace becomes `_`; a song's name is held to the song path rule, `docs/SONG_FORMAT.md` § How the Conductor panel saves); the file is refused by its size against its loader's limit (`MIDI_BYTE_LIMIT` 1 MiB, `SAMPLE_BYTE_LIMIT` 4 MiB, `SOUND_FONT_BYTE_LIMIT` 48 MiB) and then by the loader itself before anything is written. A `.mid` or `.midi` lands in `assets/music/`, a `.wav` in `assets/music/imports/`, an `.sf2` in `assets/soundfonts/`. A taken name answers `written: false` unless `replace`; a replaced MIDI file keeps its sidecar: the new score is the score changed outside, which the song follows with its map and the track diff's lines (`sidecar_lost` is `true` when that song has a sidecar — the score changes and the map is kept) — at its next open, or at once when it is the Conductor panel's open song (`open_song_replaced`), whose document the editor hands the bytes through its import mailbox, since the browser has no file watcher |
@@ -504,59 +525,8 @@ effective allocations; the saved sizes return when the window grows.
 
 ## Export and import
 
-`playground_export_zip()` is a Promise, and the scene it carries is the live world, not
-the file on disk: the acceptance test is "exports their work", and the saved scene would
-drop the very edit the visitor previewed. The song open in the Conductor panel travels the same
-way: its MIDI file and sidecar as the document holds them, at the song's own path or the
-default a never-saved song would take, over the saved ones; every other file travels as it
-is. For the same reason it is refused during Play or
-Pause — stop first. Projects export and import as standard zip
-archives (`<slug>.zip`). This is the layout
-[the template repo](https://github.com/beinsiculous/game-template) conforms to, and it goes
-both ways: an export drops on a clone of the template with
-`rm -rf assets/scenes assets/scripts && unzip -o <slug>.zip -x README.md -d .`
-(the `rm` is load-bearing — the template's own `main.scene.ron` would otherwise sort ahead of the
-export's scene and be the one loaded; the `-x` too — every export carries a `README.md` and
-`unzip -o` would replace the clone's own), and a clone goes back to the browser with `zip -r <slug>.zip project.ron assets`
-followed by Import project on `/playground/`.
-
-```
-<slug>.zip
-├── project.ron     # the ProjectManifest
-├── README.md       # generated: the title and the docs URL
-└── assets/         # scenes, .sheet.ron sidecars, scripts, images, sounds, fonts, locales
-```
-
-**A score is edited outside the browser.** The playground cannot start another program, so
-it has no MIDI Evil to hand a song to: a song's score is edited by the file round trip.
-Export project, open the song's `.mid` from the archive in MIDI Evil, export it there, and
-bring the exported `.mid` back with "Import a song, sample or SoundFont", replacing the file
-of the same name. The song follows the new score with its map kept — at its next open, or at
-once when it is the Conductor panel's open song — and the track diff's lines name every part the
-new score no longer plays as written. The desktop editor hands a song to MIDI Evil itself
-([`EXTERNAL_TOOLS.md`](EXTERNAL_TOOLS.md#midi-evil-the-contract-across-the-crossing)).
-
-### Validation
-
-On import, the archive is validated in order before touching any persistence store:
-1. Archive file size is capped at 64 MiB and refused before parsing.
-2. Entry names are normalized: `\` becomes `/` and a leading `./` is stripped.
-3. Directory entries are skipped.
-4. Traversal is refused (any `..` component, leading `/` or `\`, or drive prefix).
-5. The name is made canonical — `.` segments and repeated `/` dropped — so `assets/./x` is stored as `assets/x`, the key a scene uses.
-6. `README.md` at the root is skipped.
-7. A canonical name that repeats is refused.
-8. Every other entry must be `project.ron` or lie under `assets/`; any other root entry is refused naming the entry.
-9. Cumulative decompressed bytes across entries are capped at 64 MiB as entries are read (`Read::take` at the remaining budget; exceeding the budget refuses).
-10. `project.ron` is required, parsed as `ProjectManifest`, and its `slug` must pass slug validation (`^[a-z0-9_-]{1,32}$`).
-11. Every `*.sheet.ron` runs through `engine_core::sheet_file::parse_sheet_file`.
-12. Every `*.scene.ron` runs through `SceneLoader::parse` followed by dry-run instantiation via `SceneLoader::instantiate(&data, &mut World::new(), &mut HeadlessAssets::new())`.
-13. Every `*.rhai` runs through `engine_core::scripting::check_source` for param header and Rhai syntax validation.
-14. Every final `*.mid.ron` parses as a song sidecar (`music_midi::parse_song_file`) and has its `.mid` beside it in the archive, and every final `*.mid` opens with `MThd`; either failing refuses the archive (`ArchiveError::InvalidSong`). A `.new` an older project's save left beside its song is no song's file, and travels as any other.
-
-### Failure contract
-
-A refused archive touches nothing; a failed `replace_project` restores the epoch and the current project keeps saving — a save attempted during its drain window was refused, as on switch and reset, and is re-issued by saving again.
+The archive layout, the song round trip, import validation and the failure contract are in
+[`WEB_MIGRATIONS.md` § Export and import](WEB_MIGRATIONS.md#export-and-import).
 
 ## Acceptance
 

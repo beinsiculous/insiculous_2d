@@ -6,6 +6,7 @@
 //! - `projects` keyed by `slug`
 
 pub mod cursors;
+mod sweep;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -21,7 +22,9 @@ use crate::store::idb_transaction::{from_javascript_value, to_javascript_value, 
 use crate::store::indexed_db::cursors::{
     attach_request_callback, extract_request_target_and_result, CallbackCell, EventClosure,
 };
-use crate::store::{Fut, ManifestList, ProjectStore, StoredFile, StoreError};
+use crate::store::{
+    CreateOutcome, Fut, ManifestList, ProjectStore, SourceSnapshot, StoredFile, StoreError,
+};
 
 const DB_NAME: &str = "beinsiculous.playground";
 const DB_VERSION: u32 = 1;
@@ -439,6 +442,94 @@ impl ProjectStore for IndexedDbStore {
         Box::pin(future)
     }
 
+    fn source_snapshot(&self, project_slug: &str) -> Fut<Result<SourceSnapshot, StoreError>> {
+        let transaction = match self.transaction(&[STORE_FILES, STORE_PROJECTS], IdbTransactionMode::Readonly) {
+            Ok(transaction) => transaction,
+            Err(error) => return Box::pin(async move { Err(error) }),
+        };
+
+        let (result_cell, future) = IdbTransactionFuture::new(&transaction);
+        let files_store = match transaction.object_store(STORE_FILES) {
+            Ok(store) => store,
+            Err(error) => return Box::pin(async move { Err(StoreError::Backend(format!("{error:?}"))) }),
+        };
+        let projects_store = match transaction.object_store(STORE_PROJECTS) {
+            Ok(store) => store,
+            Err(error) => return Box::pin(async move { Err(StoreError::Backend(format!("{error:?}"))) }),
+        };
+
+        if let Err(error) = cursors::source_snapshot_cursor(
+            &files_store,
+            &projects_store,
+            project_slug,
+            result_cell,
+        ) {
+            return Box::pin(async move { Err(error) });
+        }
+
+        Box::pin(future)
+    }
+
+    fn create_project_if_absent(
+        &self,
+        stored_files: Vec<StoredFile>,
+        project_manifest: ProjectManifest,
+    ) -> Fut<Result<CreateOutcome, StoreError>> {
+        let transaction = match self.transaction(&[STORE_FILES, STORE_PROJECTS], IdbTransactionMode::Readwrite) {
+            Ok(transaction) => transaction,
+            Err(error) => return Box::pin(async move { Err(error) }),
+        };
+
+        let (result_cell, future) = IdbTransactionFuture::new(&transaction);
+        let files_store = match transaction.object_store(STORE_FILES) {
+            Ok(store) => store,
+            Err(error) => return Box::pin(async move { Err(StoreError::Backend(format!("{error:?}"))) }),
+        };
+        let projects_store = match transaction.object_store(STORE_PROJECTS) {
+            Ok(store) => store,
+            Err(error) => return Box::pin(async move { Err(StoreError::Backend(format!("{error:?}"))) }),
+        };
+
+        if let Err(error) = cursors::create_project_if_absent_cursor(
+            &files_store,
+            &projects_store,
+            stored_files,
+            project_manifest,
+            result_cell,
+        ) {
+            return Box::pin(async move { Err(error) });
+        }
+
+        Box::pin(future)
+    }
+
+    fn update_manifest(
+        &self,
+        expected: ProjectManifest,
+        project_manifest: ProjectManifest,
+    ) -> Fut<Result<(), StoreError>> {
+        let transaction = match self.transaction(&[STORE_PROJECTS], IdbTransactionMode::Readwrite) {
+            Ok(transaction) => transaction,
+            Err(error) => return Box::pin(async move { Err(error) }),
+        };
+
+        let (result_cell, future) = IdbTransactionFuture::new(&transaction);
+        let projects_store = match transaction.object_store(STORE_PROJECTS) {
+            Ok(store) => store,
+            Err(error) => return Box::pin(async move { Err(StoreError::Backend(format!("{error:?}"))) }),
+        };
+        if let Err(error) = cursors::update_manifest_cursor(
+            &projects_store,
+            expected,
+            project_manifest,
+            result_cell,
+        ) {
+            return Box::pin(async move { Err(error) });
+        }
+
+        Box::pin(future)
+    }
+
     fn manifests(&self) -> Fut<Result<ManifestList, StoreError>> {
         let transaction = match self.transaction(&[STORE_PROJECTS], IdbTransactionMode::Readonly) {
             Ok(transaction) => transaction,
@@ -458,7 +549,11 @@ impl ProjectStore for IndexedDbStore {
         Box::pin(future)
     }
 
-    fn sweep_orphans(&self, known: &[String]) -> Fut<Result<(), StoreError>> {
+    fn sweep_orphans(
+        &self,
+        known: &[String],
+        protected_prefixes: &[String],
+    ) -> Fut<Result<(), StoreError>> {
         let transaction = match self.transaction(&[STORE_FILES, STORE_PROJECTS], IdbTransactionMode::Readwrite) {
             Ok(transaction) => transaction,
             Err(error) => return Box::pin(async move { Err(error) }),
@@ -474,10 +569,11 @@ impl ProjectStore for IndexedDbStore {
             Err(error) => return Box::pin(async move { Err(StoreError::Backend(format!("{error:?}"))) }),
         };
 
-        if let Err(error) = cursors::sweep_orphans_cursor(
+        if let Err(error) = sweep::sweep_orphans_cursor(
             &files_store,
             &projects_store,
             known,
+            protected_prefixes,
             result_cell,
         ) {
             return Box::pin(async move { Err(error) });

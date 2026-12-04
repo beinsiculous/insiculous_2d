@@ -8,6 +8,12 @@ Agents: append entries here after pushing successfully. Most recent at top.
 
 ## Completed Tasks
 
+[2026-12-03] codex | Inspector keyboard entry | Tab and Shift-Tab reach the first and last Inspector fields without a pointer. Traversal reveals fields before they accept edits and cannot transfer pending focus across entities.
+
+[2026-12-03] codex | Compact Conductor transport | The playhead gets a full-width line below the controls in Compact mode, so tempo and meter stay readable. Draw and activation coverage checks the 480- and 719-point layouts.
+
+[2026-12-03] codex | Conductor Compact layout | Section tabs and sidebar buttons fit their labels to the button width. Hovering a truncated label reveals the full name, with tooltips wrapping to the window width. A draw test checks the 480- and 719-point layouts.
+
 [2026-12-02] codex | New-game scaffold art | The scaffold now points to the Deion art guide for synced sprite sheets and named clips, and reserves ChaosTheme for the ambient and effects roles described there.
 
 [2026-12-02] codex | Engine keyboard callbacks | Game callbacks can distinguish platform auto-repeat from an initial press. The Conductor background example skips repeats using the callback flag. The editor still receives held arrows, and the headless harness drives the same callback dispatch as the window loop.
@@ -916,3 +922,15 @@ plans keep their Junie references as records of what was true when written.
 
 2026-12-03 — Stop waits for a paused session before asking about edits:
 - When the session song is waiting for the first click, the pause refusal leaves the running scene and its edits available. Retrying Stop after the song starts pauses the scene and opens the confirmation (`beinsiculous/insiculous_2d#186`).
+
+2026-12-03 — The playground Pong paddle stops at the court walls:
+- The bundled neon scene clamps to 220 pixels and its test drives the actual script to both wall faces. The arcade Tong's clamp already uses its own tong and court measurements (`beinsiculous/pong#2`).
+
+2026-12-03 — Conductor's native examples own their driver assets:
+- Moved the Conductor demo scene and the background example's trigger script beside their Rust drivers. The playground's Examples bundle carries its data-driven scenes and the shareable song and SoundFont (`beinsiculous/insiculous_2d#251`).
+
+2026-12-03 — Browser audio without JavaScript eval:
+- The first activation gesture opens CPAL's Web Audio device directly. The existing AudioContext constructor still reports unavailable output through the audio manager's error path.
+- The web bundle build rejects generated glue with a JavaScript eval import.
+
+2026-12-03 — Added the Phase J Steam release checklist for Insiculous Arcade. It records Valve's onboarding and review sequence, native package and paid asset checks, SteamPipe testing, and store deliverables.

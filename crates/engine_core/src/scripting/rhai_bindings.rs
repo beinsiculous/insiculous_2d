@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use glam::Vec2;
-use rhai::{Engine, EvalAltResult, ImmutableString};
+use rhai::{Dynamic, Engine, EvalAltResult, ImmutableString};
 
 use common::Transform2D;
 use ecs::script::ScriptValue;
@@ -195,6 +195,18 @@ fn register_views(engine: &mut Engine) {
     });
     engine.register_fn("clip_state", |v: &mut Rc<ScriptView>, me: Rc<SelfView>| {
         v.clip_state_of(&me)
+    });
+    engine.register_fn("current_clip_frame", |v: &mut Rc<ScriptView>, name: &str| {
+        frame_value(v.current_clip_frame(name))
+    });
+    engine.register_fn(
+        "current_clip_frame",
+        |v: &mut Rc<ScriptView>, name: ImmutableString| {
+            frame_value(v.current_clip_frame(name.as_str()))
+        },
+    );
+    engine.register_fn("current_clip_frame", |v: &mut Rc<ScriptView>, me: Rc<SelfView>| {
+        frame_value(v.current_clip_frame_of(&me))
     });
 
     engine.register_fn("has_collision", |v: &mut Rc<ScriptView>, a: &str, b: &str| {
@@ -510,6 +522,12 @@ fn register_commands(engine: &mut Engine) {
     });
 }
 
+/// Rhai has no `Option`: a frame reads as an integer, and no clip reads as the
+/// unit value `()`, which a script tests with `== ()`.
+fn frame_value(frame: Option<i64>) -> Dynamic {
+    frame.map_or(Dynamic::UNIT, Dynamic::from_int)
+}
+
 /// Rhai integers are `i64` and the blackboard stores `i32`: a value that does not fit is
 /// the script's error, never a silent zero.
 fn blackboard_int(value: i64) -> Result<i32, Box<EvalAltResult>> {
@@ -555,5 +573,6 @@ pub fn create_rhai_engine() -> Engine {
     register_math_and_conversions(&mut engine);
     register_views(&mut engine);
     register_commands(&mut engine);
+    super::collider_commands::register_capsule_commands(&mut engine);
     engine
 }

@@ -2,7 +2,7 @@
 //! and the panel drawn on [`UiLayer::Tooltip`].
 //!
 //! A widget's owner calls [`UIContext::tooltip`] with the widget's rect and
-//! the one sentence it explains, right after it draws that widget and from
+//! the text that explains it, right after it draws that widget and from
 //! inside whatever overlay scope the widget lives in. The context keeps the
 //! single tooltip a frame may raise: the pointer must come to rest inside
 //! the anchor and the anchor must be live under the same blocking test
@@ -206,13 +206,16 @@ impl UIContext {
         let tooltip: TooltipStyle = self.theme.tooltip;
         let text = self.tooltip_state.text.clone();
 
-        let text_size =
-            self.measure_text_with_font(&text, tooltip.font_size, self.font_manager.default_font());
-        let size = text_size + Vec2::splat(TEXT_PADDING * 2.0);
         let window = self.window_size();
-        // Clamp rather than flip: a panel that fits stays whole, and one
-        // wider than the window pins to the left edge instead of hanging
-        // off the right.
+        let measure = |line: &str| self.measure_text_styled(line, tooltip.font_size);
+        let available_width = window.x - 2.0 * TEXT_PADDING;
+        let line_height = measure("").y;
+        if available_width < measure("M").x || window.y < line_height + 2.0 * TEXT_PADDING {
+            return;
+        }
+        let lines = tooltip_lines(&text, available_width, |line| measure(line).x);
+        let text_width = lines.iter().map(|line| measure(line).x).fold(0.0, f32::max);
+        let size = Vec2::new(text_width, line_height * lines.len() as f32) + Vec2::splat(2.0 * TEXT_PADDING);
         let bounds = Rect::new(
             (pointer.x + POINTER_GAP).clamp(0.0, (window.x - size.x).max(0.0)),
             (pointer.y + POINTER_GAP).clamp(0.0, (window.y - size.y).max(0.0)),
@@ -223,14 +226,60 @@ impl UIContext {
         self.draw_list.push_layer(UiLayer::Tooltip);
         self.rect_rounded(bounds, tooltip.background, CORNER_RADIUS);
         self.rect_border(bounds, tooltip.border, 1.0, CORNER_RADIUS);
-        self.label_in_bounds_styled(
-            &text,
-            bounds,
-            TextAlign::Left,
-            tooltip.text_color,
-            tooltip.font_size,
-            TEXT_PADDING,
-        );
+        for (index, line) in lines.into_iter().enumerate() {
+            let line_bounds = Rect::new(
+                bounds.x + TEXT_PADDING,
+                bounds.y + TEXT_PADDING + index as f32 * line_height,
+                text_width,
+                line_height,
+            );
+            self.label_in_bounds_styled(line, line_bounds, TextAlign::Left, tooltip.text_color, tooltip.font_size, 0.0);
+        }
         self.draw_list.pop_layer();
+    }
+}
+
+/// Break at spaces when possible and at a character boundary for long names and paths.
+fn tooltip_lines(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> Vec<&str> {
+    let mut lines = Vec::new();
+    for mut line in text.split('\n').map(str::trim_end) {
+        while measure(line) > width {
+            let fitting_end = line.char_indices()
+                .skip(1)
+                .map(|(index, _)| index)
+                .take_while(|&index| measure(&line[..index]) <= width)
+                .last();
+            let Some(end) = fitting_end.or_else(|| line.char_indices().nth(1).map(|(index, _)| index)) else {
+                break;
+            };
+            let space = if line[end..].starts_with(' ') {
+                Some(end)
+            } else {
+                line[..end].rfind(' ').filter(|&space| space > 0)
+            };
+            let (line_end, next_start) = space.map_or((end, end), |space| (space, space + 1));
+            lines.push(&line[..line_end]);
+            line = &line[next_start..];
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tooltip_lines;
+
+    #[test]
+    fn wrapping_uses_the_full_width_and_preserves_extra_spaces_in_a_name() {
+        let measure = |text: &str| text.chars().count() as f32;
+        assert_eq!(tooltip_lines("foo barbaz qux", 10.0, measure), ["foo barbaz", "qux"]);
+        assert_eq!(tooltip_lines("concert  studio.sf2", 8.0, measure), ["concert ", "studio.s", "f2"]);
+    }
+
+    #[test]
+    fn wrapping_does_not_create_a_line_from_trailing_spaces() {
+        let lines = tooltip_lines("path/name    \nHelp text\nDone       ", 8.0, |text| text.chars().count() as f32);
+        assert_eq!(lines, ["path/nam", "e", "Help", "text", "Done"]);
     }
 }

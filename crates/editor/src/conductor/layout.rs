@@ -1,10 +1,9 @@
 //! Where everything in the Conductor panel goes: a pure function of the panel's bounds, so
 //! the render, the hit tests and the tests read one geometry.
 //!
-//! The transport runs along the top and the sidebar fills the rest, in either mode. **Full**
-//! draws every sidebar section at once. **Compact** (below [`COMPACT_BELOW_WIDTH`]) shows
-//! one section at a time behind a row of tabs. The native editor's minimum window is wider
-//! than the threshold, so only a narrow browser reaches Compact.
+//! The transport runs along the top and the sidebar fills the rest. **Full** draws every
+//! sidebar section at once. **Compact** shows one section at a time behind tabs and puts
+//! the playhead readout on its own line.
 
 use ui::Rect;
 
@@ -12,6 +11,7 @@ use ui::Rect;
 pub const COMPACT_BELOW_WIDTH: f32 = 720.0;
 /// The transport row along the panel's top.
 pub const TRANSPORT_HEIGHT: f32 = 30.0;
+const COMPACT_READOUT_HEIGHT: f32 = 20.0;
 /// A row of section tabs.
 pub const TAB_STRIP_HEIGHT: f32 = 24.0;
 
@@ -46,7 +46,11 @@ pub struct ConductorLayout {
 /// section tabs in [`ConductorMode::Compact`].
 pub fn compute(bounds: Rect) -> ConductorLayout {
     let mode = ConductorMode::for_width(bounds.width);
-    let transport = Rect::new(bounds.x, bounds.y, bounds.width, TRANSPORT_HEIGHT.min(bounds.height));
+    let transport_height = match mode {
+        ConductorMode::Full => TRANSPORT_HEIGHT,
+        ConductorMode::Compact => TRANSPORT_HEIGHT + COMPACT_READOUT_HEIGHT,
+    };
+    let transport = Rect::new(bounds.x, bounds.y, bounds.width, transport_height.min(bounds.height));
     let body = Rect::new(
         bounds.x,
         transport.bottom(),

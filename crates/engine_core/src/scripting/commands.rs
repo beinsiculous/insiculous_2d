@@ -16,6 +16,7 @@ use ecs::{EntityId, SoundEmitter, World};
 use physics::{PhysicsSystem, RigidBody, RigidBodyType};
 
 pub use super::target::Target;
+use super::collider_commands::ScriptCapsule;
 use super::target::TargetResolver;
 use super::triggers::QueuedSound;
 
@@ -42,6 +43,9 @@ pub enum ScriptCommand {
     EnsureClip { target: Target, name: String },
     /// Move a `ClipStateMachine` to another state.
     SetClipState { target: Target, state: String },
+    /// Replace the target's collider shape: one capsule becomes a capsule and
+    /// several a flattened compound. The write touches only `Collider.shape`.
+    SetCapsuleCollider { target: Target, capsules: Vec<ScriptCapsule> },
     Despawn { target: Target },
     /// Play a song binding for the target's source, or the game's with no target.
     TriggerBinding { target: Option<Target>, binding: String },
@@ -247,6 +251,7 @@ impl ScriptCommands {
         let mut blackboard_writes: Vec<(String, ScriptValue)> = Vec::new();
         let mut clip_writes: Vec<(EntityId, String, ClipCommand)> = Vec::new();
         let mut clip_states: Vec<(EntityId, String)> = Vec::new();
+        let mut capsule_writes: Vec<(EntityId, Vec<ScriptCapsule>)> = Vec::new();
         let mut despawns: Vec<EntityId> = Vec::new();
 
         for cmd in self.commands {
@@ -323,6 +328,11 @@ impl ScriptCommands {
                 ScriptCommand::SetClipState { target, state } => {
                     if let Some(entity) = resolve_target(&target) {
                         clip_states.push((entity, state));
+                    }
+                }
+                ScriptCommand::SetCapsuleCollider { target, capsules } => {
+                    if let Some(entity) = resolve_target(&target) {
+                        capsule_writes.push((entity, capsules));
                     }
                 }
                 ScriptCommand::Despawn { target } => {
@@ -451,7 +461,10 @@ impl ScriptCommands {
             }
         }
 
-        // 5. Animation: clips first, then state moves, then despawns last
+        // 5. Collider shapes, then animation's clips, then despawns last
+        for (entity, capsules) in capsule_writes {
+            super::collider_commands::apply_capsule_collider(world, entity, &capsules);
+        }
         for (entity, name, command) in clip_writes {
             set_clip(world, entity, &name, command);
         }

@@ -16,8 +16,8 @@
 //! once, or 40 pingers at once past the sample slot's ceiling. `--seconds N` quits after N
 //! seconds. Every five seconds a `conductor=on` line reports the window.
 //!
-//! Scene file: examples/assets/scenes/conductor_demo.scene.ron; song:
-//! examples/assets/music/ai_demo.mid. The asset base is `examples/assets/`.
+//! The scene lives beside the native driver in `examples/conductor_demo/`. The song
+//! and its playable assets share the `examples/assets/` root with the playground.
 
 #[path = "conductor_demo/enemies.rs"]
 mod enemies;
@@ -32,7 +32,7 @@ use enemies::{eligible, Enemy, Kind};
 
 /// The demo's asset base: the song's SoundFont and sample paths resolve under it.
 pub const ASSET_BASE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/assets");
-const SCENE: &str = "scenes/conductor_demo.scene.ron";
+const SCENE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/conductor_demo/conductor_demo.scene.ron");
 const SONG: &str = "music/ai_demo.mid";
 /// Seconds between one kind's attacks in the ordinary scene, and every stress enemy's.
 const PERIOD_SECONDS: f32 = 1.0;
@@ -321,7 +321,7 @@ fn camera_position(world: &World, scene: Option<&SceneInstance>) -> Vec2 {
 impl Game for ConductorDemo {
     fn init(&mut self, ctx: &mut GameContext) {
         let base = ctx.assets.base_path().to_string();
-        match SceneLoader::load_and_instantiate(Path::new(&base).join(SCENE), ctx.world, ctx.assets) {
+        match SceneLoader::load_and_instantiate(SCENE, ctx.world, ctx.assets) {
             Ok(instance) => self.scene = Some(instance),
             Err(error) => log::error!("the demo's scene would not load: {error}"),
         }

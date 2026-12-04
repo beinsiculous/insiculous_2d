@@ -6,7 +6,7 @@ trap 'rm -rf "$test_root"' EXIT
 engine_scripts="$test_root/engine/scripts"
 assets_scripts="$test_root/deion_assets/scripts"
 mkdir -p "$engine_scripts" "$assets_scripts" "$test_root/bin"
-cp "$(dirname "$0")/../build_wasm.sh" "$engine_scripts/"
+cp "$(dirname "$0")/../build_wasm.sh" "$(dirname "$0")/../build_migrations.py" "$engine_scripts/"
 
 # The preflight cases stop at Cargo. The packaging cases stub the compilation
 # and change the source at the point where a real build would be running.
@@ -98,5 +98,39 @@ SPRITE_TEST_MUTATION=sprite expect_build 1 "sprite content differs from pin" "${
 printf 'pinned\n' > "$SPRITE_TEST_SOURCE/sprite.png"
 SPRITE_TEST_MUTATION=pin expect_build 1 "Sprite pin disappeared during build" "${packaging_args[@]}" --force
 [[ "$(cat "$site_sprite")" == pinned ]]
+
+# A playground migration is validated before the build and lands in the bundle beside
+# projects.json, with the source's exact files listed by the full manifest.
+mkdir -p "migration-source/assets/scenes" "migration-fresh/assets/scenes"
+printf 'SceneData(name: "main", entities: [])\n' > "migration-source/assets/scenes/main.scene.ron"
+printf 'SceneData(name: "fresh", entities: [])\n' > "migration-fresh/assets/scenes/main.scene.ron"
+migration_args=(unpinned playground --kind playground
+    --project 'migration-source=Source=migration-source'
+    --project 'migration-fresh=Fresh=migration-fresh'
+    --migration 'classic=migration-source=Classic=migration-fresh')
+expect_build 0 "synced bundle" "${migration_args[@]}" --sync "$test_root/migration-site"
+migrations_json="$test_root/migration-site/playground/v1/assets/migrations.json"
+manifest_json="$test_root/migration-site/playground/v1/assets/manifest.json"
+python3 - "$migrations_json" "$manifest_json" <<'EOF'
+import json, sys
+migrations = json.load(open(sys.argv[1]))
+assert migrations == [{
+    "target": "classic",
+    "source": "migration-source",
+    "title": "Classic",
+    "fresh": "migration-fresh",
+    "entry_scene": "assets/scenes/main.scene.ron",
+    "files": ["assets/scenes/main.scene.ron"],
+}], migrations
+manifest = json.load(open(sys.argv[2]))
+assert "migrations.json" in manifest, manifest
+assert "projects/migration-source/assets/scenes/main.scene.ron" in manifest, manifest
+assert "projects/migration-fresh/assets/scenes/main.scene.ron" in manifest, manifest
+EOF
+
+# A refused descriptor stops before Cargo runs.
+expect_build 1 "is not a declared --project" unpinned playground --kind playground \
+    --project 'migration-source=Source=migration-source' \
+    --migration 'classic=nowhere=Classic=migration-source'
 
 echo "wasm sprite sync build gate: clean"

@@ -14,8 +14,7 @@ use input::{InputEvent, InputHandler};
 // and paddle.rhai's AI chase (`diff.abs() > dead_zone`) therefore never execute here; their
 // verbs are held by reading the Rhai and engine registries, and by Play in the browser.
 
-#[test]
-fn test_pong_rules_headless() {
+fn pong_scene() -> (World, SceneInstance, ScriptRunner) {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
     let asset_base = format!("{manifest_dir}/assets/projects/pong/assets");
     let scene_path = format!("{asset_base}/scenes/pong.scene.ron");
@@ -28,12 +27,17 @@ fn test_pong_rules_headless() {
     let instance = SceneLoader::instantiate(&parsed, &mut world, &mut resolver)
         .expect("pong scene instantiates");
 
+    let mut runner = ScriptRunner::new();
+    runner.reset(&mut world, &asset_base);
+    (world, instance, runner)
+}
+
+#[test]
+fn test_pong_rules_headless() {
+    let (mut world, instance, mut runner) = pong_scene();
     let ball = instance.named_entities["Ball"];
     let left_goal = instance.named_entities["Left Goal"];
     let scoreboard = instance.named_entities["Scoreboard"];
-
-    let mut runner = ScriptRunner::new();
-    runner.reset(&mut world, &asset_base);
 
     let mut input = InputHandler::new();
     let players = InputSettings::default();
@@ -99,24 +103,10 @@ fn test_pong_rules_headless() {
 
 #[test]
 fn test_pong_game_over_and_restart() {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let asset_base = format!("{manifest_dir}/assets/projects/pong/assets");
-    let scene_path = format!("{asset_base}/scenes/pong.scene.ron");
-    let scene_ron = common::vfs::read_to_string(std::path::Path::new(&scene_path))
-        .expect("pong.scene.ron must exist");
-
-    let parsed = SceneLoader::parse(&scene_ron).expect("pong scene parses");
-    let mut world = World::new();
-    let mut resolver = StubResolver::default();
-    let instance = SceneLoader::instantiate(&parsed, &mut world, &mut resolver)
-        .expect("pong scene instantiates");
-
+    let (mut world, instance, mut runner) = pong_scene();
     let ball = instance.named_entities["Ball"];
     let right_goal = instance.named_entities["Right Goal"];
     let scoreboard = instance.named_entities["Scoreboard"];
-
-    let mut runner = ScriptRunner::new();
-    runner.reset(&mut world, &asset_base);
 
     // Set left_score to 6 on blackboard
     world
@@ -172,5 +162,46 @@ fn test_pong_game_over_and_restart() {
     assert_eq!(bb.get("game_over"), Some(&ScriptValue::Bool(false)));
     assert_eq!(bb.get("serving"), Some(&ScriptValue::Bool(true)));
 
+    assert!(runner.errors().is_empty(), "unexpected errors: {:?}", runner.errors());
+}
+
+#[test]
+fn paddle_stops_flush_with_both_court_walls() {
+    let (mut world, instance, mut runner) = pong_scene();
+    let paddle = instance.named_entities["Left Paddle"];
+    let collider = world.get::<Collider>(paddle).expect("paddle collider");
+    let ColliderShape::CapsuleY { half_height, radius } = collider.shape else {
+        panic!("paddle needs a vertical capsule");
+    };
+    let paddle_offset = collider.offset.y;
+    let paddle_half_extent = half_height + radius;
+    let mut input = InputHandler::new();
+    let players = InputSettings::default();
+
+    for (wall_name, direction, key) in [
+        ("Top Wall", 1.0, KeyCode::KeyW),
+        ("Bottom Wall", -1.0, KeyCode::KeyS),
+    ] {
+        let wall = instance.named_entities[wall_name];
+        let wall_position = world.get::<Transform2D>(wall).expect("wall transform").position.y;
+        let collider = world.get::<Collider>(wall).expect("wall collider");
+        let ColliderShape::Box { half_extents } = collider.shape else {
+            panic!("wall needs a box collider");
+        };
+        let inner_edge = wall_position + collider.offset.y - direction * half_extents.y;
+
+        frame(&mut input, &[InputEvent::KeyPressed(key)]);
+        for _ in 0..120 {
+            runner.early_update(&mut world, &input, &players, 1.0 / 60.0, None);
+        }
+        frame(&mut input, &[InputEvent::KeyReleased(key)]);
+
+        let paddle_position = world.get::<Transform2D>(paddle).expect("paddle transform").position.y;
+        let paddle_edge = paddle_position + paddle_offset + direction * paddle_half_extent;
+        assert!(
+            (paddle_edge - inner_edge).abs() < 0.01,
+            "{wall_name}: paddle edge {paddle_edge}, wall face {inner_edge}"
+        );
+    }
     assert!(runner.errors().is_empty(), "unexpected errors: {:?}", runner.errors());
 }

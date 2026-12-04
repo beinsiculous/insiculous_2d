@@ -40,6 +40,8 @@ pub enum StoreError {
     Unavailable,
     /// Compare-and-swap conflict: stored revision does not match the tab's base revision.
     StaleRevision { stored: u64, base: u64 },
+    /// The manifest changed after the caller read it; retry against the current record.
+    StaleManifest,
     /// Storage backend reported a failure.
     Backend(String),
 }
@@ -51,6 +53,7 @@ impl std::fmt::Display for StoreError {
             Self::StaleRevision { stored, base } => {
                 write!(f, "stale revision: stored {stored} != base {base}")
             }
+            Self::StaleManifest => write!(f, "the project manifest changed; retry with the current record"),
             Self::Backend(err) => write!(f, "storage backend error: {err}"),
         }
     }
@@ -111,16 +114,72 @@ pub trait ProjectStore {
     /// Atomically remove all files and manifest for a project.
     fn remove_project(&self, slug: &str) -> Fut<Result<(), StoreError>>;
 
+    /// Read one project's manifest and every file or tombstone record in one consistent
+    /// transaction or locked read, sorted by path. A manifest or record that will not
+    /// read or decode is an `Err`, never a partial project.
+    fn source_snapshot(&self, slug: &str) -> Fut<Result<SourceSnapshot, StoreError>>;
+
+    /// Create a project only if neither its manifest nor any file/tombstone record exists,
+    /// writing the complete snapshot in one transaction or locked operation.
+    ///
+    /// The manifest is the commit marker and every file is stamped revision 1. A loser
+    /// meeting another writer's project answers [`CreateOutcome::AlreadyExists`] without
+    /// changing anything; it must not call [`ProjectStore::replace_project`] over it.
+    fn create_project_if_absent(
+        &self,
+        files: Vec<StoredFile>,
+        manifest: ProjectManifest,
+    ) -> Fut<Result<CreateOutcome, StoreError>>;
+
+    /// Compare-and-swap a project's manifest record alone, touching no file record. The current
+    /// decoded manifest must equal `expected`; otherwise return [`StoreError::StaleManifest`] and
+    /// leave it unchanged. An absent manifest is stale too, so a recovery cannot resurrect a reset.
+    fn update_manifest(
+        &self,
+        expected: ProjectManifest,
+        manifest: ProjectManifest,
+    ) -> Fut<Result<(), StoreError>>;
+
     /// Return manifests for all stored projects, and the keys of the records that would
     /// not decode. A failed read is an `Err`, never an empty list: the boot takes an
     /// absent manifest for an interrupted import and removes that project's files.
     fn manifests(&self) -> Fut<Result<ManifestList, StoreError>>;
 
     /// Remove the stored files of every project whose slug is not in `known` — the
-    /// bundled slugs and the decoded manifests' — and that has no manifest record at
-    /// the moment of the sweep, decodable or not. Every failure is an `Err` that
-    /// removes nothing.
-    fn sweep_orphans(&self, known: &[String]) -> Fut<Result<(), StoreError>>;
+    /// bundled slugs and the decoded manifests' — is not under one of
+    /// `protected_prefixes`, and has no manifest record at the moment of the sweep,
+    /// decodable or not. Every failure is an `Err` that removes nothing.
+    fn sweep_orphans(
+        &self,
+        known: &[String],
+        protected_prefixes: &[String],
+    ) -> Fut<Result<(), StoreError>>;
+}
+
+/// One consistent read of a project: its manifest (when one is stored) and every file or
+/// tombstone record, sorted by path. A record that will not read or decode is an error,
+/// never a partial project: a migration that took the rest would copy a broken source.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceSnapshot {
+    pub manifest: Option<ProjectManifest>,
+    pub files: Vec<StoredFile>,
+}
+
+impl SourceSnapshot {
+    /// Whether the snapshot holds saved source data: a manifest and at least one file or
+    /// tombstone record. A manifest alone is an empty project, not a saved one.
+    pub fn has_saved_source(&self) -> bool {
+        self.manifest.is_some() && !self.files.is_empty()
+    }
+}
+
+/// What [`ProjectStore::create_project_if_absent`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CreateOutcome {
+    /// The destination held nothing, and the full snapshot was written.
+    Created,
+    /// A manifest or a file/tombstone record already existed; nothing was changed.
+    AlreadyExists,
 }
 
 /// What [`ProjectStore::manifests`] read: the manifests that decoded and the keys of
@@ -131,6 +190,15 @@ pub struct ManifestList {
     pub manifests: Vec<ProjectManifest>,
     /// The keys of manifest records that are stored but would not decode.
     pub undecodable: Vec<String>,
+}
+
+/// Whether an orphan sweep must leave `slug` alone: a known slug exactly, or a possible
+/// migration recovery slug under a protected prefix.
+pub(crate) fn sweep_protects(slug: &str, known: &[String], protected_prefixes: &[String]) -> bool {
+    known.iter().any(|known_slug| known_slug == slug)
+        || protected_prefixes
+            .iter()
+            .any(|prefix| slug.starts_with(prefix.as_str()))
 }
 
 /// The revision a replaced project's files are stamped with: one above the highest

@@ -76,8 +76,17 @@ Read-only query methods across world state, input, and collisions:
   a snapshot taken when the phase starts, so a completion is visible on the
   frame after it happens):
   - `view.current_clip(name)`: Name of the clip the entity is showing, `""` if it has none
+  - `view.current_clip_frame(name)`: The clip-relative, zero-based frame the entity was showing,
+    `()` if it has no clip. Use `view.current_clip_frame(me)` for the entity the script is on
   - `view.clip_finished(name)`: `true` once a non-looping clip has ended and stopped
   - `view.clip_state(name)`: The entity's `ClipStateMachine` state, `""` if it has none
+
+  The frame is present exactly when `current_clip` is non-empty, so a one-shot that has finished
+  and stopped still reports its retained final frame; `clip_finished` remains the completion
+  query. Because the view is a snapshot taken when the phase starts and the animation advances in
+  the frame tail after it, the frame is the one the **previous** frame drew — the native Tong
+  convention for frame-dependent colliders. The one same-tick exception is a clip started by
+  `early_update`: the `update` hook of that tick already sees frame 0 (see **Order** below).
 - **Shared State (Blackboard)**:
   - `view.blackboard_bool(key, default)`: Read boolean key
   - `view.blackboard_int(key, default)`: Read integer key
@@ -112,6 +121,25 @@ Commands queue deferred actions executed cleanly at the end of the phase:
   - `cmd.set_velocity_y(target, vy)`
   - `cmd.set_kinematic_target(target, vec2)` or `cmd.set_kinematic_target(target, x, y)`
   - `cmd.reset_body(target, vec2)` or `cmd.reset_body(target, x, y)`: Teleports body and zeroes velocity
+- **Collider shape**:
+  - `cmd.set_capsule_collider(target, capsules)`: Replace the collider's shape with capsules,
+    each `[start: Vec2, end: Vec2, radius: number]` in the collider's own frame (pixels;
+    `Transform2D.scale` plays no part, as for any `ColliderShape`). The endpoints are the cap
+    centres. One entry builds a single capsule; several build a flattened compound. `radius`
+    may be written as an integer or a float.
+
+    The call is refused whole, before anything is queued, when it has no entries, more than
+    **64** capsules, an entry that is not exactly three items, a `start`/`end` that is not a
+    `Vec2`, a non-number `radius`, a non-finite value, a coordinate outside **±16,384 pixels**,
+    a radius outside **0.001–4,096 pixels**, cap centres less than **0.001 pixel** apart, or a
+    derived length or bound that is not finite. The runtime error names the capsule's index and
+    the rule it broke.
+
+    Only `Collider.shape` is written: `offset`, `is_sensor`, `friction`, `restitution`,
+    `collision_groups` and `collision_filter` stay as authored, and a shape equal to the current
+    one is skipped, so the physics system's value compare rebuilds the rapier collider only when
+    the shape really changed. An entity without a `Collider` is a warned no-op. The write lands
+    at the end of the phase, so the rebuilt collider is the one the next physics step uses.
 - **Visuals & UI**:
   - `cmd.set_sprite_color(target, [r, g, b, a])`: four numbers, 0.0 to 1.0
   - `cmd.set_sprite_visible(target, bool)`
@@ -170,6 +198,12 @@ engine's frame tail — `SpriteAnimationSystem`, the lifetime pass, and
 - A **completion** or an auto-transition is what the *next* frame's view
   reports: `view.clip_finished` and `view.clip_state` are snapshots taken
   before your commands apply.
+- **`view.current_clip_frame` reads the previously drawn frame**, and a collider built from it is
+  therefore one frame behind the sprite drawn this tick. A clip started in `early_update` is the
+  exception: `update` in that same tick already reads frame 0. A delta that advances several
+  frames (a long frame, `ctx.time_scale`) still appears as one advance to the next tick's view.
+  `cmd.set_capsule_collider` follows the same rule — a frame-shaped collider names the frame that
+  was on screen when your hook ran, which is what the native Tong game does.
 - A **trigger** reaches the song in the frame tail, after the lifetime pass and
   the clip machine and before the transform hierarchy: every trigger queued that
   frame, in the order its command applied (`early_update` before `update`, and

@@ -1,4 +1,4 @@
-//! The transport row: the active track's selector, the preview's Play and Stop, and the
+//! The transport: the active track's selector, the preview's Play and Stop, and the
 //! playhead's position with the tempo and meter, all in text.
 //!
 //! Play starts the host's preview from the top and Stop stops it; each does nothing while
@@ -8,6 +8,7 @@
 
 use ui::{Rect, UIContext};
 
+use super::layout::{ConductorMode, TRANSPORT_HEIGHT};
 use super::state::{next_track, ConductorState, ControlRequest};
 use super::{position_text, track_label, ConductorAction, ConductorFocus};
 use crate::song::SongDocument;
@@ -79,8 +80,9 @@ pub fn render_transport(
         state.request = None;
     }
     let focused = state.focus == ConductorFocus::Transport;
+    let controls_height = bounds.height.min(TRANSPORT_HEIGHT);
     let row_y = bounds.y + 3.0;
-    let height = (bounds.height - 6.0).max(0.0);
+    let height = (controls_height - 6.0).max(0.0);
     let mut x = bounds.x + GAP;
     for (index, control) in TRANSPORT_CONTROLS.into_iter().enumerate() {
         let width = match control {
@@ -122,9 +124,13 @@ pub fn render_transport(
             actions.extend(act(state, song, control));
         }
     }
+    let readout = match ConductorMode::for_width(bounds.width) {
+        ConductorMode::Full => Rect::new(x, bounds.y, (bounds.right() - x).max(0.0), bounds.height),
+        ConductorMode::Compact => Rect::new(bounds.x, bounds.y + controls_height, bounds.width, bounds.height - controls_height),
+    };
     ui.label_in_bounds_styled(
         &status_text(song, state),
-        Rect::new(x, bounds.y, (bounds.right() - x).max(0.0), bounds.height),
+        readout,
         ui::TextAlign::Left,
         theme.text_secondary,
         theme.fonts.small,

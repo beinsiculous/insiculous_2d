@@ -25,13 +25,7 @@ const CURRENT_PONG_SCENE: &[u8] = include_bytes!("../../assets/projects/pong/ass
 const ENGINE_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 fn manifest(slug: &str, bundle_version: &str) -> ProjectManifest {
-    ProjectManifest {
-        slug: slug.to_string(),
-        title: slug.to_string(),
-        bundle_version: bundle_version.to_string(),
-        content_hash: String::new(),
-        origin: ProjectOrigin::Saved,
-    }
+    ProjectManifest::new(slug, slug, bundle_version, "", ProjectOrigin::Saved)
 }
 
 /// A project's store, written as the persistence chains write it: a first put at base 0, a

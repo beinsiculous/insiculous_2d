@@ -71,12 +71,12 @@ pub(super) fn parts(walk: &mut SidebarWalk, song: &SongDocument, active_track: O
             Some(track) => track_label(song, track),
             None => format!("{} (not in this file)", part.track),
         };
-        if walk.button(id("conductor_part_track", index), &format!("{} → {target}", part.name), track.is_some()) {
+        let tooltip = "Make this part's track the one the transport shows";
+        if walk.button_with_tooltip(id("conductor_part_track", index), &format!("{} → {target}", part.name), track.is_some(), Some(tooltip)) {
             if let Some(track) = track {
                 walk.push(ConductorAction::SetActiveTrack(track));
             }
         }
-        walk.tooltip("Make this part's track the one the transport shows");
         if walk.button(id("conductor_part_mode", index), &format!("Mode: {}", mode_label(part.mode)), true) {
             walk.push(ConductorAction::Edit(SongEdit::SetPartMode {
                 part: part.name.clone(),
@@ -263,14 +263,14 @@ pub(super) fn bindings(walk: &mut SidebarWalk, song: &SongDocument, preview_audi
     }
     for (index, binding) in song.file().bindings.iter().enumerate() {
         walk.note(&format!("{} → part {} on {}", binding.action, binding.part, binding.instrument));
-        if walk.button(id("conductor_binding_trigger", index), &format!("Trigger {}", binding.action), preview_audible) {
-            walk.push(ConductorAction::PreviewTrigger(index));
-        }
-        walk.tooltip(if preview_audible {
+        let tooltip = if preview_audible {
             "Play this binding's part as its action would"
         } else {
             "Triggers sound while the song plays: press Play first"
-        });
+        };
+        if walk.button_with_tooltip(id("conductor_binding_trigger", index), &format!("Trigger {}", binding.action), preview_audible, Some(tooltip)) {
+            walk.push(ConductorAction::PreviewTrigger(index));
+        }
         if walk.button(id("conductor_binding_remove", index), &format!("Remove binding {}", binding.action), true) {
             walk.push(ConductorAction::Edit(SongEdit::RemoveBinding { action: binding.action.clone() }));
         }

@@ -95,13 +95,7 @@ mod tests {
     const SCENE: &str = r#"SceneData(name: "preview", entities: [])"#;
 
     fn manifest_ron(slug: &str) -> String {
-        let manifest = ProjectManifest {
-            slug: slug.to_string(),
-            title: "Preview".to_string(),
-            bundle_version: "v1".to_string(),
-            content_hash: String::new(),
-            origin: ProjectOrigin::Bundled,
-        };
+        let manifest = ProjectManifest::new(slug, "Preview", "v1", "", ProjectOrigin::Bundled);
         ron::ser::to_string_pretty(&manifest, ron::ser::PrettyConfig::default()).unwrap()
     }
 
