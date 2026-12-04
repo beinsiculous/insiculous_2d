@@ -182,6 +182,17 @@ Files: new `crates/playground/assets/projects/tong/`, Tong rules tests, and upda
 `docs/{SCRIPTING.md,PROJECT_LAYOUT.md,WEB_PLAYGROUND.md}` and `crates/playground/CLAUDE.md`.
 Keep the existing `pong` project/tests as frozen compatibility coverage.
 
+**Pre-handoff corrections, re-verified after Batch 2.** The seven-source pin is `de1390b67865d60137c2d43c9ecc09f417f84371`;
+the native reference is `../games/pong` at `719905e5c443744de80c40768dca9037bd299f77`. The entry
+scene is `assets/scenes/tong.scene.ron`. `ProjectHost::update_frame` remains `pub(crate)`: integration
+tests drive its public `Game` implementation through `GameHarness<ProjectHost>`, load the real scene
+through `SceneLoader::load_and_instantiate`, and insert `SceneInstance.physics` into the world as the
+editor's load path does. Tests that must inspect drained contacts may instead own a `PhysicsSystem`
+around the public `ScriptRunner` phases. Do not widen host APIs or add production scripting/physics
+seams for tests. Goal reactions are the reviewed tong `scored_on` and grill `score` one-shots;
+detached fire, particles and grid ripples stay excluded. `docs/WEB_PLAYGROUND.md` is 575 lines, so
+its Tong addition must fit within the same 600-line ceiling rather than append unchecked.
+
 - Sync seven core sheets from Tong's existing pinned `deion_assets` commit: left/right tongs,
   meatball, left/right grills, court tile and court edge. Include sidecars, `ai_` names and a new
   project `assets/sprites/sync.list`; art enters only through `sync_sprites.py`.
