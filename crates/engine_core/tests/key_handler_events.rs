@@ -50,3 +50,29 @@ fn a_world_event_emitted_in_a_key_handler_is_flushed_before_the_next_update_read
         "the handler's event was flushed before update; one emitted from update is read"
     );
 }
+
+#[test]
+fn the_callback_can_distinguish_auto_repeat_from_a_new_press() {
+    #[derive(Default)]
+    struct RecordedKeys {
+        repeats: Vec<bool>,
+    }
+
+    impl Game for RecordedKeys {
+        fn update(&mut self, context: &mut GameContext) {
+            assert!(!context.is_key_repeat(), "repeat belongs to the callback only");
+        }
+
+        fn on_key_pressed(&mut self, _key: KeyCode, context: &mut GameContext) {
+            self.repeats.push(context.is_key_repeat());
+        }
+    }
+
+    let mut harness = GameHarness::new(RecordedKeys::default(), GameConfig::default());
+    harness.step(FRAME, &[InputEvent::KeyPressed(KeyCode::Space)]);
+    harness.repeat_key_press(KeyCode::Space);
+    harness.step(FRAME, &[InputEvent::KeyReleased(KeyCode::Space)]);
+    harness.step(FRAME, &[InputEvent::KeyPressed(KeyCode::Space)]);
+
+    assert_eq!(harness.game().repeats, [false, true, false]);
+}

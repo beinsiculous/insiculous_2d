@@ -90,10 +90,11 @@ pub trait Game: Sized + 'static {
     /// (e.g., physics world) that was modified during play.
     fn on_play_stopped(&mut self, _ctx: &mut GameContext) {}
 
-    /// Called when a key is pressed, between frames: the window loop runs the
-    /// handler as the key arrives, and the next frame's first act flushes the
-    /// world's event bus, so an event emitted here is gone before `update`
-    /// reads it. Set state here; emit from `update`.
+    /// Called for a key press, including a platform repeat. Use
+    /// [`GameContext::is_key_repeat`] for actions that should run once per hold.
+    /// The window loop runs the handler between frames. The next frame flushes
+    /// the world's event bus before `update`, so set state here and emit from
+    /// `update`.
     fn on_key_pressed(&mut self, _key: KeyCode, _ctx: &mut GameContext) {}
 
     /// Called when a key is released, between frames, under the same contract

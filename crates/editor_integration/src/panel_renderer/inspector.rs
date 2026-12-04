@@ -2,19 +2,29 @@
 //! remove buttons, and the add-component popup. One renderer serves both
 //! states — while a play session runs it draws the same rows read-only.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use glam::Vec2;
 
 use ecs::World;
 use editor::{
     edit_all_components, layout, CommandHistory, EditorContext, InspectorFrame,
 };
-use ui::UIContext;
+use ui::{UIContext, WidgetId};
 
 use super::add_component_popup;
 
 /// Appended to the inspector heading's detail line while a play session
 /// runs: the values on screen are the simulation's, not the scene's.
 pub(super) const LIVE_MARKER: &str = " \u{b7} live";
+
+/// A selection change must not let a pending Tab land on the new entity's
+/// equivalent widget, even when the layout gives both fields the same id.
+pub(crate) fn inspector_field_region(entity: ecs::EntityId) -> WidgetId {
+    let mut hasher = DefaultHasher::new();
+    ("Inspector fields", entity).hash(&mut hasher);
+    WidgetId::new(hasher.finish())
+}
 
 /// Inspector — component inspection for the selected entity.
 ///
@@ -33,7 +43,19 @@ pub(super) fn render_inspector(
     let padding = layout::PADDING;
     let content_x = bounds.x + padding;
 
-    let entity_id = match editor.selection.primary() {
+    // A different entity starts at the top with no traversal from the old selection.
+    let selected = editor.selection.primary();
+    if editor.inspector_scroll_entity != selected {
+        if let Some(previous) = editor.inspector_scroll_entity {
+            ui.leave_field_region(inspector_field_region(previous));
+        }
+        editor.inspector_scroll = Default::default();
+        editor.inspector_scroll_entity = selected;
+        editor.inspector_state.close_color_editor();
+        ui.cancel_active_scrubs();
+    }
+
+    let entity_id = match selected {
         Some(id) => id,
         None => {
             let empty_rect = common::Rect::new(
@@ -53,15 +75,6 @@ pub(super) fn render_inspector(
             return;
         }
     };
-
-    // A different entity starts at the top — a leaked offset would open
-    // entity B scrolled to wherever entity A was.
-    if editor.inspector_scroll_entity != Some(entity_id) {
-        editor.inspector_scroll = Default::default();
-        editor.inspector_scroll_entity = Some(entity_id);
-        editor.inspector_state.close_color_editor();
-        ui.cancel_active_scrubs();
-    }
 
     // Panel scroll: offset the whole walk; content height is
     // measured at the end (partial rows bleed one row past the panel edge;
@@ -164,6 +177,11 @@ fn build_inspector_extras<'a>(
         drag_drop: &mut editor.drag_drop,
         inspector_state: &mut editor.inspector_state,
         texture_display,
+        animation_sidecar_display: world
+            .get::<ecs::SpriteAnimation>(entity_id)
+            .and_then(|animation| animation.sheet.as_deref())
+            .map(|sheet| engine_core::sheet_file::sidecar_path_for(sheet).display().to_string()),
+        animation_driven_by_state_machine: world.get::<ecs::ClipStateMachine>(entity_id).is_some(),
         warnings: Vec::new(),
         scroll_target: editor.inspector_scroll_request,
         scroll_target_y: None,
@@ -257,22 +275,21 @@ fn render_inspector_rows(
     // component registry — adding a component to the registry is all it
     // takes to appear here.
     let commit_mark = ui.edit_commits().len();
-    let mut frame = InspectorFrame {
-        ui,
-        inspect_style: &inspect_style,
-        field_style: &field_style,
-        x: layout.x,
-        width: layout.width,
-        section_gap: line_height * 0.5,
-        read_only: playing,
-    };
-    let (next_y, component_index) = edit_all_components(
-        &mut frame,
-        world,
-        entity_id,
-        command_history,
-        layout.y,
-        &mut extras,
+    let ((next_y, component_index), pending_field) = ui.with_field_viewport(
+        inspector_field_region(entity_id),
+        layout.bounds,
+        |ui| {
+            let mut frame = InspectorFrame {
+                ui,
+                inspect_style: &inspect_style,
+                field_style: &field_style,
+                x: layout.x,
+                width: layout.width,
+                section_gap: line_height * 0.5,
+                read_only: playing,
+            };
+            edit_all_components(&mut frame, world, entity_id, command_history, layout.y, &mut extras)
+        },
     );
     let target_y = extras.scroll_target_y;
     let open_request = extras.open_source.take();
@@ -284,14 +301,26 @@ fn render_inspector_rows(
     editor.script_picker_open = script_picker_open;
 
     let row_committed = ui.take_edit_commits_since(commit_mark);
-    let color_editor_committed = (0..=4).fold(false, |any, channel| {
-        ui.take_edit_commit_for(editor::color_editor_channel_id(channel)) || any
-    });
+    let mut color_editor_committed = false;
+    // Consume every channel's commit, even when another channel already committed.
+    for channel in 0..=4 {
+        color_editor_committed |= ui.take_edit_commit_for(editor::color_editor_channel_id(channel));
+    }
 
     if let Some(target_y) = target_y {
         let target_offset =
             target_y + layout.scroll_offset - (layout.bounds.y + layout::PADDING);
         editor.inspector_scroll.scroll_to(target_offset);
+    }
+    if let Some(field) = pending_field {
+        let delta = if field.y < layout.bounds.y {
+            field.y - layout.bounds.y
+        } else {
+            (field.bottom() - layout.bounds.bottom()).max(0.0)
+        };
+        if delta != 0.0 {
+            editor.inspector_scroll.scroll_to(layout.scroll_offset + delta);
+        }
     }
     editor.inspector_scroll_request = None;
     if let Some(open_request) = open_request {

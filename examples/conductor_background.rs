@@ -20,7 +20,7 @@
 //! melody on the piano and on the kit, one shared cursor between them; keys 3 and 4 walk
 //! the left hand the same way, each through `ctx.audio.trigger`. Left Shift plays the
 //! melody on the piano from a script instead — an entity carrying
-//! `examples/assets/scripts/conductor_trigger.rhai`, whose `cmd.trigger(me, …)` the frame
+//! `examples/conductor_background/conductor_trigger.rhai`, whose `cmd.trigger(me, …)` the frame
 //! tail submits under the entity's own source, onto the same shared cursor and the same
 //! grid as the keys. `--sample` adds a third
 //! instrument, a gated sample instrument made from the middle-C sine fixture (root note
@@ -74,7 +74,7 @@ const NAPOLITAN_DANCE_TYPE_ZERO: &str = "crates/music_midi/fixtures/dansenapolit
 const NAPOLITAN_DANCE_CAST: &str = "crates/music_midi/fixtures/dansenapolitaine-cast.mid";
 const EGMONT: &str = "crates/music_midi/fixtures/Egmont.mid";
 const SINE_SAMPLE: &str = "crates/music_midi/fixtures/sine_48000_mono.wav";
-const TRIGGER_SCRIPT: &str = "examples/assets/scripts/conductor_trigger.rhai";
+const TRIGGER_SCRIPT: &str = "examples/conductor_background/conductor_trigger.rhai";
 /// The file the replacement is written as, beside the song.
 const REPLACEMENT_FILE: &str = "replacement.mid";
 const REPORT_SECONDS: f32 = 10.0;
@@ -224,9 +224,6 @@ struct ConductorBackground {
     /// The replacement's MIDI file until it is asked for; its directory goes then.
     replacement: Option<PathBuf>,
     window: FrameWindow,
-    /// Keys down now: the window system repeats a held key's press, and a held trigger
-    /// key would fire at the keyboard's repeat rate.
-    keys_down: Vec<KeyCode>,
 }
 
 impl ConductorBackground {
@@ -241,7 +238,6 @@ impl ConductorBackground {
             seeked_halfway: false,
             replacement: None,
             window: FrameWindow::default(),
-            keys_down: Vec::new(),
         }
     }
 
@@ -458,10 +454,9 @@ impl Game for ConductorBackground {
     }
 
     fn on_key_pressed(&mut self, key: KeyCode, ctx: &mut GameContext) {
-        if self.keys_down.contains(&key) {
+        if ctx.is_key_repeat() {
             return;
         }
-        self.keys_down.push(key);
         match key {
             KeyCode::Space => {
                 let paused = ctx
@@ -497,10 +492,6 @@ impl Game for ConductorBackground {
             KeyCode::Escape => ctx.request_exit(),
             _ => {}
         }
-    }
-
-    fn on_key_released(&mut self, key: KeyCode, _ctx: &mut GameContext) {
-        self.keys_down.retain(|down| *down != key);
     }
 }
 

@@ -22,6 +22,8 @@ fn early_update(me, view, params, cmd, dt) {
         new_y = y + dy * dt;
     }
 
-    new_y = max(min(new_y, 230.0), -230.0);
+    // The scene's walls start at ±280 px and the paddle reaches 60 px from its centre.
+    let paddle_limit = 280.0 - 60.0;
+    new_y = max(min(new_y, paddle_limit), -paddle_limit);
     cmd.set_kinematic_target(me, vec2(params.x, new_y));
 }

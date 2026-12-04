@@ -8,6 +8,16 @@ Agents: append entries here after pushing successfully. Most recent at top.
 
 ## Completed Tasks
 
+[2026-12-03] codex | Inspector keyboard entry | Tab and Shift-Tab reach the first and last Inspector fields without a pointer. Traversal reveals fields before they accept edits and cannot transfer pending focus across entities.
+
+[2026-12-03] codex | Compact Conductor transport | The playhead gets a full-width line below the controls in Compact mode, so tempo and meter stay readable. Draw and activation coverage checks the 480- and 719-point layouts.
+
+[2026-12-03] codex | Conductor Compact layout | Section tabs and sidebar buttons fit their labels to the button width. Hovering a truncated label reveals the full name, with tooltips wrapping to the window width. A draw test checks the 480- and 719-point layouts.
+
+[2026-12-02] codex | New-game scaffold art | The scaffold now points to the Deion art guide for synced sprite sheets and named clips, and reserves ChaosTheme for the ambient and effects roles described there.
+
+[2026-12-02] codex | Engine keyboard callbacks | Game callbacks can distinguish platform auto-repeat from an initial press. The Conductor background example skips repeats using the callback flag. The editor still receives held arrows, and the headless harness drives the same callback dispatch as the window loop.
+
 [2026-11-05] claude + opus (executor) | EDITOR-UX batch 1 (#240) | The toolbar strip is a toolbar: three segments of 28 px icon buttons (`TOOL_BUTTON_SIZE`) centred in the 40 px band — the four tools, the transport (Play, or Pause/Resume, Stop, Follow) and the view group (Grid, Colliders, Game Frame, Snap, Reset Layout) — each on one rounded `toolbar_segment` background with a one-pixel divider between neighbours and a separator line in the 8 px gap between groups. Every glyph is drawn from strokes by the new `icons.rs` (fifteen icons; lines, filled discs and rings, arcs as polylines), never a font; no button carries a label or a shortcut caption, and every tooltip is "Name (Key) — what it does" through one `tooltip_text`. The live tool, an on toggle, Follow while following and the open overflow button are filled `toolbar_active` and ringed `accent_blue`; Play/Resume keep the `play_button_bg` tint and Stop `stop_button_bg`. The overflow menu's rows carry their item's icon and the menu widened by a button. Two theme tokens (`toolbar_segment`, `icon_stroke`) and their guard rows (the icon ≥ 3:1 on every fill a button wears; the segment and the active fill ≥ 1.35:1). Widths: `VIEW_GROUP_WIDTH` 140 → 160 px, `TOOLBAR_STRIP_MIN_WIDTH` (the dock's `MIN_CENTER_WIDTH`) 391 → 312 px, so at a 390 px or 360 px phone width the view group stays on the strip and, while editing, so does every tool (a play session's wider transport still sheds tools into the menu there).
 
 [2026-10-19] claude | PATTERN-AUDIT batch 5 | Close-out: #168–#172, #100, #153 and breakout#6 closed; ticks on #84 (BUILD-002, DOC-001, SIZE-002, KISS-002 doc), #86 (GPP-L1, DRY-003; DRY-004's subject gone), #88 (GPP-L8); filed #173 (prefab-origin save), #174 (K9 scene-authored audio), #175 (append-path field validation); the skill's status table and Freshness re-pinned to c1dcff3; log_archive § "Pattern Audit sprint" carries the lessons; reviewer ledger closed (kimi 7 reviews / 26 findings / 16 real; gemini 6 / 33 / 17; planner 4 / 5 / 5).
@@ -895,9 +905,32 @@ plans keep their Junie references as records of what was true when written.
 
 2026-12-02 — Limited `ecs_macros` to the `syn` features used to parse `ComponentMeta` input and emit diagnostics (`beinsiculous/insiculous_2d#83`). The script registry still has one built-in descriptor, `engine::rotate`. The decision to generate descriptors stays with `beinsiculous/insiculous_2d#111`, where actual parser needs can inform the feature list.
 
+2026-12-02 — Installed the ALSA and udev development packages before the engine CI feature gate (`beinsiculous/insiculous_2d#176`). The conductor queue now reserves space with a compare-exchange loop that works on both the local compiler and rolling CI stable. A concurrent sender test checks that the last trigger slot is claimed once and a stop can still use the reserve. The inspector explicitly consumes pending edits from every color channel so lint cleanup preserves that behavior.
+
+2026-12-02 — SpriteAnimation in the Inspector:
+- Added typed inline columns and rows, named autoplay, and a read-only view of sheet-owned grid and clips through the existing component registry. Panel tests cover input validation, undo and scene reload (`beinsiculous/insiculous_2d#67`).
+- Stop → Keep Edits replays paused animation edits against refreshed sheet data and reports an autoplay edit as dropped when its clip is missing.
 
 2026-12-02 — Accessible status errors and clipboard (beinsiculous/insiculous_2d#195):
 - Native status text can be copied from the status bar or Edit → Copy Status Message (Ctrl+Shift+C). A persistent `arboard` handle serves X11 copies, Wayland text support remains, and Copy/Copied/Copy failed feedback leaves the original error and source link intact.
 - The playground publishes the current status and pending errors through `playground_status_text`. The site announces each drained batch without duplicating ordinary save/load speech, keeps the last nonempty status copyable after expiry, and shows clipboard feedback beside the focus-preserving DOM button.
 - Playground bundle v8 carries the feature. Engine workspace tests, clippy, native feature/guide gates and wasm gate pass; site production checks and the browser clipboard round-trip pass. Claude and Codex reviews were adjudicated with Jesse: every finding accepted except the missing-web-half concern, rebutted by the companion site diff and its passing gate.
 - A second review round added unavailable-clipboard and Play-state guards, queued same-frame errors and pending-error copy text, failed-download recovery with cache-busting retries, direct mirror tests and enlarged-text reflow. Manual X11/Wayland verification is tracked separately as beinsiculous/insiculous_2d#276.
+
+2026-12-03 — Playground song-save recovery tests:
+- Reopen persisted MIDI and sidecar files through the editor's song document. At each write boundary the tests check the exact score, the retained map, and the external-change notice when their fingerprints disagree (`beinsiculous/insiculous_2d#237`).
+
+2026-12-03 — Stop waits for a paused session before asking about edits:
+- When the session song is waiting for the first click, the pause refusal leaves the running scene and its edits available. Retrying Stop after the song starts pauses the scene and opens the confirmation (`beinsiculous/insiculous_2d#186`).
+
+2026-12-03 — The playground Pong paddle stops at the court walls:
+- The bundled neon scene clamps to 220 pixels and its test drives the actual script to both wall faces. The arcade Tong's clamp already uses its own tong and court measurements (`beinsiculous/pong#2`).
+
+2026-12-03 — Conductor's native examples own their driver assets:
+- Moved the Conductor demo scene and the background example's trigger script beside their Rust drivers. The playground's Examples bundle carries its data-driven scenes and the shareable song and SoundFont (`beinsiculous/insiculous_2d#251`).
+
+2026-12-03 — Browser audio without JavaScript eval:
+- The first activation gesture opens CPAL's Web Audio device directly. The existing AudioContext constructor still reports unavailable output through the audio manager's error path.
+- The web bundle build rejects generated glue with a JavaScript eval import.
+
+2026-12-03 — Added the Phase J Steam release checklist for Insiculous Arcade. It records Valve's onboarding and review sequence, native package and paid asset checks, SteamPipe testing, and store deliverables.

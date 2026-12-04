@@ -175,6 +175,36 @@ fn pause_and_resume_are_refused_while_the_sessions_song_waits_for_the_first_clic
 }
 
 #[test]
+fn stop_with_paused_edits_waits_until_the_session_can_pause() {
+    let folder = tempfile::tempdir().expect("a temporary asset folder");
+    let mut harness = harness_with_a_saved_song(&folder);
+    harness.context(|editor, ctx| {
+        editor.handle_play_action(PlayControlAction::Play, ctx.world);
+        editor.drain_song_intents(ctx.audio, ctx.sources);
+        editor.start_armed_play(ctx.world);
+        assert!(editor.song_preview.session_song_waits());
+
+        // Seed an edit recorded during a pause while the song is still waiting.
+        let entity = ctx.world.spawn().id();
+        let edit = editor::commands::CreateEntityCommand::already_created(ctx.world, entity);
+        editor.command_history.push_already_executed(Box::new(edit));
+
+        assert!(!editor.handle_play_action(PlayControlAction::Stop, ctx.world));
+        assert!(!editor.stop_confirm.pending, "no dialog over the running game");
+        assert!(editor.editor.is_playing());
+        assert_eq!(editor.command_history.session_entry_count(), 1);
+        let status = editor.editor.status_bar.message().unwrap_or_default();
+        assert!(status.contains("waiting for the first click"), "{status}");
+
+        editor.apply_song_intents(ctx.audio, ctx.sources);
+        assert!(!editor.handle_play_action(PlayControlAction::Stop, ctx.world));
+        assert!(editor.stop_confirm.pending);
+        assert!(editor.editor.is_paused());
+        assert_eq!(editor.command_history.session_entry_count(), 1);
+    });
+}
+
+#[test]
 fn a_save_refused_for_the_songs_provenance_from_the_play_prompt_opens_its_author_field() {
     let folder = tempfile::tempdir().expect("a temporary asset folder");
     let mut editor = conductor_session(folder.path(), second_track_holds_the_notes());

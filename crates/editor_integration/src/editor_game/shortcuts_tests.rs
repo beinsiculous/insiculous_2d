@@ -40,6 +40,31 @@ fn test_held_arrow_merges_into_one_undo_entry_sealed_on_release() {
 }
 
 #[test]
+fn test_platform_repeat_reaches_the_editors_arrow_nudge() {
+    use engine_core::{test_support::GameHarness, GameConfig};
+    use input::InputEvent;
+    use winit::keyboard::KeyCode;
+
+    const FRAME: f32 = 1.0 / 60.0;
+
+    let mut harness = GameHarness::new(editor_game(), GameConfig::new("Editor nudge"));
+    harness.step(FRAME, &[]);
+    let entity = spawn_at(harness.world_mut(), Vec2::ZERO);
+    harness.game_mut().editor.selection.select(entity);
+
+    harness.step(FRAME, &[InputEvent::KeyPressed(KeyCode::ArrowRight)]);
+    harness.repeat_key_press(KeyCode::ArrowRight);
+    harness.step(FRAME, &[InputEvent::KeyReleased(KeyCode::ArrowRight)]);
+
+    assert_eq!(position(harness.world(), entity), Vec2::new(2.0, 0.0));
+    harness.context(|game, context| {
+        assert!(game.command_history.undo(context.world));
+        assert_eq!(position(context.world, entity), Vec2::ZERO);
+        assert!(!game.command_history.can_undo());
+    });
+}
+
+#[test]
 fn test_selection_roots_put_the_primary_first_and_skip_selected_children() {
     // Roots feed every multi-entity move: the primary anchors grid
     // snapping (so it must come first), and a selected child of a selected

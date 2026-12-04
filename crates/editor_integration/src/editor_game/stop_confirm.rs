@@ -30,8 +30,8 @@ pub(super) struct StopConfirm {
 
 impl<G: Game> EditorGame<G> {
     /// The one door to Stop. Returns `true` when the session actually
-    /// stopped this call (so the caller notifies the inner game); a parked
-    /// dialog returns `false` and the session stays Paused.
+    /// stopped this call (so the caller notifies the inner game). A pending
+    /// confirmation requires the session to be Paused.
     pub(super) fn request_stop(&mut self, world: &mut ecs::World) -> bool {
         if !self.editor.in_play_session() {
             return false;
@@ -48,7 +48,7 @@ impl<G: Game> EditorGame<G> {
         // A modal over a running simulation is wrong, and pausing makes
         // Cancel mean "stay Paused" whichever state Stop was pressed from.
         self.pause_for_dialog();
-        self.stop_confirm.pending = true;
+        self.stop_confirm.pending = self.editor.is_paused();
         false
     }
 

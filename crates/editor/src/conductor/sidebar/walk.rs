@@ -6,6 +6,7 @@ use ui::{FloatFieldOpts, Rect, UIContext, WidgetId};
 
 use crate::conductor::state::{ConductorState, ControlRequest};
 use crate::conductor::{ConductorAction, ConductorFocus};
+use crate::row_layout::ellipsize;
 use crate::theme::EditorTheme;
 
 /// One row of the sidebar.
@@ -16,6 +17,30 @@ const ROW_GAP: f32 = 2.0;
 const LABEL_WIDTH: f32 = 84.0;
 /// The sidebar's inner margin.
 const INSET: f32 = 6.0;
+
+/// Center a label within its button and expose any text lost to truncation on hover.
+pub(super) fn fitted_button(
+    ui: &mut UIContext,
+    id: impl Into<WidgetId>,
+    label: &str,
+    bounds: Rect,
+    enabled: bool,
+    tooltip: Option<&str>,
+) -> bool {
+    let available_width = bounds.width - 2.0 * INSET;
+    let mut fitted = ellipsize(label, available_width, |text| ui.measure_text(text).x);
+    if ui.measure_text(&fitted).x > available_width {
+        fitted.clear();
+    }
+    let clicked = ui.button_styled(id, &fitted, bounds, enabled);
+    match (fitted.as_str() != label, tooltip) {
+        (true, Some(detail)) => ui.tooltip(bounds, &format!("{label}\n{detail}")),
+        (true, None) => ui.tooltip(bounds, label),
+        (false, Some(detail)) => ui.tooltip(bounds, detail),
+        (false, None) => {}
+    }
+    clicked
+}
 
 pub(in crate::conductor) struct SidebarWalk<'a> {
     pub ui: &'a mut UIContext,
@@ -32,8 +57,6 @@ pub(in crate::conductor) struct SidebarWalk<'a> {
     reveal: bool,
     /// The cursor's control's top, from the scroll origin, once drawn.
     cursor_top: Option<f32>,
-    /// The row placed last, which [`SidebarWalk::tooltip`] explains.
-    last_row: Rect,
     /// The number field whose gesture was open when the walk began, or opened during it.
     field_gesture: Option<WidgetId>,
     /// Whether that field was drawn this frame focused or scrubbing; otherwise the walk's
@@ -79,7 +102,6 @@ impl<'a> SidebarWalk<'a> {
             read_only,
             reveal: state.reveal_control,
             cursor_top: None,
-            last_row: Rect::default(),
             field_gesture: state.field_gesture,
             gesture_live: false,
             actions: Vec::new(),
@@ -98,15 +120,7 @@ impl<'a> SidebarWalk<'a> {
     fn row(&mut self, height: f32) -> Rect {
         let row = Rect::new(self.area.x + INSET, self.y, (self.area.width - 2.0 * INSET).max(0.0), height);
         self.y += height + ROW_GAP;
-        self.last_row = row;
         row
-    }
-
-    /// Offer the last row's tooltip, while it is inside the sidebar.
-    pub fn tooltip(&mut self, text: &str) {
-        if self.inside(self.last_row) {
-            self.ui.tooltip(self.last_row, text);
-        }
     }
 
     /// Whether a row lies wholly inside the sidebar, where it may be clicked.
@@ -171,12 +185,20 @@ impl<'a> SidebarWalk<'a> {
     /// A button row; `true` when it was clicked, or when Enter acted on it (a disabled one
     /// included, so the caller can say why it is disabled).
     pub fn button(&mut self, id: WidgetId, label: &str, enabled: bool) -> bool {
+        self.button_with_tooltip(id, label, enabled, None)
+    }
+
+    pub fn button_with_tooltip(
+        &mut self,
+        id: WidgetId,
+        label: &str,
+        enabled: bool,
+        tooltip: Option<&str>,
+    ) -> bool {
         let row = self.row(ROW_HEIGHT);
         let (at_cursor, activated) = self.take_control(row);
-        let mut clicked = false;
-        if self.inside(row) {
-            clicked = self.ui.button_styled(id, label, row, enabled && !self.read_only);
-        }
+        let clicked = self.inside(row)
+            && fitted_button(self.ui, id, label, row, enabled && !self.read_only, tooltip);
         self.ring(row, at_cursor);
         if clicked {
             self.cursor = self.control - 1;

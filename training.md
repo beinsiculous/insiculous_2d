@@ -115,7 +115,7 @@ Insiculous 2D is a lightweight, modular game engine designed for creating 2D gam
   - `editor_demo.rs` - Editor wrapping the platformer (`--features editor`, shares `hello_world/platformer.rs`)
   - `behavior_demo.rs` - Scene-driven behaviors
   - `conductor_demo.rs` + `conductor_demo/{enemies,tests}.rs` - Two enemy kinds on one shared part of `assets/music/ai_demo.mid` (a sine-bank hummer, a sample pinger), cadences on one game clock, attacks minted only in the camera's view and the source ended on leaving it, D despawn / R respawn, Space game pause against P song pause, M/S bus mutes, `--stress spread|burst|saturate`; its asset base is `examples/assets/`, and its tests run under `cargo test` (`test = true`)
-  - `conductor_background.rs` - A MIDI fixture through `ctx.audio.play_song` (copied with its written sidecar into a temporary directory) — by default the *Napolitan Dance* cast fixture with keys 1–4 triggering two parts on two instruments through `ctx.audio.trigger`, Left Shift the melody through a script's `cmd.trigger` (`examples/assets/scripts/conductor_trigger.rhai`), key 5 the left hand on a sample instrument with `--sample`, M and S muting the music and sfx buses — with render-cost, drain-gap, trigger-counter, sample-voice and limiter log lines from `song_position` and `song_snapshot`
+  - `conductor_background.rs` - A MIDI fixture through `ctx.audio.play_song` (copied with its written sidecar into a temporary directory) — by default the *Napolitan Dance* cast fixture with keys 1–4 triggering two parts on two instruments through `ctx.audio.trigger`, Left Shift the melody through a script's `cmd.trigger` (`examples/conductor_background/conductor_trigger.rhai`), key 5 the left hand on a sample instrument with `--sample`, M and S muting the music and sfx buses — with render-cost, drain-gap, trigger-counter, sample-voice and limiter log lines from `song_position` and `song_snapshot`
   - Real games live in `../games/` (pong, breakout, space_invaders, snake, asteroids) — see `PROJECT_ROADMAP.md`
 - **A project's asset tree** — a game's, the examples', a bundled playground project's — follows `docs/PROJECT_LAYOUT.md`, which `scripts/check_project_layout.sh` enforces
 
@@ -213,6 +213,9 @@ let window = win_mgr.create(event_loop)?;
 **Files:** `game_loop_manager.rs`, `render_manager.rs`, `window_manager.rs`
 
 ### Simple Game API Pattern
+
+`Game::on_key_pressed` receives both the initial press and platform auto-repeat.
+Use `context.is_key_repeat()` to skip repeat events for actions such as toggles.
 The primary way to create games. Implement the `Game` trait:
 
 ```rust

@@ -124,7 +124,7 @@ impl UIContext {
         bounds: Rect,
     ) -> FloatInputResult {
         let id = id.into();
-        self.interaction.register_editable_field(id);
+        self.interaction.field_traversal.register(id, bounds);
         let result = self.interact(id, bounds, true);
         let was_focused = self.interaction.is_focused(id);
 

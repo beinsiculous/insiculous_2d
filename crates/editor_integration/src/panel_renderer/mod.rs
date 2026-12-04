@@ -434,11 +434,14 @@ pub(crate) mod conductor;
 mod console;
 mod drag_ghost;
 mod inspector;
+pub(crate) use inspector::inspector_field_region;
 mod settings;
 #[cfg(test)]
 mod scene_view_tests;
 #[cfg(test)]
 mod inspector_tests;
+#[cfg(test)]
+pub(crate) use inspector_tests::select_next_autoplay;
 #[cfg(test)]
 mod color_editor_tests;
 pub mod script_catalog;
