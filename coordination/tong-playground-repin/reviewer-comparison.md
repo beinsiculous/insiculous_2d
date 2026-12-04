@@ -26,6 +26,18 @@ real/false/policy are adjudicated dispositions after checking the code.
 | code batch 2 narrowed | Planner | 0 | 0 | 0 | 0 | during gates | Narrow design preserved fallback behavior. |
 | code batch 2 settlement | Claude | 4 | 1 | 0 | 3 | 165 s | “the new guard asserts a value it supplies itself” — fallback test moved to the real copied VFS. |
 | code batch 2 settlement | Planner | 0 | 0 | 0 | 0 | during gates | No production finding; test-only correction gated. |
+| code batch 3 | Claude | 2 | 2 | 0 | 0 | 77 s | “A second human player cannot control only their own tong” — led to explicit editable seat merging. |
+| code batch 3 | Codex | 2 | 1 | 0 | 1 | 94 s | “A serve can start after the winning point” — the winning-score guard closed the phase gap. |
+| code batch 3 | Planner | 0 | 0 | 0 | 0 | during gates | Read every non-test hunk and all new tests; no findings. |
+| code batch 3 fixes | Claude | 3 | 2 | 0 | 1 | 35 s | “Both jaw-isolation tests pass even when input leaks between seats” — reversed the test inputs so a leak closes the other jaw. |
+| code batch 3 fixes | Codex | 0 | 0 | 0 | 0 | 36 s | No actionable findings; seat isolation and the serve guard were judged sound. |
+| code batch 3 fixes | Planner | 0 | 0 | 0 | 0 | during gates | Eight-file accepted-fix delta clean. |
+| code batch 3 final | Claude | 2 | 2 | 0 | 0 | 49 s | “Space is pressed to serve at 7 and never released” — the edited-threshold refusal test needed a real second activation. |
+| code batch 3 final | Codex | 2 | 2 | 0 | 0 | 58 s | “Editing the threshold can launch a rally after the winning score” — winner declaration now resets the Ball after live edits. |
+| code batch 3 final | Planner | 1 | 1 | 0 | 0 | during gates | Corrected one reversed court-direction comment. |
+| code batch 3 settlement | Claude | 2 | 2 | 0 | 0 | 45 s | “the live-edit test never proves there was a launch to cancel” — added the two final velocity assertions. |
+| code batch 3 settlement | Codex | 0 | 0 | 0 | 0 | 44 s | No actionable findings; reset commands suppress same-phase velocity writes. |
+| code batch 3 settlement | Planner | 0 | 0 | 0 | 0 | during gates | Four-file settlement delta clean; two accepted assertions added after review. |
 
 The two partial timing/manifest rebuttals are recorded verbatim in the approved plan. No reviewer
 finding was silently dropped; the user chose full recovery and then separate Pong Classic.
