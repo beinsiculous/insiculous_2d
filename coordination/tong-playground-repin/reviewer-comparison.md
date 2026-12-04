@@ -14,6 +14,18 @@ real/false/policy are adjudicated dispositions after checking the code.
 | code batch 1 production | Codex | 0 | 0 | 0 | 0 | 70 s | No actionable findings; shape-only writes, ordering and phase timing matched the implementation. |
 | code batch 1 tests | Codex | 0 | 0 | 0 | 0 | 53 s | No actionable findings; static review supplemented by the planner's full green gates. |
 | code batch 1 | Planner | 0 | 0 | 0 | 0 | during gates | Read every production hunk and all new tests; no findings or fix hunks. |
+| code batch 2 | Claude | 10 | 9 | 0 | 1 | 286 s | “`boot_migration` can redirect to the slug already requested” — an unreadable source or Classic becomes an infinite reload. |
+| code batch 2 | Planner | 8 | 8 | 0 | 0 | during gates | Recovery rejects the fresh-Tong and recovery-copy states its picker metadata exposes; imported entry scenes can escape the project root. |
+| code batch 2 fixes | Claude | 7 | 3 | 0 | 4 | 397 s | “Classic and recovery copies open the bundle's scene” — the baseline pin changed old-URL behavior. |
+| code batch 2 fixes | Planner | 1 | 1 | 0 | 0 | during gates | Production comment named a future batch; no behavioral finding. |
+| code batch 2 review fixes | Claude | 3 | 3 | 0 | 0 | 152 s | “`copied_entry_scene` is not the old URL's boot rule” — direct children and extension casing differed. |
+| code batch 2 review fixes | Planner | 0 | 0 | 0 | 0 | during gates | Focused CAS, alias and entry-scene delta clean. |
+| code batch 2 closeout | Claude | 4 | 4 | 0 | 0 | 125 s | Import scene parsing needed the same direct-child rule without parsing sidecars. |
+| code batch 2 closeout | Planner | 0 | 0 | 0 | 0 | during gates | Nine-file closeout matched the accepted scope. |
+| code batch 2 narrowed | Claude | 3 | 3 | 0 | 0 | 134 s | “a nested entry scene now bypasses import scene validation” — resolved by reverting the broad schema. |
+| code batch 2 narrowed | Planner | 0 | 0 | 0 | 0 | during gates | Narrow design preserved fallback behavior. |
+| code batch 2 settlement | Claude | 4 | 1 | 0 | 3 | 165 s | “the new guard asserts a value it supplies itself” — fallback test moved to the real copied VFS. |
+| code batch 2 settlement | Planner | 0 | 0 | 0 | 0 | during gates | No production finding; test-only correction gated. |
 
 The two partial timing/manifest rebuttals are recorded verbatim in the approved plan. No reviewer
 finding was silently dropped; the user chose full recovery and then separate Pong Classic.

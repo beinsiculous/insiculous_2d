@@ -111,6 +111,11 @@ Gate: `cargo test -p engine_core`, then `cargo check --workspace`.
 
 ### Batch 2 — separate Classic migration and direct recovery (playground)
 
+**DONE — `c2cd63e`.** Gemini's two executor passes and Kimi's accepted cleanup hunks were reviewed
+by Claude and the planner across `review-4` through `review-9`; every finding has a recorded
+adjudication. All required gates pass on the committed tree. Batch 4 owns the paired page cutover
+and the large-asset browser measurement.
+
 **Pre-handoff corrections, re-verified after Batch 1.** The store entry is `crates/playground/src/store.rs`,
 not `store/mod.rs`. Use a sorted, structured `SourceStamp` of `(path, revision, deleted)` records instead
 of a hash fingerprint: every store mutation advances revisions, so this is an exact change detector with
@@ -127,8 +132,10 @@ tests, `docs/WEB_PLAYGROUND.md`, and the playground guide.
 - Add a repeatable build flag `--migration target=source=Title=fresh-slug` (with the existing build
   parser's exact escaping settled in the handoff). Generate `migrations.json`; validate that source
   is bundled, target is stored-only, fresh slug is bundled, and source assets are complete. Record
-  the source's actual entry scene and full sorted file list. No alias exists in intermediate/custom
-  bundles lacking the migration descriptor.
+  the source baseline's actual entry scene and full sorted file list. Copied manifests record the
+  merged project's sorted-first direct-child `.scene.ron`, with other RON scenes using the loader
+  fallback, preserving the old URL's boot behavior. No alias exists
+  in intermediate/custom bundles lacking the migration descriptor.
 - Add versioned local compatibility metadata to stored manifests: source slug, consumed/recovered
   fingerprints, suppression state and entry scene. Keep self-containment and entry scene portable;
   fingerprints/suppression are local and stripped from archives. Stored-only projects are always
@@ -210,10 +217,14 @@ Site work is confined to game/playground files:
 - add v9 and retain v8 for already-open pages; retire v6/v7 under the two-version rule;
 - update embed, preview, postbuild projects path and boot check to v9;
 - set `src/content/games/tong.md` to `playgroundProject: 'tong'`;
-- add the picker/recovery actions and pre-Wasm lock/migration routing described above;
+- add the picker/recovery actions and pre-Wasm lock/migration routing described above. The pairing is
+  a hard cutover gate: await `playground_archive_slug(bytes)` before its Web Lock, pass the status
+  target to `playground_recover_source(target)`, and await `playground_refresh_project_list()` before
+  presenting the picker so descriptor-only placeholder rows never reach the visitor;
 - extend real-browser coverage for fresh Tong despite source failures, migration, concurrent boots,
   changed-source recovery as a copy without archive limits, reset suppression, old archive import,
-  exact source immutability, lock routing and subsequent saves to current slugs only.
+  exact source immutability, lock routing and subsequent saves to current slugs only. Measure picker
+  refresh and recovery with a large (~40 MiB) source asset before declaring that path supported.
 
 Do not touch Fort Knight, keep, slab, MIDI Evil or devlog files.
 
