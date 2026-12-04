@@ -215,6 +215,37 @@ Gate: Tong rules tests, `cargo test -p playground`, project-layout and sprite-sy
 
 ### Batch 4 — playground v9 and site cutover (engine + insiculous_web)
 
+**Pre-handoff corrections, re-verified after Batch 3 (`d05b97f`).** The engine remains on `jesse`;
+the web checkout is also on `jesse` at `c1b4362`. The five version lines are
+`crates/playground/src/web_entry.rs:5-9` and its constants at `:32`/`:34`. `docs/WEB_PLAYGROUND.md`
+is 587 lines and must stay below 600 by replacing its stale v8 invocation/tree/version text rather
+than appending; `docs/WEB_MIGRATIONS.md:13-19` already has the correct v9/Tong/migration invocation.
+`src/content.config.ts:32` still says Tong's data slug is `pong` and must be corrected with the
+frontmatter. Tong's game `wasm: '/games/tong/v9/game.js'` and Rust-editor
+`editor: '/playground/pong/v8/game.js'` are independent and do not move in this batch.
+
+The real site version targets are `PlaygroundEmbed.astro:26`, `preview.astro:31`,
+`postbuild-check.mjs:53-54`, `boot-check.mjs:51,55`, the new `public/playground/v9/` bundle and its
+`bundle-versions.json` reservation. Keep `public/playground/v8/`, delete only v6/v7 directories and
+retain all fingerprint records. `tests/bundle-versions.test.mjs` uses v8 as fixture data and is not
+a mechanical version-bump target. Record the built bundle with `npm run bundles:record --
+playground/v9` rather than editing its digest by hand.
+
+The page currently declares `playground_archive_slug(bytes): string` (`playground-boot.ts:30`) and
+calls it synchronously (`playground-project-transitions.ts:238`); both must become the shipped
+Promise contract and the lock must be taken only after it resolves. The picker refresh is the
+synchronous `refreshProjectList` at `playground-project-transitions.ts:64`, called from
+`playground-embed.ts:134`; it must await `playground_refresh_project_list()` before rebuilding any
+option, with the structured `migration` fields from `projects.rs:134-146` and the status `target`
+passed to `playground_recover_source(target)`. Add the recovery action without changing the
+engine. The existing pre-Wasm requested-source lock and engine redirect already provide the
+settled lock sequence; prove it in the browser instead of adding a second routing system.
+
+Real-browser coverage must run inside `npm run verify`, using focused scripts/modules rather than
+growing `boot-check.mjs` past readability. Cover every Batch 4 scenario, including the ~40 MiB
+source-asset picker/recovery measurement, and report measured milliseconds. No site manual-only
+or engine-only substitute is accepted for the cutover gate.
+
 Engine: bump `ASSET_BASE`/`BUNDLE_VERSION` to v9, refresh version docs/invocation, document Classic
 as the preserved project and v9 as forward-fix-only for data, and append `coordination/PROGRESS.md`.
 
