@@ -290,17 +290,27 @@ opens in the code editor [`EXTERNAL_TOOLS.md`](EXTERNAL_TOOLS.md#set-up-vs-code-
 The runner is engine-owned (`ctx.scripts`) but stepped by whoever owns the physics step,
 because `early_update` must run before that step and `update` after it with the frame's
 drained collisions. The editor's `ProjectHost` does this for every data project — the
-playground included. A shipped game that wants scripts does the same in its own `update`:
+playground included. The Game Template follows the same rule for exported scenes. A
+scene without a `physics:` block runs both callbacks with no physics system and an
+empty collision list. Give the scene a physics block, even with zero gravity, when
+its scripts depend on contacts.
+
+Store the initialized physics system in an `Option<PhysicsSystem>` and step it only
+when the scene declares one:
 
 ```rust
 // once, when a session starts
 ctx.scripts.reset(ctx.world, ctx.assets.base_path());
 
 // every frame
-ctx.scripts.early_update(ctx.world, ctx.input, ctx.players, ctx.delta_time, Some(&mut physics));
-physics.update(ctx.world, ctx.delta_time);
-let collisions = physics.take_collision_events();
-ctx.scripts.update(ctx.world, ctx.input, ctx.players, ctx.delta_time, &collisions, Some(&mut physics));
+ctx.scripts.early_update(ctx.world, ctx.input, ctx.players, ctx.delta_time, physics.as_mut());
+let collisions = if let Some(physics) = physics.as_mut() {
+    physics.update(ctx.world, ctx.delta_time);
+    physics.take_collision_events()
+} else {
+    Vec::new()
+};
+ctx.scripts.update(ctx.world, ctx.input, ctx.players, ctx.delta_time, &collisions, physics.as_mut());
 ```
 
 A game that never steps the runner runs no scripts, silently; inside the editor the status bar
