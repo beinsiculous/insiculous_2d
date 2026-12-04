@@ -2,19 +2,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::directory::DirectoryStore;
 use super::memory::MemoryStore;
-use super::{ProjectStore, StoredFile, StoreError};
+use super::{
+    CreateOutcome, ProjectStore, SourceSnapshot, StoredFile, StoreError,
+};
 use crate::projects::{ProjectManifest, ProjectOrigin};
 
 static TEST_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 fn dummy_manifest(slug: &str) -> ProjectManifest {
-    ProjectManifest {
-        slug: slug.to_string(),
-        title: slug.to_uppercase(),
-        bundle_version: "v1".to_string(),
-        content_hash: "test_hash".to_string(),
-        origin: ProjectOrigin::Bundled,
-    }
+    ProjectManifest::new(slug, slug.to_uppercase(), "v1", "test_hash", ProjectOrigin::Bundled)
 }
 
 pub async fn run_store_contract_suite(store: &dyn ProjectStore) {
@@ -107,11 +103,98 @@ pub async fn run_store_contract_suite(store: &dyn ProjectStore) {
     assert_eq!(beta_still_present.len(), 1);
 
     // 7. sweep_orphans
-    store.sweep_orphans(&["bundled_slug".to_string()]).await.expect("sweep succeeds");
+    store.sweep_orphans(&["bundled_slug".to_string()], &[]).await.expect("sweep succeeds");
     let beta_kept = store.load_project("beta").await.expect("beta kept");
     assert_eq!(beta_kept.len(), 1);
 
     run_removal_contract(store).await;
+    run_snapshot_and_creation_contract(store).await;
+}
+
+/// A source snapshot is one strict read, and conditional creation writes the whole
+/// snapshot once and answers `AlreadyExists` without a change after that.
+async fn run_snapshot_and_creation_contract(store: &dyn ProjectStore) {
+    let manifest = dummy_manifest("omega");
+    let file = |path: &str, bytes: &[u8]| StoredFile {
+        project: "omega".to_string(),
+        path: path.to_string(),
+        bytes: bytes.to_vec(),
+        revision: 0,
+        bundle_version: "v1".to_string(),
+        deleted: false,
+    };
+
+    assert_eq!(
+        store.source_snapshot("omega").await.expect("an empty read"),
+        SourceSnapshot::default()
+    );
+
+    assert_eq!(
+        store
+            .create_project_if_absent(
+                vec![file("assets/b.rhai", b"b"), file("assets/a.png", b"a")],
+                manifest.clone(),
+            )
+            .await,
+        Ok(CreateOutcome::Created)
+    );
+    let created = store.source_snapshot("omega").await.expect("a snapshot");
+    assert_eq!(created.manifest.as_ref().map(|manifest| manifest.slug.as_str()), Some("omega"));
+    assert_eq!(
+        created.files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(),
+        ["assets/a.png", "assets/b.rhai"],
+        "the snapshot is sorted by path"
+    );
+    assert!(created.files.iter().all(|file| file.revision == 1), "a new project starts at revision 1");
+
+    assert_eq!(
+        store
+            .create_project_if_absent(vec![file("assets/c.png", b"c")], manifest.clone())
+            .await,
+        Ok(CreateOutcome::AlreadyExists),
+        "an existing manifest blocks the creation"
+    );
+    assert_eq!(store.source_snapshot("omega").await.expect("a snapshot"), created);
+
+    let mut renamed = created.manifest.clone().expect("a manifest");
+    renamed.title = "Omega Updated".to_string();
+    store
+        .update_manifest(created.manifest.clone().expect("the expected manifest"), renamed.clone())
+        .await
+        .expect("the manifest updates");
+    let after_update = store.source_snapshot("omega").await.expect("a snapshot");
+    assert_eq!(after_update.manifest, Some(renamed.clone()));
+    assert_eq!(after_update.files, created.files, "a manifest write touches no file record");
+
+    let current = after_update.manifest.clone().expect("the current manifest");
+    let mut concurrent = current.clone();
+    concurrent.title = "Concurrent Reset".to_string();
+    concurrent
+        .compatibility
+        .get_or_insert_with(Default::default)
+        .suppressed = true;
+    store
+        .update_manifest(current.clone(), concurrent.clone())
+        .await
+        .expect("the current writer commits");
+    let mut stale = renamed.clone();
+    stale.title = "Stale Recovery".to_string();
+    assert_eq!(
+        store.update_manifest(renamed, stale).await,
+        Err(StoreError::StaleManifest),
+        "a stale recovery cannot undo the concurrent reset"
+    );
+    assert_eq!(
+        store.source_snapshot("omega").await.unwrap().manifest,
+        Some(concurrent.clone())
+    );
+    store.remove_project("omega").await.expect("the concurrent removal");
+    assert_eq!(
+        store.update_manifest(current.clone(), current).await,
+        Err(StoreError::StaleManifest),
+        "an absent manifest cannot be resurrected"
+    );
+    assert_eq!(store.source_snapshot("omega").await.unwrap(), SourceSnapshot::default());
 }
 
 /// A removal is a tombstone one revision up that `load_project` still returns, so a
@@ -242,13 +325,7 @@ fn test_directory_store_first_put_upserts_manifest_and_sweep_orphans_keeps_files
 
         let store = DirectoryStore::new(temporary_directory.clone()).expect("directory store created");
 
-        let bundled_manifest = ProjectManifest {
-            slug: "starter".to_string(),
-            title: "Starter".to_string(),
-            bundle_version: "v1".to_string(),
-            content_hash: "hash123".to_string(),
-            origin: ProjectOrigin::Bundled,
-        };
+        let bundled_manifest = ProjectManifest::new("starter", "Starter", "v1", "hash123", ProjectOrigin::Bundled);
 
         let file = StoredFile {
             project: "starter".to_string(),
@@ -266,12 +343,160 @@ fn test_directory_store_first_put_upserts_manifest_and_sweep_orphans_keeps_files
         let starter_manifest = manifests.iter().find(|manifest| manifest.slug == "starter").expect("manifest exists");
         assert_eq!(starter_manifest.origin, ProjectOrigin::Saved);
 
-        store.sweep_orphans(&["starter".to_string()]).await.expect("sweep succeeds");
+        store.sweep_orphans(&["starter".to_string()], &[]).await.expect("sweep succeeds");
         let loaded = store.load_project("starter").await.expect("load succeeds");
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].bytes, b"demo");
 
         let _ = std::fs::remove_dir_all(&temporary_directory);
+    });
+}
+
+#[test]
+fn a_failed_conditional_create_leaves_no_partial_snapshot() {
+    pollster::block_on(async {
+        let store = MemoryStore::new();
+        let manifest = dummy_manifest("omega");
+        let files = vec![
+            StoredFile {
+                project: "omega".to_string(),
+                path: "assets/a.png".to_string(),
+                bytes: b"a".to_vec(),
+                revision: 0,
+                bundle_version: "v1".to_string(),
+                deleted: false,
+            },
+            StoredFile {
+                project: "omega".to_string(),
+                path: "assets/b.png".to_string(),
+                bytes: b"b".to_vec(),
+                revision: 0,
+                bundle_version: "v1".to_string(),
+                deleted: false,
+            },
+        ];
+
+        store.fail_after(0);
+        assert!(matches!(
+            store.create_project_if_absent(files.clone(), manifest.clone()).await,
+            Err(StoreError::Backend(_))
+        ));
+        store.clear_read_faults();
+        assert_eq!(
+            store.source_snapshot("omega").await.expect("a read"),
+            SourceSnapshot::default(),
+            "the failed creation wrote neither a file nor the manifest"
+        );
+
+        assert_eq!(
+            store.create_project_if_absent(files, manifest).await,
+            Ok(CreateOutcome::Created)
+        );
+        assert_eq!(store.load_project("omega").await.expect("a read").len(), 2);
+    });
+}
+
+#[test]
+fn a_source_snapshot_refuses_an_undecodable_record_rather_than_returning_part_of_it() {
+    pollster::block_on(async {
+        let store = MemoryStore::new();
+        let manifest = dummy_manifest("omega");
+        store
+            .put(
+                StoredFile {
+                    project: "omega".to_string(),
+                    path: "assets/a.png".to_string(),
+                    bytes: b"a".to_vec(),
+                    revision: 0,
+                    bundle_version: "v1".to_string(),
+                    deleted: false,
+                },
+                0,
+                &manifest,
+            )
+            .await
+            .expect("a record");
+        store.mark_file_undecodable("omega", "assets/a.png");
+        assert!(matches!(
+            store.source_snapshot("omega").await,
+            Err(StoreError::Backend(_))
+        ));
+        store.clear_read_faults();
+        assert!(store.source_snapshot("omega").await.is_ok(), "clearing the fault shows the record untouched");
+    });
+}
+
+#[test]
+fn test_memory_sweep_protects_migration_slugs_and_recovery_prefixes() {
+    pollster::block_on(async {
+        let store = MemoryStore::new();
+        let manifest = dummy_manifest("source");
+        let orphan = |slug: &str| StoredFile {
+            project: slug.to_string(),
+            path: "assets/scenes/main.scene.ron".to_string(),
+            bytes: b"x".to_vec(),
+            revision: 0,
+            bundle_version: "v1".to_string(),
+            deleted: false,
+        };
+        for slug in ["source", "classic", "source-recovered-7", "orphan"] {
+            store.put(orphan(slug), 0, &manifest).await.expect("saved");
+            store.lose_manifest(slug);
+        }
+
+        store
+            .sweep_orphans(
+                &["source".to_string(), "classic".to_string()],
+                &["source-recovered".to_string()],
+            )
+            .await
+            .expect("swept");
+
+        for slug in ["source", "classic", "source-recovered-7"] {
+            assert_eq!(store.load_project(slug).await.expect("a read").len(), 1, "{slug} is protected");
+        }
+        assert!(
+            store.load_project("orphan").await.expect("a read").is_empty(),
+            "an unprotected manifest-less project is still swept"
+        );
+    });
+}
+
+#[test]
+fn test_directory_sweep_protects_migration_slugs_and_recovery_prefixes() {
+    pollster::block_on(async {
+        let unique_id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let temporary_directory = std::env::temp_dir()
+            .join(format!("insiculous_sweep_protection_{}_{}", std::process::id(), unique_id));
+        let _ = std::fs::remove_dir_all(&temporary_directory);
+        let store = DirectoryStore::new(temporary_directory.clone()).expect("directory store");
+        let manifest = dummy_manifest("source");
+        let orphan = |slug: &str| StoredFile {
+            project: slug.to_string(),
+            path: "assets/scenes/main.scene.ron".to_string(),
+            bytes: b"x".to_vec(),
+            revision: 0,
+            bundle_version: "v1".to_string(),
+            deleted: false,
+        };
+        for slug in ["source", "classic", "source-recovered-7", "orphan"] {
+            store.put(orphan(slug), 0, &manifest).await.expect("saved");
+            std::fs::remove_file(store.manifest_path(slug)).expect("the manifest is lost");
+        }
+
+        store
+            .sweep_orphans(
+                &["source".to_string(), "classic".to_string()],
+                &["source-recovered".to_string()],
+            )
+            .await
+            .expect("swept");
+
+        for slug in ["source", "classic", "source-recovered-7"] {
+            assert_eq!(store.load_project(slug).await.expect("a read").len(), 1, "{slug} is protected");
+        }
+        assert!(store.load_project("orphan").await.expect("a read").is_empty());
+        let _ = std::fs::remove_dir_all(temporary_directory);
     });
 }
 

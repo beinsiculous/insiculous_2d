@@ -157,7 +157,7 @@ impl Chains {
                     "another tab saved {path} after you loaded it; reloading discards THIS tab's version — export first to keep it"
                 ));
             }
-            Err(StoreError::Unavailable) | Err(StoreError::Backend(_)) => {
+            Err(StoreError::Unavailable | StoreError::StaleManifest) | Err(StoreError::Backend(_)) => {
                 head.status = HeadStatus::Stranded;
                 set_dom_banner("not saved to this browser — export your project");
             }

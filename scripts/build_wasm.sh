@@ -14,7 +14,7 @@
 # Bundles check pinned sprites against deion_assets before compilation and after
 # copying them. Local builds can run without that private clone. Site sync requires it.
 #
-# Usage: scripts/build_wasm.sh <crate_dir> <slug> [--kind games|playground|editor] [--project <slug>=<title>=<dir>]... [--version vN] [--serve] [--sync <site_public_dir>]
+# Usage: scripts/build_wasm.sh <crate_dir> <slug> [--kind games|playground|editor] [--project <slug>=<title>=<dir>]... [--migration <target>=<source>=<title>=<fresh>]... [--version vN] [--serve] [--sync <site_public_dir>]
 #   crate_dir  path to the crate (e.g. ../games/pong or crates/playground)
 #   slug       the site slug — for a game it names the output dir
 #              dist/games/<slug>/<version>/ or dist/playground/<slug>/<version>/;
@@ -25,6 +25,11 @@
 #              (relative to the caller's cwd) is copied to
 #              assets/projects/<slug>/assets/ and listed in assets/projects.json
 #              with a content hash. At least one is required.
+#   --migration playground only, repeatable: <target>=<source>=<title>=<fresh>.
+#              `target` is a stored-only project, `source` and `fresh` must be
+#              declared --project entries. Every descriptor is validated before
+#              compilation; the bundle carries assets/migrations.json listing the
+#              source's sorted-first entry scene and complete sorted file list.
 #   --version  bundle version dir, default v1. The version is a FOUR-place
 #              contract for a game (its src/web_entry.rs ASSET_BASE, this
 #              script's output dir, the site's <slug>.md wasm: path, the
@@ -82,11 +87,13 @@ SYNC_DIR=""
 SYNC_FORCE=""
 VERSION="v1"
 PROJECT_DEFINITIONS=()
+MIGRATION_DEFINITIONS=()
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --kind)    BUILD_KIND="${2:?--kind needs games, playground or editor}"; shift 2 ;;
         --project) PROJECT_DEFINITIONS+=("${2:?--project needs <slug>=<title>=<dir>}"); shift 2 ;;
+        --migration) MIGRATION_DEFINITIONS+=("${2:?--migration needs <target>=<source>=<title>=<fresh>}"); shift 2 ;;
         --serve)   SERVE="--serve"; shift ;;
         --sync)    SYNC_DIR="${2:?--sync needs a site public dir}"; shift 2 ;;
         --force)   SYNC_FORCE="--force"; shift ;;
@@ -108,10 +115,29 @@ if [[ "$BUILD_KIND" == "editor" && ${#PROJECT_DEFINITIONS[@]} -gt 0 ]]; then
     echo "ERROR: --kind editor takes no --project: the game's own assets are the bundle." >&2
     exit 2
 fi
+if [[ "$BUILD_KIND" != "playground" && ${#MIGRATION_DEFINITIONS[@]} -gt 0 ]]; then
+    echo "ERROR: --migration is playground only." >&2
+    exit 2
+fi
 if [[ "$BUILD_KIND" == "playground" && ${#PROJECT_DEFINITIONS[@]} -eq 0 ]]; then
     echo "ERROR: --kind playground needs at least one --project <slug>=<title>=<dir>." >&2
     echo "       A deployed bundle with no projects cannot be fixed without a version bump and a redeploy, so the build refuses early." >&2
     exit 2
+fi
+
+# Every descriptor is validated before compilation and copying, so a refused migration
+# costs nothing. The helper re-reads the staged bundle for the real output.
+MIGRATION_HELPER="$(dirname "${BASH_SOURCE[0]}")/build_migrations.py"
+if [[ ${#MIGRATION_DEFINITIONS[@]} -gt 0 ]]; then
+    project_arguments=()
+    for project_definition in "${PROJECT_DEFINITIONS[@]}"; do
+        project_arguments+=(--project "$project_definition")
+    done
+    migration_arguments=()
+    for migration_definition in "${MIGRATION_DEFINITIONS[@]}"; do
+        migration_arguments+=(--migration "$migration_definition")
+    done
+    python3 "$MIGRATION_HELPER" --check "${project_arguments[@]}" "${migration_arguments[@]}"
 fi
 
 # A source build outside the working set can use the shipped copies. A site
@@ -354,6 +380,10 @@ else
     if [[ -d "$GAME_DIR/assets" ]]; then
         cp -r "$GAME_DIR/assets/." "$OUT_DIR/assets/"
     fi
+fi
+
+if [[ ${#MIGRATION_DEFINITIONS[@]} -gt 0 ]]; then
+    python3 "$MIGRATION_HELPER" --assets-dir "$OUT_DIR/assets" "${migration_arguments[@]}"
 fi
 
 # Cargo may run long enough for the source sprites to change. Check the copies

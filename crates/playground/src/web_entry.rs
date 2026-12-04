@@ -20,6 +20,7 @@ use engine_core::prelude::{GameConfig, SceneLoader};
 use engine_core::web::{init_web_logging, preload_assets, query_param, set_boot_status};
 use wasm_bindgen::prelude::*;
 
+use crate::migration::{Baseline, MigrationDescriptor, MigrationState};
 use crate::persist::{drive_started_operations, install_listeners, set_active_chains, set_dom_banner, with_active_chains, Chains};
 use crate::projects::{project_asset_base, project_root, ProjectManifest, ProjectOrigin};
 use crate::store::boot;
@@ -40,6 +41,8 @@ thread_local! {
     static HISTORY_DIRTY_FLAG: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
     static ACTIVE_MANIFEST: RefCell<Option<ProjectManifest>> = const { RefCell::new(None) };
     static STORAGE_PERSISTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static MIGRATIONS: RefCell<Vec<MigrationDescriptor>> = const { RefCell::new(Vec::new()) };
+    static MIGRATION_STATES: RefCell<Vec<MigrationState>> = const { RefCell::new(Vec::new()) };
 }
 
 pub fn active_store() -> Option<Arc<dyn ProjectStore>> {
@@ -56,6 +59,32 @@ pub fn bundled_manifests() -> Vec<ProjectManifest> {
 
 pub fn stored_manifests() -> Vec<ProjectManifest> {
     STORED_MANIFESTS.with(|manifests_cell| manifests_cell.borrow().clone())
+}
+
+/// The migrations the bundle was built with; empty for a bundle built without the flag.
+pub fn migrations() -> Vec<MigrationDescriptor> {
+    MIGRATIONS.with(|migrations_cell| migrations_cell.borrow().clone())
+}
+
+/// Each migration relationship's latest state, for the project picker.
+pub fn migration_states() -> Vec<MigrationState> {
+    MIGRATION_STATES.with(|states_cell| states_cell.borrow().clone())
+}
+
+/// Replace the picker's states with a fresh read (`playground_refresh_project_list`).
+pub fn set_migration_states(states: Vec<MigrationState>) {
+    MIGRATION_STATES.with(|states_cell| *states_cell.borrow_mut() = states);
+}
+
+/// Navigate to `slug`, replacing only the `project` query parameter so a hand-off's
+/// `move=1` and every unrelated parameter survive.
+fn redirect_to_project(slug: &str) {
+    if let Some(window) = web_sys::window() {
+        let search = window.location().search().unwrap_or_default();
+        let query = search.strip_prefix('?').unwrap_or(&search);
+        let updated = crate::projects::with_project_parameter(query, slug);
+        let _ = window.location().set_search(&format!("?{updated}"));
+    }
 }
 
 /// Whether the store this page chose keeps edits past the page: false before the boot
@@ -123,34 +152,62 @@ async fn run_playground() -> Result<(), String> {
             Ok(manifests) => manifests,
             Err(error) => {
                 log::warn!("failed to parse {projects_json_path}: {error}; falling back to default manifest");
-                vec![ProjectManifest {
-                    slug: "examples".to_string(),
-                    title: "Examples".to_string(),
-                    bundle_version: BUNDLE_VERSION.to_string(),
-                    content_hash: String::new(),
-                    origin: ProjectOrigin::Bundled,
-                }]
+                vec![ProjectManifest::new("examples", "Examples", BUNDLE_VERSION, "", ProjectOrigin::Bundled)]
             }
         },
         Err(error) => {
             log::warn!("failed to read {projects_json_path}: {error}; falling back to default manifest");
-            vec![ProjectManifest {
-                slug: "examples".to_string(),
-                title: "Examples".to_string(),
-                bundle_version: BUNDLE_VERSION.to_string(),
-                content_hash: String::new(),
-                origin: ProjectOrigin::Bundled,
-            }]
+            vec![ProjectManifest::new("examples", "Examples", BUNDLE_VERSION, "", ProjectOrigin::Bundled)]
         }
     };
     BUNDLED_MANIFESTS.with(|manifests_cell| *manifests_cell.borrow_mut() = bundled_manifests_list.clone());
 
-    let opened = match boot::plan_boot(store.as_ref(), &bundled_manifests_list, query_param("project").as_deref()).await? {
-        boot::BootPlan::Open(opened) => opened,
-        boot::BootPlan::Redirect(first_bundled_slug) => {
-            if let Some(window) = web_sys::window() {
-                let _ = window.location().set_search(&format!("?project={first_bundled_slug}"));
+    // A malformed generated file leaves fresh projects usable: the boot proceeds with no
+    // compatibility relationship, and only an old source URL is then opened as itself.
+    let migration_descriptors = match crate::migration::load_descriptors(ASSET_BASE, common::vfs::read) {
+        Ok(descriptors) => {
+            if let Err(error) =
+                crate::migration::validate_descriptors(&descriptors, &bundled_manifests_list)
+            {
+                log::warn!("the bundled migrations are refused: {error}");
+                Vec::new()
+            } else {
+                descriptors
             }
+        }
+        Err(error) => {
+            log::warn!("{error}; opening projects without migration");
+            Vec::new()
+        }
+    };
+    MIGRATIONS.with(|migrations_cell| *migrations_cell.borrow_mut() = migration_descriptors.clone());
+    // The initial listing is descriptor-only: no store or baseline read. The explicit picker
+    // refresh replaces these placeholders with real states.
+    MIGRATION_STATES.with(|states_cell| {
+        *states_cell.borrow_mut() = crate::migration::placeholder_states(&migration_descriptors)
+    });
+
+    let baseline_reader = |source_slug: &str, path: &str| -> Option<Vec<u8>> {
+        common::vfs::read(&PathBuf::from(format!(
+            "{ASSET_BASE}/projects/{source_slug}/{path}"
+        )))
+        .ok()
+    };
+    let baseline = Baseline::new(&baseline_reader);
+
+    let opened = match boot::plan_boot(
+        store.as_ref(),
+        &bundled_manifests_list,
+        query_param("project").as_deref(),
+        &migration_descriptors,
+        &baseline,
+        BUNDLE_VERSION,
+    )
+    .await?
+    {
+        boot::BootPlan::Open(opened) => *opened,
+        boot::BootPlan::Redirect(first_bundled_slug) => {
+            redirect_to_project(&first_bundled_slug);
             return Ok(());
         }
     };
@@ -160,13 +217,7 @@ async fn run_playground() -> Result<(), String> {
     let manifest = opened
         .stored_manifest
         .or_else(|| bundled_manifests_list.iter().find(|manifest| manifest.slug == project_slug).cloned())
-        .unwrap_or_else(|| ProjectManifest {
-            slug: project_slug.clone(),
-            title: project_slug.clone(),
-            bundle_version: BUNDLE_VERSION.to_string(),
-            content_hash: String::new(),
-            origin: ProjectOrigin::Saved,
-        });
+        .unwrap_or_else(|| ProjectManifest::new(project_slug.clone(), project_slug.clone(), BUNDLE_VERSION, "", ProjectOrigin::Saved));
 
     ACTIVE_MANIFEST.with(|manifest_cell| *manifest_cell.borrow_mut() = Some(manifest.clone()));
 
@@ -175,25 +226,32 @@ async fn run_playground() -> Result<(), String> {
     let asset_base_string = project_asset_base(&root_string);
 
     let stored_files_for_chains = opened.stored_files;
-    // Before the records are laid down, so a stored file at an old key replaces its alias.
-    crate::legacy_paths::lay_aliases(
-        &root_string,
-        &crate::legacy_paths::selected_aliases(&project_slug, &stored_files_for_chains),
+    // A stored-only project is self-contained whatever its manifest says, so its bundled
+    // root (when a slug happens to collide) comes out before its snapshot goes in. The
+    // aliases go first, so a stored file at an old key replaces its alias, and the records
+    // last, a tombstone unseating the bundled copy the preload put here. The observers are
+    // not installed yet, so nothing laid here is queued.
+    let is_bundled = bundled_manifests_list
+        .iter()
+        .any(|bundled_manifest| bundled_manifest.slug == project_slug);
+    // An imported archive is a whole project even when it kept a bundled slug; a stored-only
+    // slug is self-contained whether or not its manifest says so (a v8 writer may have
+    // dropped the field). Only an ordinary bundled project's saved edits are an overlay.
+    let stored_only = crate::migration::lays_whole_project(is_bundled, manifest.self_contained);
+    crate::migration::lay_project(
+        &crate::migration::ProjectLaydown {
+            root: &root_string,
+            stored_only,
+            aliases: &crate::legacy_paths::selected_aliases(&project_slug, &stored_files_for_chains),
+            records: &stored_files_for_chains,
+        },
         common::vfs::read,
         common::vfs::exists,
+        |vfs_path| {
+            let _ = common::vfs::remove_prefix(std::path::Path::new(vfs_path));
+        },
         common::vfs::insert,
     );
-    for file in &stored_files_for_chains {
-        let vfs_path = format!("{root_string}/{}", file.path);
-        if file.deleted {
-            // A tombstone keeps a removed file's revision for the chains and no bytes,
-            // and unseats the bundled copy the preload put here; the observers are not
-            // installed yet, so nothing is queued.
-            let _ = common::vfs::remove_prefix(std::path::Path::new(&vfs_path));
-        } else {
-            common::vfs::insert(vfs_path, file.bytes.clone());
-        }
-    }
 
     let dirty_atomic = Arc::new(AtomicBool::new(false));
     let history_dirty_atomic = Arc::new(AtomicBool::new(false));
@@ -206,7 +264,7 @@ async fn run_playground() -> Result<(), String> {
         project_slug.clone(),
         root_string.clone(),
         BUNDLE_VERSION.to_string(),
-        manifest,
+        manifest.clone(),
         store,
         Some(pending_atomic.clone()),
     );
@@ -272,7 +330,12 @@ async fn run_playground() -> Result<(), String> {
     }
 
     let scenes_directory = root_path.join("assets").join("scenes");
-    let initial_scene = SceneLoader::first_scene_in(&scenes_directory);
+    let initial_scene = crate::migration::choose_entry_scene(
+        &root_path,
+        manifest.entry_scene.as_deref(),
+        common::vfs::exists,
+        || SceneLoader::first_scene_in(&scenes_directory),
+    );
 
     let editor_options = EditorRunOptions {
         api_rx: Some(request_receiver),

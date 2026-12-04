@@ -8,7 +8,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::projects::{ProjectManifest, ProjectOrigin};
-use crate::store::{replacement_revision, Fut, ManifestList, ProjectStore, StoredFile, StoreError};
+use crate::store::{
+    replacement_revision, sweep_protects, CreateOutcome, Fut, ManifestList, ProjectStore,
+    SourceSnapshot, StoredFile, StoreError,
+};
 
 /// Filesystem-backed project store rooted at `root`.
 #[derive(Clone)]
@@ -36,6 +39,18 @@ impl DirectoryStore {
         let sanitized = relative_path.replace('/', "__");
         self.project_directory(slug).join("files").join(format!("{sanitized}.json"))
     }
+}
+
+/// A project's manifest, or `None` when it has no record; a record that will not read or
+/// decode is an `Err`, never an absent manifest.
+fn read_manifest(manifest_path: &Path) -> Result<Option<ProjectManifest>, StoreError> {
+    if !manifest_path.exists() {
+        return Ok(None);
+    }
+    let content = fs::read_to_string(manifest_path).map_err(|error| StoreError::Backend(error.to_string()))?;
+    serde_json::from_str(&content)
+        .map(Some)
+        .map_err(|error| StoreError::Backend(format!("{}: {error}", manifest_path.display())))
 }
 
 /// The record stored at `file_path`, tombstone or not, or `None` when nothing is.
@@ -242,6 +257,94 @@ impl ProjectStore for DirectoryStore {
         })
     }
 
+    fn source_snapshot(&self, slug: &str) -> Fut<Result<SourceSnapshot, StoreError>> {
+        let project_directory = self.project_directory(slug);
+        let manifest_path = self.manifest_path(slug);
+        let files_directory = project_directory.join("files");
+        Box::pin(async move {
+            if !project_directory.exists() {
+                return Ok(SourceSnapshot::default());
+            }
+            let _lock = ProjectLock::acquire(&project_directory)?;
+            let manifest = read_manifest(&manifest_path)?;
+            let files = read_records(&files_directory)?;
+            Ok(SourceSnapshot { manifest, files })
+        })
+    }
+
+    fn create_project_if_absent(
+        &self,
+        files: Vec<StoredFile>,
+        manifest: ProjectManifest,
+    ) -> Fut<Result<CreateOutcome, StoreError>> {
+        let project_directory = self.project_directory(&manifest.slug);
+        let files_directory = project_directory.join("files");
+        let files_new_directory = project_directory.join("files.new");
+        let manifest_path = self.manifest_path(&manifest.slug);
+        let manifest_new_path = project_directory.join("manifest.json.new");
+        Box::pin(async move {
+            fs::create_dir_all(&project_directory).map_err(|error| StoreError::Backend(error.to_string()))?;
+            let _lock = ProjectLock::acquire(&project_directory)?;
+            let destination_exists = manifest_path.exists() || !read_records(&files_directory)?.is_empty();
+            if destination_exists {
+                return Ok(CreateOutcome::AlreadyExists);
+            }
+
+            if files_new_directory.exists() {
+                fs::remove_dir_all(&files_new_directory).map_err(|error| StoreError::Backend(error.to_string()))?;
+            }
+            if manifest_new_path.exists() {
+                fs::remove_file(&manifest_new_path).map_err(|error| StoreError::Backend(error.to_string()))?;
+            }
+            fs::create_dir_all(&files_new_directory).map_err(|error| StoreError::Backend(error.to_string()))?;
+            for mut file in files {
+                file.project = manifest.slug.clone();
+                file.revision = 1;
+                let sanitized = file.path.replace('/', "__");
+                let json_content = serde_json::to_string_pretty(&file)
+                    .map_err(|error| StoreError::Backend(error.to_string()))?;
+                fs::write(files_new_directory.join(format!("{sanitized}.json")), json_content)
+                    .map_err(|error| StoreError::Backend(error.to_string()))?;
+            }
+            let manifest_json = serde_json::to_string_pretty(&manifest)
+                .map_err(|error| StoreError::Backend(error.to_string()))?;
+            fs::write(&manifest_new_path, manifest_json)
+                .map_err(|error| StoreError::Backend(error.to_string()))?;
+
+            if files_directory.exists() {
+                fs::remove_dir_all(&files_directory).map_err(|error| StoreError::Backend(error.to_string()))?;
+            }
+            fs::rename(&files_new_directory, &files_directory)
+                .map_err(|error| StoreError::Backend(error.to_string()))?;
+            fs::rename(&manifest_new_path, &manifest_path)
+                .map_err(|error| StoreError::Backend(error.to_string()))?;
+            Ok(CreateOutcome::Created)
+        })
+    }
+
+    fn update_manifest(
+        &self,
+        expected: ProjectManifest,
+        manifest: ProjectManifest,
+    ) -> Fut<Result<(), StoreError>> {
+        let project_directory = self.project_directory(&manifest.slug);
+        let manifest_path = self.manifest_path(&manifest.slug);
+        let manifest_new_path = project_directory.join("manifest.json.new");
+        Box::pin(async move {
+            fs::create_dir_all(&project_directory).map_err(|error| StoreError::Backend(error.to_string()))?;
+            let _lock = ProjectLock::acquire(&project_directory)?;
+            if read_manifest(&manifest_path)? != Some(expected) {
+                return Err(StoreError::StaleManifest);
+            }
+            let manifest_json = serde_json::to_string_pretty(&manifest)
+                .map_err(|error| StoreError::Backend(error.to_string()))?;
+            fs::write(&manifest_new_path, manifest_json)
+                .map_err(|error| StoreError::Backend(error.to_string()))?;
+            fs::rename(&manifest_new_path, &manifest_path)
+                .map_err(|error| StoreError::Backend(error.to_string()))
+        })
+    }
+
     fn manifests(&self) -> Fut<Result<ManifestList, StoreError>> {
         let root = self.root.clone();
         Box::pin(async move {
@@ -270,9 +373,14 @@ impl ProjectStore for DirectoryStore {
         })
     }
 
-    fn sweep_orphans(&self, known: &[String]) -> Fut<Result<(), StoreError>> {
+    fn sweep_orphans(
+        &self,
+        known: &[String],
+        protected_prefixes: &[String],
+    ) -> Fut<Result<(), StoreError>> {
         let root = self.root.clone();
         let known = known.to_vec();
+        let protected_prefixes = protected_prefixes.to_vec();
         Box::pin(async move {
             let read_directory = fs::read_dir(&root).map_err(|error| StoreError::Backend(error.to_string()))?;
             for entry in read_directory {
@@ -285,7 +393,9 @@ impl ProjectStore for DirectoryStore {
                 if path.is_dir() {
                     let slug = directory_name;
                     let manifest_file = path.join("manifest.json");
-                    if !manifest_file.exists() && !known.contains(&slug) {
+                    if !manifest_file.exists()
+                        && !sweep_protects(&slug, &known, &protected_prefixes)
+                    {
                         fs::remove_dir_all(&path).map_err(|error| StoreError::Backend(error.to_string()))?;
                     }
                 }

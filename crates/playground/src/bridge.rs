@@ -3,6 +3,12 @@
 //! Provides the Stage D JavaScript command and file interface for the web editor.
 
 pub(crate) mod files;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod import;
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) mod project_ops;
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) mod recovery;
 pub(crate) mod window;
 
 use std::cell::RefCell;
@@ -115,6 +121,28 @@ pub fn can_dispatch(line: &str, sender: &SyncSender<String>) -> bool {
 /// Pure helper: compute combined dirtiness.
 pub fn dirty_or(dirty_flag: bool, persist_pending: bool) -> bool {
     dirty_flag || persist_pending
+}
+
+/// Restore the write epoch after a successful drain whose operation failed, so the active
+/// project keeps saving; then drive any operation the restore issued. Success never calls
+/// this: the page navigates, and the reload builds fresh chains.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn restore_after_drain_failure() {
+    crate::persist::with_active_chains(|chains| chains.restore_epoch());
+    crate::persist::drive_started_operations();
+}
+
+/// Run a fallible post-drain operation and restore the epoch only when it fails. An error
+/// must leave the active project writable; a success keeps the drain for the navigation.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn restore_on_error<T>(
+    result: Result<T, String>,
+    restore: impl FnOnce(),
+) -> Result<T, String> {
+    if result.is_err() {
+        restore();
+    }
+    result
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -274,7 +302,8 @@ pub fn playground_list_files() -> Result<Vec<String>, JsValue> {
 pub fn playground_list_projects() -> JsValue {
     let bundled = crate::web_entry::bundled_manifests();
     let stored = crate::web_entry::stored_manifests();
-    let entries = crate::projects::list_projects(&bundled, &stored);
+    let states = crate::web_entry::migration_states();
+    let entries = crate::migration::list_projects_with_migrations(&bundled, &stored, &states);
     to_javascript_value(&entries)
 }
 
@@ -295,22 +324,6 @@ pub fn playground_open_project(slug: String) -> js_sys::Promise {
         Ok(JsValue::TRUE)
     })
 }
-
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen]
-pub fn playground_reset_project(slug: String) -> js_sys::Promise {
-    wasm_bindgen_futures::future_to_promise(async move {
-        if !crate::projects::validate_slug(&slug) {
-            return Err(JsValue::from_str(&format!("invalid project slug: {slug}")));
-        }
-        crate::persist::drain_then_epoch().await.map_err(|error| JsValue::from_str(&error))?;
-        if let Some(store) = crate::web_entry::active_store() {
-            store.remove_project(&slug).await.map_err(|error| JsValue::from_str(&error.to_string()))?;
-        }
-        Ok(JsValue::TRUE)
-    })
-}
-
 
 /// How long a caller waits for the editor's next frame before giving up.
 #[cfg(target_arch = "wasm32")]
@@ -467,28 +480,33 @@ pub fn playground_export_zip() -> js_sys::Promise {
     })
 }
 
+/// The page's lazy project listing: read every migration relationship only when the picker
+/// is opened, stash it, and return the structured entries. A fresh or unrelated boot never
+/// pays for this.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
-pub fn playground_import_zip(bytes: Vec<u8>) -> js_sys::Promise {
+pub fn playground_refresh_project_list() -> js_sys::Promise {
     wasm_bindgen_futures::future_to_promise(async move {
-        let (manifest, files) = crate::archive::import_project(&bytes, crate::web_entry::BUNDLE_VERSION)
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
-
         let store = crate::web_entry::active_store()
             .ok_or_else(|| JsValue::from_str("no active project store"))?;
-
-        crate::persist::drain_then_epoch()
-            .await
-            .map_err(|error| JsValue::from_str(&error))?;
-
-        let slug = manifest.slug.clone();
-        if let Err(store_error) = store.replace_project(&slug, files, manifest).await {
-                        crate::persist::with_active_chains(|chains| chains.restore_epoch());
-            crate::persist::drive_started_operations();
-            return Err(JsValue::from_str(&store_error.to_string()));
-        }
-
-        Ok(JsValue::from_str(&slug))
+        let descriptors = crate::web_entry::migrations();
+        let baseline_reader = |source_slug: &str, path: &str| -> Option<Vec<u8>> {
+            common::vfs::read(&PathBuf::from(format!(
+                "{}/projects/{source_slug}/{path}",
+                crate::web_entry::ASSET_BASE
+            )))
+            .ok()
+        };
+        let baseline = crate::migration::Baseline::new(&baseline_reader);
+        let states =
+            crate::migration::migration_states(store.as_ref(), &descriptors, &baseline).await;
+        crate::web_entry::set_migration_states(states);
+        let entries = crate::migration::list_projects_with_migrations(
+            &crate::web_entry::bundled_manifests(),
+            &crate::web_entry::stored_manifests(),
+            &crate::web_entry::migration_states(),
+        );
+        Ok(to_javascript_value(&entries))
     })
 }
 

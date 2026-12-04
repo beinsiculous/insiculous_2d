@@ -125,18 +125,12 @@ fn test_sweep_orphans_removes_non_bundled_manifestless_slugs() {
             bundle_version: "v1".to_string(),
             deleted: false,
         };
-        let empty_manifest = ProjectManifest {
-            slug: "orphan".to_string(),
-            title: "".to_string(),
-            bundle_version: "".to_string(),
-            content_hash: "".to_string(),
-            origin: crate::projects::ProjectOrigin::Saved,
-        };
+        let empty_manifest = ProjectManifest::new("orphan", "", "", "", crate::projects::ProjectOrigin::Saved);
         store.put(orphan_file, 0, &empty_manifest).await.unwrap();
         let orphan_manifest_path = store.manifest_path("orphan");
         std::fs::remove_file(&orphan_manifest_path).unwrap();
 
-        store.sweep_orphans(&["bundled_slug".to_string()]).await.unwrap();
+        store.sweep_orphans(&["bundled_slug".to_string()], &[]).await.unwrap();
 
         assert_eq!(store.load_project("pong").await.unwrap().len(), 1);
         assert!(store.load_project("orphan").await.unwrap().is_empty());

@@ -61,6 +61,20 @@ And the engine writes a few names of its own, which the checker accepts:
 | `imports/<name>.wav` | the playground's sample import, before a song's Save copies it into that song's folder | `music/imports/` |
 | `.keep` | the web export, for a folder with nothing in it | anywhere |
 
+## Migration-created projects
+
+The web playground's preserved projects follow this layout like any other full project.
+`pong-classic` (the stored-only copy of a saved bundled source project) and its recovery
+copies `pong-recovered`, `pong-recovered-2`, … are complete, editable asset trees: every
+file under `assets/` obeys the folders and names above, and a recovered copy is not
+read-only or archive-limited. The bundled source (`pong`) stays a normal bundled project
+and is never written by migration, recovery or reset.
+
+`assets/migrations.json` in a playground bundle is generated build metadata, not a project
+file: it names the relationship, the source's sorted-first entry scene and its complete
+sorted file list. `scripts/build_migrations.py` writes it; `scripts/build_wasm.sh
+--migration` is the only way it enters a bundle.
+
 ## A game's synced sprites
 
 A game's `sprites/` is filled from `deion_assets` by `sync_sprites.py`, which owns the whole

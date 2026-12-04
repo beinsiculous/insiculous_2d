@@ -7,7 +7,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::projects::{ProjectManifest, ProjectOrigin};
-use crate::store::{replacement_revision, Fut, ManifestList, ProjectStore, StoredFile, StoreError};
+use crate::store::{
+    replacement_revision, sweep_protects, CreateOutcome, Fut, ManifestList, ProjectStore,
+    SourceSnapshot, StoredFile, StoreError,
+};
 
 #[derive(Default)]
 struct MemoryState {
@@ -86,12 +89,28 @@ fn undecodable_record(slug: &str, path: &str) -> StoreError {
 #[derive(Clone, Default)]
 pub struct MemoryStore {
     state: Arc<Mutex<MemoryState>>,
+    /// Counts [`ProjectStore::source_snapshot`] calls so a test can prove an ordinary boot
+    /// performs none. Shared by clones.
+    #[cfg(test)]
+    snapshot_reads: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl MemoryStore {
     /// Create a new empty in-memory store.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The number of source-snapshot reads made so far.
+    #[cfg(test)]
+    pub(crate) fn source_snapshot_reads(&self) -> usize {
+        self.snapshot_reads.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Forget the reads counted so far.
+    #[cfg(test)]
+    pub(crate) fn clear_source_snapshot_reads(&self) {
+        self.snapshot_reads.store(0, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Fail one mutation after `successful_mutations` more successful attempts.
@@ -289,6 +308,91 @@ impl ProjectStore for MemoryStore {
         })
     }
 
+    fn source_snapshot(&self, slug: &str) -> Fut<Result<SourceSnapshot, StoreError>> {
+        #[cfg(test)]
+        self.snapshot_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let state = self.state.clone();
+        let slug = slug.to_string();
+        Box::pin(async move {
+            let guard = state.lock().map_err(|error| StoreError::Backend(error.to_string()))?;
+            if guard.manifest_is_undecodable(&slug) {
+                return Err(undecodable_record(&slug, "manifest"));
+            }
+            let manifest = guard.manifests.get(&slug).cloned();
+            let mut files = Vec::new();
+            for ((project_slug, path), file) in &guard.files {
+                if project_slug != &slug {
+                    continue;
+                }
+                if guard.file_is_undecodable(project_slug, path) {
+                    return Err(undecodable_record(project_slug, path));
+                }
+                files.push(file.clone());
+            }
+            files.sort_by(|first, second| first.path.cmp(&second.path));
+            Ok(SourceSnapshot { manifest, files })
+        })
+    }
+
+    fn create_project_if_absent(
+        &self,
+        files: Vec<StoredFile>,
+        manifest: ProjectManifest,
+    ) -> Fut<Result<CreateOutcome, StoreError>> {
+        let state = self.state.clone();
+        Box::pin(async move {
+            let mut guard = state.lock().map_err(|error| StoreError::Backend(error.to_string()))?;
+            let slug = manifest.slug.clone();
+            let destination_exists = guard.manifests.contains_key(&slug)
+                || guard.files.keys().any(|(project_slug, _)| project_slug == &slug);
+            if destination_exists {
+                return Ok(CreateOutcome::AlreadyExists);
+            }
+            // One durable boundary: a failure here must leave no partial snapshot behind.
+            #[cfg(test)]
+            if let Some(remaining) = guard.fail_after.as_mut() {
+                if *remaining == 0 {
+                    guard.fail_after = None;
+                    return Err(StoreError::Backend("injected mutation failure".to_string()));
+                }
+                *remaining -= 1;
+            }
+            for mut file in files {
+                file.project = slug.clone();
+                file.revision = 1;
+                let key = (file.project.clone(), file.path.clone());
+                guard.files.insert(key, file);
+            }
+            guard.manifests.insert(slug, manifest);
+            Ok(CreateOutcome::Created)
+        })
+    }
+
+    fn update_manifest(
+        &self,
+        expected: ProjectManifest,
+        manifest: ProjectManifest,
+    ) -> Fut<Result<(), StoreError>> {
+        let state = self.state.clone();
+        Box::pin(async move {
+            let mut guard = state.lock().map_err(|error| StoreError::Backend(error.to_string()))?;
+            if guard.manifests.get(&expected.slug) != Some(&expected) {
+                return Err(StoreError::StaleManifest);
+            }
+            #[cfg(test)]
+            if let Some(remaining) = guard.fail_after.as_mut() {
+                if *remaining == 0 {
+                    guard.fail_after = None;
+                    return Err(StoreError::Backend("injected mutation failure".to_string()));
+                }
+                *remaining -= 1;
+            }
+            guard.manifests.insert(manifest.slug.clone(), manifest);
+            Ok(())
+        })
+    }
+
     fn manifests(&self) -> Fut<Result<ManifestList, StoreError>> {
         let state = self.state.clone();
         Box::pin(async move {
@@ -310,9 +414,14 @@ impl ProjectStore for MemoryStore {
         })
     }
 
-    fn sweep_orphans(&self, known: &[String]) -> Fut<Result<(), StoreError>> {
+    fn sweep_orphans(
+        &self,
+        known: &[String],
+        protected_prefixes: &[String],
+    ) -> Fut<Result<(), StoreError>> {
         let state = self.state.clone();
         let known = known.to_vec();
+        let protected_prefixes = protected_prefixes.to_vec();
         Box::pin(async move {
             let mut guard = state.lock().map_err(|error| StoreError::Backend(error.to_string()))?;
             if guard.sweep_fails() {
@@ -324,7 +433,9 @@ impl ProjectStore for MemoryStore {
                 .map(|(project_slug, _)| project_slug.clone())
                 .collect();
             for project_slug in &projects {
-                if !guard.manifests.contains_key(project_slug) && !known.contains(project_slug) {
+                if !guard.manifests.contains_key(project_slug)
+                    && !sweep_protects(project_slug, &known, &protected_prefixes)
+                {
                     guard.files.retain(|(stored_slug, _), _| stored_slug != project_slug);
                 }
             }

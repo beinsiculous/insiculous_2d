@@ -173,7 +173,11 @@ fn write_archive(
     entries: Vec<(String, Vec<u8>)>,
     manifest: &ProjectManifest,
 ) -> Result<Vec<u8>, ArchiveError> {
-    let ron_manifest = ron::ser::to_string_pretty(manifest, ron::ser::PrettyConfig::default())
+    // Self-containment and the entry scene travel; the migration bookkeeping describes this
+    // browser's source relationship, so it never leaves in a portable archive.
+    let mut portable_manifest = manifest.clone();
+    portable_manifest.compatibility = None;
+    let ron_manifest = ron::ser::to_string_pretty(&portable_manifest, ron::ser::PrettyConfig::default())
         .map_err(|error| ArchiveError::InvalidManifest(error.to_string()))?;
 
     // Match the importer's byte budget: `import_project` skips `README.md` before
@@ -329,6 +333,13 @@ pub fn import_project(
     if !validate_slug(&parsed_manifest.slug) {
         return Err(ArchiveError::InvalidSlug(parsed_manifest.slug));
     }
+    if let Some(entry_scene) = parsed_manifest.entry_scene.as_deref() {
+        if !crate::migration::safe_entry_scene(entry_scene) {
+            return Err(ArchiveError::InvalidManifest(format!(
+                "entry_scene '{entry_scene}' is not a safe project-relative scene under assets/scenes/"
+            )));
+        }
+    }
 
     for (entry_name, entry_bytes) in &asset_entries {
         if entry_name.ends_with(".sheet.ron") {
@@ -383,6 +394,17 @@ pub fn import_project(
 
     songs::check_song_entries(&asset_entries)?;
 
+    // An archive exported before the project layout names old `images/` keys; laying the
+    // bundle-named file under each selected old key keeps it runnable as it was. The copies
+    // count against the same decompressed budget the entries did.
+    let (asset_entries, alias_bytes) = materialize_legacy_aliases(&parsed_manifest.slug, asset_entries);
+    total_decompressed_bytes = total_decompressed_bytes
+        .checked_add(alias_bytes)
+        .ok_or(ArchiveError::TooLarge)?;
+    if total_decompressed_bytes > MAX_DECOMPRESSED_BYTES {
+        return Err(ArchiveError::TooLarge);
+    }
+
     let stored_files = asset_entries
         .into_iter()
         .map(|(path, file_data)| StoredFile {
@@ -395,18 +417,62 @@ pub fn import_project(
         })
         .collect();
 
-    let final_manifest = ProjectManifest {
-        slug: parsed_manifest.slug,
-        title: parsed_manifest.title,
-        bundle_version: bundle_version.to_string(),
-        content_hash: String::new(),
-        origin: ProjectOrigin::Imported,
-    };
+    let mut final_manifest = ProjectManifest::new(
+        parsed_manifest.slug,
+        parsed_manifest.title,
+        bundle_version,
+        "",
+        ProjectOrigin::Imported,
+    );
+    // An archive is a whole project: it carries what is portable and nothing local.
+    final_manifest.self_contained = true;
+    final_manifest.entry_scene = parsed_manifest.entry_scene;
+    final_manifest.compatibility = None;
 
     Ok((final_manifest, stored_files))
 }
 
+/// Add the legacy image aliases a pre-layout archive still needs for its scenes and
+/// scripts, selected exactly as boot selects them: a live archived `.ron`/`.rhai` (its
+/// extension in any case) names the old key. A file the archive already carries at the old
+/// key is left as it is. Returns the entries and the bytes the copies added.
+fn materialize_legacy_aliases(
+    slug: &str,
+    mut entries: Vec<(String, Vec<u8>)>,
+) -> (Vec<(String, Vec<u8>)>, u64) {
+    let archive_files: Vec<StoredFile> = entries
+        .iter()
+        .map(|(path, bytes)| StoredFile {
+            project: slug.to_string(),
+            path: path.clone(),
+            bytes: bytes.clone(),
+            revision: 1,
+            bundle_version: String::new(),
+            deleted: false,
+        })
+        .collect();
+    let selected = crate::legacy_paths::selected_aliases(slug, &archive_files);
+
+    let mut present: HashSet<String> = entries.iter().map(|(path, _)| path.clone()).collect();
+    let mut added_bytes = 0u64;
+    for (old_key, bundle_file) in selected {
+        if present.contains(old_key) {
+            continue;
+        }
+        let Some((_, bytes)) = entries.iter().find(|(path, _)| path == bundle_file) else {
+            continue;
+        };
+        added_bytes += bytes.len() as u64;
+        entries.push((old_key.to_string(), bytes.clone()));
+        present.insert(old_key.to_string());
+    }
+    entries.sort_by(|(first, _), (second, _)| first.cmp(second));
+    (entries, added_bytes)
+}
+
 mod songs;
+#[cfg(test)]
+mod entry_tests;
 #[cfg(test)]
 mod song_tests;
 #[cfg(test)]

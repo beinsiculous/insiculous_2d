@@ -7,6 +7,10 @@
 //! the destination's boot is the only reader of the project, so a read it cannot make
 //! is never taken for "nothing stored".
 
+use crate::migration::{
+    known_migration_slugs, migration_state, protected_prefixes, Baseline, MigrationBoot,
+    MigrationDescriptor,
+};
 use crate::projects::ProjectManifest;
 use crate::store::{stored_files_for_boot, ManifestList, ProjectStore, StoredFile};
 
@@ -79,11 +83,34 @@ pub(crate) fn known_slugs(bundled: &[ProjectManifest], stored: &ManifestList) ->
         .collect()
 }
 
+/// Sweep orphaned records, protecting every migration source, target and possible recovery
+/// slug. A manifest that will not decode stops the sweep, as before.
+async fn sweep(
+    store: &dyn ProjectStore,
+    bundled: &[ProjectManifest],
+    stored: &ManifestList,
+    migrations: &[MigrationDescriptor],
+) -> Result<(), String> {
+    if !stored.undecodable.is_empty() {
+        log::warn!(
+            "not sweeping orphaned files: the project records {} could not be decoded",
+            stored.undecodable.join(", ")
+        );
+        return Ok(());
+    }
+    let mut known = known_slugs(bundled, stored);
+    known.extend(known_migration_slugs(migrations));
+    store
+        .sweep_orphans(&known, &protected_prefixes(migrations))
+        .await
+        .map_err(|error| format!("the saved projects could not be tidied ({error})"))
+}
+
 /// What the boot goes on to do.
 #[derive(Debug)]
 pub(crate) enum BootPlan {
     /// Open a project with these stored records.
-    Open(OpenedProject),
+    Open(Box<OpenedProject>),
     /// Navigate to this bundled slug; nothing is opened on this page.
     Redirect(String),
 }
@@ -105,7 +132,7 @@ enum ReadOutcome {
     Redirect(String),
     Open {
         slug: String,
-        stored_manifest: Option<ProjectManifest>,
+        stored_manifest: Option<Box<ProjectManifest>>,
         /// `None` for an interrupted import: stored files with no manifest.
         kept_records: Option<Vec<StoredFile>>,
     },
@@ -125,11 +152,50 @@ pub(crate) async fn plan_boot(
     store: &dyn ProjectStore,
     bundled: &[ProjectManifest],
     requested: Option<&str>,
+    migrations: &[MigrationDescriptor],
+    baseline: &Baseline<'_>,
+    bundle_version: &str,
 ) -> Result<BootPlan, String> {
     let stored = store
         .manifests()
         .await
         .map_err(|error| format!("the saved projects could not be read ({error}); nothing was changed"))?;
+
+    // A compatibility request is decided before any sweep or interrupted-import removal:
+    // its source must never be cleaned to make the migration proceed. Only the requested
+    // descriptor is read, so a fresh or unrelated boot pays no legacy snapshot cost.
+    let requested_slug = requested
+        .map(str::to_string)
+        .or_else(|| bundled.first().map(|manifest| manifest.slug.clone()));
+    let migration_states = match requested_slug.as_deref().and_then(|slug| {
+        migrations
+            .iter()
+            .find(|descriptor| descriptor.source == slug || descriptor.target == slug)
+    }) {
+        Some(descriptor) => vec![migration_state(store, descriptor, baseline, false).await],
+        None => Vec::new(),
+    };
+    let migration_redirect = match requested_slug {
+        Some(ref slug) => match crate::migration::boot_migration(
+            store,
+            &migration_states,
+            slug,
+            baseline,
+            bundle_version,
+        )
+        .await?
+        {
+            MigrationBoot::Redirect(destination) => Some(destination),
+            MigrationBoot::Ordinary => None,
+        },
+        None => None,
+    };
+    if let Some(destination) = migration_redirect {
+        sweep(store, bundled, &stored, migrations).await?;
+        log::info!("project \"{requested_slug:?}\" migrates to '{destination}'");
+        return Ok(BootPlan::Redirect(destination));
+    }
+
     let outcome = match choose_project(bundled, &stored, requested)? {
         ProjectChoice::Redirect(first_bundled) => ReadOutcome::Redirect(first_bundled),
         ProjectChoice::Open(slug) => {
@@ -153,21 +219,15 @@ pub(crate) async fn plan_boot(
                 }
                 None => None,
             };
-            ReadOutcome::Open { slug, stored_manifest, kept_records }
+            ReadOutcome::Open {
+                slug,
+                stored_manifest: stored_manifest.map(Box::new),
+                kept_records,
+            }
         }
     };
 
-    if stored.undecodable.is_empty() {
-        store
-            .sweep_orphans(&known_slugs(bundled, &stored))
-            .await
-            .map_err(|error| format!("the saved projects could not be tidied ({error})"))?;
-    } else {
-        log::warn!(
-            "not sweeping orphaned files: the project records {} could not be decoded",
-            stored.undecodable.join(", ")
-        );
-    }
+    sweep(store, bundled, &stored, migrations).await?;
 
     let (slug, stored_manifest, kept_records) = match outcome {
         ReadOutcome::Redirect(first_bundled) => {
@@ -186,10 +246,10 @@ pub(crate) async fn plan_boot(
             Vec::new()
         }
     };
-    Ok(BootPlan::Open(OpenedProject {
+    Ok(BootPlan::Open(Box::new(OpenedProject {
         slug,
-        stored_manifest,
+        stored_manifest: stored_manifest.map(|manifest| *manifest),
         stored_files,
         stored_manifests: stored.manifests,
-    }))
+    })))
 }

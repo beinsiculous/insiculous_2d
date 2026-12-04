@@ -6,7 +6,9 @@ use std::pin::Pin;
 use crate::persist::Chains;
 use crate::projects::ProjectManifest;
 use crate::store::memory::MemoryStore;
-use crate::store::{Fut, ManifestList, ProjectStore, StoredFile, StoreError};
+use crate::store::{
+    CreateOutcome, Fut, ManifestList, ProjectStore, SourceSnapshot, StoredFile, StoreError,
+};
 
 #[derive(Clone)]
 pub(crate) struct GatedStore {
@@ -86,12 +88,36 @@ impl ProjectStore for GatedStore {
         self.inner.remove_project(slug)
     }
 
+    fn source_snapshot(&self, slug: &str) -> Fut<Result<SourceSnapshot, StoreError>> {
+        self.inner.source_snapshot(slug)
+    }
+
+    fn create_project_if_absent(
+        &self,
+        files: Vec<StoredFile>,
+        manifest: ProjectManifest,
+    ) -> Fut<Result<CreateOutcome, StoreError>> {
+        self.inner.create_project_if_absent(files, manifest)
+    }
+
+    fn update_manifest(
+        &self,
+        expected: ProjectManifest,
+        manifest: ProjectManifest,
+    ) -> Fut<Result<(), StoreError>> {
+        self.inner.update_manifest(expected, manifest)
+    }
+
     fn manifests(&self) -> Fut<Result<ManifestList, StoreError>> {
         self.inner.manifests()
     }
 
-    fn sweep_orphans(&self, known: &[String]) -> Fut<Result<(), StoreError>> {
-        self.inner.sweep_orphans(known)
+    fn sweep_orphans(
+        &self,
+        known: &[String],
+        protected_prefixes: &[String],
+    ) -> Fut<Result<(), StoreError>> {
+        self.inner.sweep_orphans(known, protected_prefixes)
     }
 }
 
@@ -118,13 +144,7 @@ impl<T> std::future::Future for Gated<T> {
 }
 
 pub(crate) fn test_manifest(slug: &str) -> ProjectManifest {
-    ProjectManifest {
-        slug: slug.to_string(),
-        title: slug.to_uppercase(),
-        bundle_version: "v1".to_string(),
-        content_hash: "test_hash".to_string(),
-        origin: crate::projects::ProjectOrigin::Bundled,
-    }
+    ProjectManifest::new(slug, slug.to_uppercase(), "v1", "test_hash", crate::projects::ProjectOrigin::Bundled)
 }
 
 /// The project root every helper below writes under.
