@@ -178,6 +178,11 @@ Gate: `cargo test -p playground`, packaging tests, then `cargo check --workspace
 
 ### Batch 3 — Tong data project, synced art and rules tests (playground)
 
+**DONE — `d05b97f`.** Gemini's batch and three accepted-fix passes were reviewed by Claude,
+Codex and the planner across `review-10` through `review-13`; every finding has a recorded
+adjudication. All required gates pass on the committed tree. Batch 4 still owns the v9/site
+cutover, so #146 and #148 remain open.
+
 Files: new `crates/playground/assets/projects/tong/`, Tong rules tests, and updates to
 `docs/{SCRIPTING.md,PROJECT_LAYOUT.md,WEB_PLAYGROUND.md}` and `crates/playground/CLAUDE.md`.
 Keep the existing `pong` project/tests as frozen compatibility coverage.
