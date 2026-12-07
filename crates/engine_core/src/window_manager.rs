@@ -75,15 +75,13 @@ impl From<&crate::game_config::GameConfig> for WindowConfig {
     }
 }
 
-/// Decode the PNG at `path` into a window icon, or `None` — logged — when it
+/// Decode the image or single-frame master at `path` into a window icon, or `None` — logged — when it
 /// cannot be read or decoded; a window without its icon still opens.
 #[cfg(not(target_arch = "wasm32"))]
 fn load_window_icon(path: &std::path::Path) -> Option<winit::window::Icon> {
-    let icon = common::vfs::read(path)
+    let icon = crate::assets::presentation_image::read_presentation_image(path)
         .map_err(|error| error.to_string())
-        .and_then(|bytes| image::load_from_memory(&bytes).map_err(|error| error.to_string()))
-        .and_then(|image| {
-            let rgba = image.to_rgba8();
+        .and_then(|rgba| {
             let (width, height) = rgba.dimensions();
             winit::window::Icon::from_rgba(rgba.into_raw(), width, height).map_err(|error| error.to_string())
         });
@@ -342,6 +340,8 @@ mod tests {
             .save(&icon_path)
             .expect("a PNG is written");
         assert!(load_window_icon(&icon_path).is_some(), "a PNG becomes an icon");
+        let master = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/aseprite/ref_rgba_blend.aseprite");
+        assert!(load_window_icon(&master).is_some(), "a single-frame master becomes an icon");
         assert!(load_window_icon(&directory.path().join("missing.png")).is_none(), "a missing file is skipped");
     }
 

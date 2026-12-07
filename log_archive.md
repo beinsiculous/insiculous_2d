@@ -12,6 +12,23 @@ TECH_DEBT/ROADMAP docs — is what the sections below refer to.)
 
 ---
 
+## Native Aseprite sprites — Dec 7 2026
+
+- Keep the master reader, engine sprite loader and art exporter aligned on the
+  same committed pairs. The parity gate checks pixels, frame layout, clips and
+  timing across 112 masters. It also runs on art that a game doesn't ship yet.
+- Load a master for a title, startup card or icon through the same bounded
+  decoder as a sprite sheet. Require one frame for images that have no clip or
+  cell selector. Verify a migration from its actual startup and match paths.
+- Change consumer paths before retiring synced PNG pairs. Free game builds can
+  carry the pinned masters. Paid games and public capsules use flattened PNG
+  pairs, and the paid gate checks for editable masters in the release tree.
+- Keep the live sprite crop and animation state distinct from what the scene
+  authors. Validate replacements before committing them so an incomplete source
+  save leaves the previous pixels and playback in use.
+
+The batch history and reviewer totals are in `coordination/aseprite-native/`.
+
 ## Editor UX effort — DONE Nov 11 2026
 
 Eight build batches in seven days (Nov 5 – Nov 11), planned by Claude Fable and built from handoff

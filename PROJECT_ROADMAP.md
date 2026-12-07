@@ -40,8 +40,8 @@ Engine status, test counts, and per-system capability detail live in
   Astra — the roster's lead artist, Codex on `gpt-6-astra` — draws every sheet,
   tile and prop draft in Aseprite as a quarantined `ai_` study; Jesse draws the
   concept files, rules on palette and castings, and does the per-frame cleanup
-  pass that carries a sheet across the paid line. Tiles/props stay **offline
-  PNGs** (never runtime rgba). All 6 games get full Deion-world theming;
+  pass that carries a sheet across the paid line. Tiles and props are authored
+  art, never generated at runtime. All 6 games get full Deion-world theming;
   ChaosTheme neon is the FX/accent layer.
 - **Web-first in the CURRENT look** (Jesse, Aug 19 2026): the six games shipped
   to the website as they were (neon look, AI stand-ins); Deion re-skins roll
