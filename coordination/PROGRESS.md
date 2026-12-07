@@ -938,3 +938,7 @@ plans keep their Junie references as records of what was true when written.
 2026-12-07 — Browser verification of the editor’s music slot (beinsiculous/insiculous_2d#199):
 - Stop logs the cleared slot with the previous song or track label after the audio manager confirms the slot is empty.
 - The Tong editor browser probe starts a session and checks that Stop clears the same track reported at Play. The guide points to the reusable probe.
+
+2026-12-07 — Dock tab drop targets (beinsiculous/insiculous_2d#257):
+- Dropping on a narrow side tab joins its group and reveals the moved panel. The leading half of the first drawn tab puts the panel first in the group, even when earlier tabs were hidden.
+- Pointer-driven tests cover both targets and their placement.
