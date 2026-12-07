@@ -538,7 +538,7 @@ fn the_worker_reports_a_registered_file_written_by_another_program_and_joins_on_
     let unwatched = project.path().join("other.rhai");
     std::fs::write(&watched, "").expect("the watched file");
     let worker = super::hot_reload::spawn_worker(std::time::Duration::from_millis(5));
-    worker.register([watched.clone()].into(), Default::default());
+    worker.register([watched.clone()].into(), Default::default(), Vec::new());
 
     let mut changes = Vec::new();
     for attempt in 1..=200 {
@@ -563,7 +563,7 @@ fn the_worker_acknowledges_a_noted_write_whether_or_not_it_had_a_stamp() {
     let written = project.path().join("level.scene.ron");
     std::fs::write(&written, "").expect("the written file");
     let worker = super::hot_reload::spawn_worker(std::time::Duration::from_millis(5));
-    worker.register([written.clone()].into(), Default::default());
+    worker.register([written.clone()].into(), Default::default(), Vec::new());
     worker.note_written(written.clone(), common::vfs::change_stamp(&written).ok().flatten());
     worker.note_written(written.clone(), None);
 

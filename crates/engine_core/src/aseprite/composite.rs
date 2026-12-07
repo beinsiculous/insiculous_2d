@@ -67,6 +67,7 @@ pub(crate) fn compose_sheet(
         height: layout.height,
         rgba,
         grid,
+        frame_count: document.frames.len() as u32,
         clips,
     })
 }

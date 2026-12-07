@@ -29,8 +29,10 @@ pub fn playground_write_file_bytes(name: String, bytes: Vec<u8>, replace: bool) 
     }
     if outcome.written && outcome.kind == crate::upload::UploadKind::Sprite {
         HOOKS.with(|hooks| {
-            if let Some(flag) = &hooks.borrow().asset_imported {
-                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Some(mailbox) = &hooks.borrow().asset_imported {
+                if let (Ok(mut paths), Some(path)) = (mailbox.lock(), outcome.destination.strip_prefix("assets/")) {
+                    paths.insert(path.to_string());
+                }
             }
         });
     }

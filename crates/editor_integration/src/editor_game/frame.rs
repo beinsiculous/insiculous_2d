@@ -326,11 +326,6 @@ impl<G: Game> EditorGame<G> {
         self.sync_dirty_mirror();
         // After the mirror, so a reload sees this frame's dirty state, and before the bar.
         self.drain_song_import();
-        if self.asset_imported.as_ref().is_some_and(|flag| {
-            flag.swap(false, std::sync::atomic::Ordering::Relaxed)
-        }) {
-            self.editor.asset_browser.scanned = false;
-        }
         self.drain_file_changes(ctx);
         self.save_preferences_if_changed(ctx.delta_time);
         self.open_requested_files();

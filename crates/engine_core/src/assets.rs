@@ -41,8 +41,10 @@ use renderer::wgpu::{Device, Queue};
 pub mod sheet_spec;
 mod sound_library;
 pub mod sprite_sheet;
+mod texture_reload;
 
 pub use sound_library::SoundReload;
+pub use texture_reload::TextureReload;
 
 /// Asset loading errors
 #[derive(Debug, Clone, thiserror::Error)]
@@ -139,9 +141,12 @@ pub struct AssetManager {
     /// per (path, filter); repeat loads (scene reloads, dry-run validation)
     /// reuse the existing GPU texture instead of allocating another copy.
     loaded_by_path: HashMap<(String, TextureFilter), TextureHandle>,
-    /// `.sheet.ron` reads, cached per texture path for the duration of a
-    /// scene load (see [`sprite_sheet::SidecarCache`]).
+    /// Metadata for live sheets and lookups during the current scene load.
     sidecar_cache: sprite_sheet::SidecarCache,
+    texture_sources: HashMap<String, texture_reload::TextureSource>,
+    replaced_views: Vec<TextureHandle>,
+    sheet_refreshes: Option<Vec<(String, texture_reload::TextureReload)>>,
+    pub(crate) scene_preflight: bool,
     /// The sound tier: recorded sounds by path (see [`AssetManager::resolve_sound`]).
     sound_library: sound_library::SoundLibrary,
 }
@@ -175,6 +180,10 @@ impl AssetManager {
             handle_to_path,
             loaded_by_path: HashMap::new(),
             sidecar_cache: sprite_sheet::SidecarCache::default(),
+            texture_sources: HashMap::new(),
+            replaced_views: Vec::new(),
+            sheet_refreshes: None,
+            scene_preflight: false,
             sound_library: sound_library::SoundLibrary::default(),
         }
     }
@@ -248,7 +257,9 @@ impl AssetManager {
             sampler_config: filter.into(),
             ..TextureLoadConfig::default()
         };
-        let handle = self.texture_manager.load_texture(&full_path, config)?;
+        let result = self.texture_manager.load_texture(&full_path, config);
+        self.note_texture_load(&original_path_string, result.is_err());
+        let handle = result?;
         self.handle_to_path.insert(handle.id, original_path_string);
         self.loaded_by_path.insert(cache_key, handle);
 
@@ -444,13 +455,15 @@ impl AssetManager {
 
     /// Unload a texture, freeing GPU resources
     pub fn unload_texture(&mut self, handle: TextureHandle) -> bool {
-        self.loaded_by_path.retain(|(path, _), loaded| {
-            if *loaded != handle {
-                return true;
+        let path = self.loaded_by_path.iter()
+            .find_map(|((path, _), loaded)| (*loaded == handle).then(|| path.clone()));
+        self.loaded_by_path.retain(|_, loaded| *loaded != handle);
+        if let Some(path) = path {
+            if !self.loaded_by_path.keys().any(|(loaded, _)| *loaded == path) {
+                self.sidecar_cache.remove(&path);
+                self.texture_sources.remove(&path);
             }
-            self.sidecar_cache.remove_master(path);
-            false
-        });
+        }
         self.texture_manager.remove_texture(handle)
     }
 
@@ -480,6 +493,10 @@ impl AssetManager {
         self.config.base_path = path.into();
         self.loaded_by_path.clear();
         self.sidecar_cache = sprite_sheet::SidecarCache::default();
+        self.texture_sources.clear();
+        if let Some(refreshes) = &mut self.sheet_refreshes {
+            refreshes.clear();
+        }
         self.sound_library.clear();
     }
 

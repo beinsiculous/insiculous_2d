@@ -86,15 +86,7 @@ impl SceneLoader {
                 visible,
             } => {
                 let texture_handle = assets.resolve_texture(texture)?;
-                let mut region = [tex_region.0, tex_region.1, tex_region.2, tex_region.3];
-                if *tex_region == crate::scene_data::default_tex_region()
-                    && common::asset_path::is_aseprite_path(std::path::Path::new(texture))
-                {
-                    if let Some(sheet) = assets.sheet_for(texture) {
-                        region = sheet.grid.uv_rect(0);
-                    }
-                }
-                let sprite = Sprite {
+                let mut sprite = Sprite {
                     texture_handle: texture_handle.id,
                     offset: Vec2::new(offset.0, offset.1),
                     rotation: *rotation,
@@ -104,8 +96,16 @@ impl SceneLoader {
                     visible: *visible,
                     emissive: *emissive,
                     alpha_cutoff: *alpha_cutoff,
-                    tex_region: region,
+                    tex_region: [tex_region.0, tex_region.1, tex_region.2, tex_region.3],
+                    master_first_cell: None,
                 };
+                if *tex_region == crate::scene_data::default_tex_region()
+                    && common::asset_path::is_aseprite_path(std::path::Path::new(texture))
+                {
+                    if let Some(sheet) = assets.sheet_for(texture) {
+                        sprite.use_master_first_cell(sheet.grid.uv_rect(0));
+                    }
+                }
                 Self::add_component_logged(world, entity_id, sprite);
             }
 
@@ -388,6 +388,9 @@ impl SceneLoader {
             if animation.has_clip(name) {
                 let _ = animation.play(name);
             } else {
+                if sheet.is_some_and(|path| common::asset_path::is_aseprite_path(std::path::Path::new(path))) {
+                    animation.current_clip = Some(name.to_string());
+                }
                 log::warn!(
                     "Scene load: autoplay clip '{}' does not exist for sheet {:?}; leaving the animation stopped",
                     name,

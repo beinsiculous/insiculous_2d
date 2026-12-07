@@ -115,17 +115,11 @@ pub(crate) fn clip_snapshot(world: &World, entity: EntityId) -> Option<ClipSnaps
     if animation.is_none() && machine.is_none() {
         return None;
     }
+    let active = animation.filter(|animation| animation.active_clip().is_some());
     Some(ClipSnapshot {
-        current_clip: animation.and_then(|animation| animation.current_clip.clone()),
-        current_frame: animation.and_then(|animation| {
-            // Read the clip first: a frame is only meaningful while one is
-            // selected. The index addresses the clip's frame list, so it is
-            // far below `u32::MAX` for any clip a sheet can carry; the
-            // checked conversion keeps a corrupt component from truncating.
-            animation.current_clip.as_ref()?;
-            u32::try_from(animation.current_frame).ok()
-        }),
-        finished: animation.is_some_and(SpriteAnimation::is_finished),
+        current_clip: active.and_then(|animation| animation.current_clip.clone()),
+        current_frame: active.and_then(|animation| u32::try_from(animation.current_frame).ok()),
+        finished: active.is_some_and(SpriteAnimation::is_finished),
         state: machine.map(|machine| machine.state().to_string()),
     })
 }

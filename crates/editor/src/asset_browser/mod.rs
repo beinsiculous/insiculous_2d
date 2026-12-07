@@ -122,6 +122,8 @@ pub struct AssetBrowserState {
     pub entries: Vec<AssetEntry>,
     /// Whether an initial scan has run
     pub scanned: bool,
+    /// A manual rescan also checks previously loaded file textures for changes.
+    pub rescan_requested: bool,
     /// Stable identity of the selected folder or file, independent of grid order.
     pub selected: Option<TileId>,
     /// Scanned folders at every depth, including empty directories.
@@ -154,14 +156,13 @@ pub enum TileStep {
 }
 
 impl AssetBrowserState {
-    /// Replace the entries with a fresh scan, keeping loaded thumbnails by
-    /// path and letting a repaired master retry on Rescan.
+    /// Replace the entries with a fresh scan, keeping thumbnail state by path.
     pub fn apply_scan(&mut self, scan: AssetScan) {
         let previous = std::mem::take(&mut self.entries);
         self.entries = scan.files.into_iter().map(|mut entry| {
             if let Some(old) = previous.iter().find(|old| old.relative_path == entry.relative_path) {
                 entry.texture_handle = old.texture_handle;
-                entry.load_failed = old.load_failed && entry.kind != AssetKind::Aseprite;
+                entry.load_failed = old.load_failed;
                 entry.image_size = old.image_size;
                 entry.first_cell = old.first_cell;
             }

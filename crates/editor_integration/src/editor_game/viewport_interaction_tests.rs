@@ -152,6 +152,7 @@ fn dropping_a_master_on_an_empty_entitys_handle_creates_a_sprite_on_its_first_ce
     assert!(world.get::<ecs::Sprite>(empty).is_none());
     assert_eq!(world.get::<ecs::Sprite>(spawned).unwrap().texture_handle, 17);
     assert_eq!(world.get::<ecs::Sprite>(spawned).unwrap().tex_region, first_cell);
+    assert_eq!(world.get::<ecs::Sprite>(spawned).unwrap().master_first_cell, Some(first_cell));
     assert_eq!(world.get::<common::Transform2D>(spawned).unwrap().position, Vec2::ZERO);
     assert!(game.command_history.undo(&mut world));
     assert!(world.get::<ecs::Sprite>(spawned).is_none());

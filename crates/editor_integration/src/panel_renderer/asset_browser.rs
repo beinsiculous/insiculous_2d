@@ -75,7 +75,6 @@ pub(crate) fn refresh_assets(
     assets: &mut AssetManager,
     registry: &engine_core::scripting::ScriptRegistry,
 ) {
-    assets.clear_sidecar_cache();
     let entries = scan_assets(Path::new(assets.base_path()), &editor.external_tools.daw_project_extensions);
     editor.asset_browser.apply_scan(entries);
     // The Conductor panel's Songs list is a view of the same folders, so Rescan refreshes it too.

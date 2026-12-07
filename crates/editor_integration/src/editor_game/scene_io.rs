@@ -154,12 +154,8 @@ impl<G: Game> EditorGame<G> {
     /// Load a scene from disk, replacing the current world.
     ///
     /// The current world is only touched once the file is known-good: the
-    /// scene is parsed first, then instantiated into a scratch world as a
-    /// dry run (a corrupt file, unknown prefab, or missing
-    /// texture must not cost the user's unsaved scene). The price is
-    /// instantiating twice; `AssetManager` deduplicates texture loads by
-    /// (path, filter), so the dry run warms the cache and the real
-    /// instantiate uploads nothing twice.
+    /// scene is parsed and checked in a scratch world first. The second pass
+    /// refreshes sheets and builds the replacement before the live world changes.
     pub(super) fn load_scene(
         &mut self,
         world: &mut World,
@@ -177,14 +173,16 @@ impl<G: Game> EditorGame<G> {
         // Parse and dry-run BEFORE touching the world.
         let data = engine_core::scene_loader::SceneLoader::load_from_file(path)
             .map_err(SceneIoError::Load)?;
-        let mut scratch = World::new();
-        engine_core::scene_loader::SceneLoader::instantiate(&data, &mut scratch, assets)
-            .map_err(SceneIoError::Load)?;
+        let mut scratch = World::with_config(world.config().clone());
+        assets.set_scene_preflight(true);
+        let preflight = engine_core::scene_loader::SceneLoader::instantiate(&data, &mut scratch, assets);
+        assets.set_scene_preflight(false);
+        preflight.map_err(SceneIoError::Load)?;
 
-        // Known-good: replace the live world.
-        world.clear();
-        let scene_instance = engine_core::scene_loader::SceneLoader::instantiate(&data, world, assets)
+        scratch.clear();
+        let scene_instance = engine_core::scene_loader::SceneLoader::instantiate(&data, &mut scratch, assets)
             .map_err(SceneIoError::Load)?;
+        world.replace_entities_from(scratch);
 
         // Store physics settings from loaded scene, and publish them as a
         // world resource so the host game (ProjectHost's lazy physics preview)

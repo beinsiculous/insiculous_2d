@@ -302,7 +302,7 @@ async fn run_playground() -> Result<(), String> {
     let preview_open = Arc::new(AtomicBool::new(false));
     let open_song = Arc::new(Mutex::new(None));
     let song_import = Arc::new(Mutex::new(None));
-    let asset_imported = Arc::new(AtomicBool::new(false));
+    let asset_imported = Arc::new(Mutex::new(std::collections::BTreeSet::new()));
     let status_text = Arc::new(Mutex::new(editor::status_bar::StatusMirror::default()));
     let hooks = crate::bridge::Hooks {
         source_check: Some(|source: &str| {

@@ -39,7 +39,7 @@ pub struct Hooks {
     pub preview_open: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub open_song: Option<std::sync::Arc<std::sync::Mutex<Option<PathBuf>>>>,
     pub song_import: Option<std::sync::Arc<std::sync::Mutex<Option<editor_integration::SongImport>>>>,
-    pub asset_imported: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub asset_imported: Option<std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>>,
     pub status_text: Option<std::sync::Arc<std::sync::Mutex<editor::status_bar::StatusMirror>>>,
 }
 

@@ -89,6 +89,117 @@ fn a_cell_size_change_in_play_survives_stop() {
 }
 
 #[test]
+fn reopening_a_scene_revalidates_a_loaded_png_sheet_and_reports_the_update() {
+    let mut session = sheet_session(&sidecar(8, "Nearest", "0, 1"));
+    let entity = animated(&mut session);
+    session.assets.observe_sheet_refreshes();
+    let scene = engine_core::scene_serializer::world_to_scene_data(&session.world, "Sheet", None, &|handle| {
+        session.assets.texture_path(handle).unwrap().to_string()
+    });
+
+    session.write(SIDECAR, &sidecar(4, "Nearest", "0, 1, 2"));
+    let mut reopened = World::new();
+    engine_core::scene_loader::SceneLoader::instantiate(&scene, &mut reopened, &mut session.assets).unwrap();
+    let sheet = session.assets.load_sprite_sheet(PNG).unwrap();
+    assert_eq!(sheet.grid, SheetGrid::new(4, 4));
+    let reopened_entity = reopened.entities().into_iter().next().unwrap();
+    assert_eq!(animation(&reopened, reopened_entity).grid, sheet.grid);
+    let updates = session.assets.take_sheet_refreshes();
+    assert_eq!(updates.len(), 1);
+    for (path, update) in updates {
+        session.editor.apply_texture_reload(&mut session.world, &path, update);
+    }
+    assert_eq!(animation(&session.world, entity).grid, sheet.grid);
+    assert_eq!(animation(&session.world, entity).clips[0].1.frame_indices, [0, 1, 2]);
+}
+
+#[test]
+fn a_scene_that_fails_preflight_keeps_the_live_sheet_at_its_loaded_revision() {
+    let mut session = sheet_session(&sidecar(8, "Nearest", "0, 1"));
+    let entity = animated(&mut session);
+    session.assets.observe_sheet_refreshes();
+    session.write(SIDECAR, &sidecar(4, "Nearest", "0, 1, 2"));
+    session.write("broken.scene.ron", r#"SceneData(name: "Broken", entities: [
+        (components: [Sprite(texture: "sprites/paddle.png")]),
+        (components: [Sprite(texture: "missing.png")]),
+    ])"#);
+    let broken = session.path("broken.scene.ron");
+
+    let error = session.editor.load_scene(&mut session.world, &mut session.assets, &broken).unwrap_err();
+
+    assert!(error.to_string().contains("missing.png"), "{error}");
+    assert_eq!(animation(&session.world, entity).grid, SheetGrid::new(2, 2));
+    assert!(session.assets.take_sheet_refreshes().is_empty());
+    assert!(session.assets.changed_texture_paths().contains(&PNG.to_string()));
+}
+
+#[test]
+fn reopening_with_a_first_sidecar_replaces_the_pixels_behind_the_existing_handle() {
+    let mut session = sheet_session("");
+    std::fs::remove_file(session.path(SIDECAR)).unwrap();
+    let original = session.assets.load_texture_filtered(PNG, renderer::TextureFilter::Nearest).unwrap();
+    session.assets.observe_sheet_refreshes();
+    let replacement = include_bytes!("../../../engine_core/fixtures/aseprite/two_layers.png");
+    std::fs::write(session.path(PNG), replacement).unwrap();
+    session.write(SIDECAR, &sidecar(16, "Nearest", "0, 1"));
+    session.write("new.scene.ron", r#"SceneData(name: "New sheet", entities: [
+        (components: [
+            Sprite(texture: "sprites/paddle.png"),
+            SpriteAnimation(sheet: Some("sprites/paddle.png")),
+        ]),
+    ])"#);
+    let scene = session.path("new.scene.ron");
+    session.editor.load_scene(&mut session.world, &mut session.assets, &scene).unwrap();
+
+    let entity = session.world.entities().into_iter().next().unwrap();
+    assert_eq!(texture(&session.world, entity), original.id);
+    assert_eq!(animation(&session.world, entity).grid, SheetGrid::new(3, 1));
+    assert!(session.assets.changed_texture_paths().is_empty());
+    let updates = session.assets.take_sheet_refreshes();
+    assert_eq!(updates.len(), 1);
+    let (path, update) = &updates[0];
+    assert_eq!(path, PNG);
+    assert_eq!(update.handles, [original]);
+    assert_eq!((update.width, update.height), (48, 16));
+}
+
+#[test]
+fn opening_a_png_sheet_adopts_the_texture_warmed_by_preflight() {
+    let mut session = sheet_session(&sidecar(8, "Nearest", "0, 1"));
+    session.assets.observe_sheet_refreshes();
+    session.write("new.scene.ron", r#"SceneData(name: "New sheet", entities: [
+        (components: [
+            Sprite(texture: "sprites/paddle.png"),
+            SpriteAnimation(sheet: Some("sprites/paddle.png")),
+        ]),
+    ])"#);
+    let scene = session.path("new.scene.ron");
+
+    session.editor.load_scene(&mut session.world, &mut session.assets, &scene).unwrap();
+
+    let entity = session.world.entities().into_iter().next().unwrap();
+    assert_eq!(animation(&session.world, entity).grid, SheetGrid::new(2, 2));
+    assert!(session.assets.texture_is_sheet(PNG));
+    assert!(session.assets.take_sheet_refreshes().is_empty());
+}
+
+#[test]
+fn first_sidecar_is_read_again_if_it_changes_after_preflight() {
+    use engine_core::TextureResolver;
+
+    let mut session = sheet_session(&sidecar(8, "Nearest", "0, 1"));
+    session.assets.set_scene_preflight(true);
+    let handle = session.assets.resolve_texture(PNG).unwrap();
+    assert_eq!(session.assets.sheet_for(PNG).unwrap().grid, SheetGrid::new(2, 2));
+    session.assets.set_scene_preflight(false);
+    session.write(SIDECAR, &sidecar(4, "Nearest", "0, 1, 2"));
+
+    session.assets.clear_sidecar_cache();
+    assert_eq!(session.assets.resolve_texture(PNG).unwrap(), handle);
+    assert_eq!(session.assets.sheet_for(PNG).unwrap().grid, SheetGrid::new(4, 4));
+}
+
+#[test]
 fn stop_keep_replays_autoplay_against_the_latest_sheet() {
     for remove_dash in [false, true] {
         let mut session = sheet_session(&sidecar(8, "Nearest", "0, 1"));
@@ -96,6 +207,8 @@ fn stop_keep_replays_autoplay_against_the_latest_sheet() {
         session.watch_now();
         press_play(&mut session.editor, &mut session.world);
 
+        session.write(SIDECAR, &sidecar(4, "Nearest", "0, 1, 2"));
+        session.changed(SIDECAR);
         session.write(
             SIDECAR,
             r#"SheetFile(version: 1, cell: (4, 4), filter: Nearest, clips: [("walk", (frames: [0, 1], fps: 6.0)), ("dash", (frames: [4, 5], fps: 12.0))])"#,
@@ -135,6 +248,9 @@ fn a_new_filter_moves_the_sheets_sprites_to_the_new_texture_and_leaves_another_t
     let mut session = sheet_session(&sidecar(8, "Nearest", "0, 1"));
     let on_the_sheet = animated(&mut session);
     let on_another = animated(&mut session);
+    let static_sprite = session.world.create_entity();
+    let sheet = session.assets.load_sprite_sheet(PNG).unwrap();
+    session.world.add_component(&static_sprite, sheet.sprite()).unwrap();
     session.world.get_mut::<Sprite>(on_another).expect("the sprite").texture_handle = 0;
     let old_handle = texture(&session.world, on_the_sheet);
     session.watch_now();
@@ -144,10 +260,12 @@ fn a_new_filter_moves_the_sheets_sprites_to_the_new_texture_and_leaves_another_t
     session.changed(SIDECAR);
     let new_handle = texture(&session.world, on_the_sheet);
     assert_ne!(new_handle, old_handle, "a new filter is a new handle");
+    assert_eq!(texture(&session.world, static_sprite), new_handle);
     assert_eq!(texture(&session.world, on_another), 0, "a sprite showing another texture keeps it");
 
     session.editor.stop_play_session(&mut session.world, PausedEdits::Discard);
     assert_eq!(texture(&session.world, on_the_sheet), new_handle, "Stop puts the new texture back");
+    assert_eq!(texture(&session.world, static_sprite), new_handle);
     assert_eq!(texture(&session.world, on_another), 0, "and leaves the other alone");
 }
 
@@ -166,6 +284,27 @@ fn a_sidecar_that_does_not_parse_keeps_the_old_sheet_and_says_why() {
     let (severity, line) = session.console().last().cloned().expect("the report");
     assert_eq!(severity, Severity::Error);
     assert!(line.contains("the sheet did not reload, the old one is kept"), "{line}");
+}
+
+#[test]
+fn the_first_sidecar_applies_its_filter_to_an_animation_using_a_loaded_png() {
+    let mut session = sheet_session("");
+    std::fs::remove_file(session.path(SIDECAR)).unwrap();
+    let original = session.assets.load_texture_filtered(PNG, renderer::TextureFilter::Linear).unwrap();
+    let entity = session.world.create_entity();
+    session.world.add_component(&entity, Sprite::new(original.id)).unwrap();
+    let mut animation = SpriteAnimation::new(SheetGrid::new(1, 1));
+    animation.sheet = Some(PNG.into());
+    session.world.add_component(&entity, animation).unwrap();
+    session.watch_now();
+
+    session.write(SIDECAR, &sidecar(8, "Nearest", "0, 1"));
+    session.changed(SIDECAR);
+
+    let sheet = session.assets.load_sprite_sheet(PNG).unwrap();
+    assert_ne!(sheet.texture, original);
+    assert_eq!(texture(&session.world, entity), sheet.texture.id);
+    assert_eq!(session.world.get::<SpriteAnimation>(entity).unwrap().grid, SheetGrid::new(2, 2));
 }
 
 #[test]

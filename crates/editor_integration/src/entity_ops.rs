@@ -170,7 +170,9 @@ pub fn assign_sprite_texture<'path>(
     };
     let mut new = old.clone();
     texture.assign_to(&mut new, texture_path(old.texture_handle));
-    if old.texture_handle == new.texture_handle && old.tex_region == new.tex_region {
+    if old.texture_handle == new.texture_handle
+        && old.tex_region == new.tex_region && old.master_first_cell == new.master_first_cell
+    {
         return false;
     }
     if let Some(sprite) = world.get_mut::<Sprite>(entity) {

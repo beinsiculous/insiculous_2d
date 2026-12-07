@@ -104,7 +104,9 @@ pub fn edit_texture_field(
     if let Some((DragPayload::Texture { texture, .. }, _)) =
         drag_drop.take_drop_in(drop_bounds)
     {
-        if texture.handle != handle || texture.first_cell.is_some_and(|region| region != sprite.tex_region) {
+        if texture.handle != handle || texture.first_cell.is_some_and(|region| {
+            region != sprite.tex_region || Some(region) != sprite.master_first_cell
+        }) {
             return EditResult::Changed(texture);
         }
     }

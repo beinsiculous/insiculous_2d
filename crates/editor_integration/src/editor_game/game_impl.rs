@@ -30,6 +30,7 @@ impl<G: Game> Game for EditorGame<G> {
         // insert this, so their UI always draws.
         ctx.world.insert_resource(engine_core::UiElementsHidden);
 
+        ctx.assets.observe_sheet_refreshes();
         // Delegate to inner game
         self.inner.init(ctx);
         self.asset_base = std::path::PathBuf::from(ctx.assets.base_path());

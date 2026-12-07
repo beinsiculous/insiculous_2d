@@ -67,7 +67,7 @@ pub struct EditorRunOptions {
     /// the frame takes it before the watcher's changes and the document adopts its score.
     pub song_import: Option<Arc<Mutex<Option<SongImport>>>>,
     /// Raised by the web bridge after importing an asset the browser should discover.
-    pub asset_imported: Option<Arc<AtomicBool>>,
+    pub asset_imported: Option<Arc<Mutex<std::collections::BTreeSet<String>>>>,
     /// The status bar's current snapshot and pending errors, mirrored after every frame for
     /// the host's live region and Copy control.
     pub status_text: Option<Arc<Mutex<editor::status_bar::StatusMirror>>>,

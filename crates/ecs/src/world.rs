@@ -368,6 +368,14 @@ impl World {
         self.components.shutdown().ok();
     }
 
+    /// Install the entities and components of a prepared world while keeping
+    /// this world's resources, event bus, configuration, and lifecycle state.
+    pub fn replace_entities_from(&mut self, prepared: Self) {
+        self.entities = prepared.entities;
+        self.entity_generations = prepared.entity_generations;
+        self.components = prepared.components;
+    }
+
     /// Create an entity with a specific ID (for snapshot restoration only).
     ///
     /// Revives the ID's generation as alive: stale references carrying the

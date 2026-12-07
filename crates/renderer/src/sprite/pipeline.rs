@@ -186,6 +186,11 @@ impl SpritePipeline {
         }
     }
 
+    /// Forget the bind group for an asset whose view has been replaced.
+    pub fn evict_texture(&mut self, handle: TextureHandle) {
+        self.texture_bind_group_cache.remove(&handle);
+    }
+
     /// Cache the bind group for a single texture. No-op if already cached.
     ///
     /// Used per-frame for the renderer's built-in white texture

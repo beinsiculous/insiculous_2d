@@ -27,9 +27,10 @@ impl SpriteTexture {
             && previous_path.is_some_and(|path| common::asset_path::is_aseprite_path(std::path::Path::new(path)));
         sprite.texture_handle = self.handle;
         if let Some(first_cell) = self.first_cell {
-            sprite.tex_region = first_cell;
+            sprite.use_master_first_cell(first_cell);
         } else if replacing_master {
             sprite.tex_region = [0.0, 0.0, 1.0, 1.0];
+            sprite.master_first_cell = None;
         }
     }
 }

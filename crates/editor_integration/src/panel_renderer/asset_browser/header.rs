@@ -43,7 +43,10 @@ pub(super) fn render_header(
     // Assign is a paused edit like a drop: only Playing itself refuses it.
     let assign = ui.button_styled("asset_assign", "Assign", assign_bounds, !editor.is_playing() && can_assign_selection(editor, world));
     let rescan_bounds = common::Rect::new(assign_bounds.right() + HEADER_GAP, new_bounds.y, BUTTON_WIDTH, BUTTON_HEIGHT);
-    if ui.button("asset_rescan", "Rescan", rescan_bounds) { refresh_assets(editor, assets, registry); }
+    if ui.button("asset_rescan", "Rescan", rescan_bounds) {
+        refresh_assets(editor, assets, registry);
+        editor.asset_browser.rescan_requested = true;
+    }
     let files = editor.asset_browser.visible_tiles().iter().filter(|tile| tile.id.kind == TileKind::File).count();
     let count = format!("{files} {}", if files == 1 { "asset" } else { "assets" });
     ui.label_in_bounds_styled(&count, common::Rect::new(bounds.x + PADDING, bounds.y + 25.0, bounds.width - PADDING * 2.0, 16.0), ui::TextAlign::Right, editor.theme.text_muted, editor.theme.fonts.small, 0.0);

@@ -26,11 +26,12 @@ mod native {
     use editor::external_tools::{FileWatch, WatchEvent};
 
     enum WatchMessage {
-        /// The paths to watch, and those among them the editor expects missing.
-        Register(BTreeSet<PathBuf>, BTreeSet<PathBuf>),
+        Register(BTreeSet<PathBuf>, BTreeSet<PathBuf>, LoadedStamps),
         Written(PathBuf, Option<ChangeStamp>),
         Removed(PathBuf),
     }
+
+    type LoadedStamps = Vec<(PathBuf, Option<ChangeStamp>)>;
 
     /// The handle the frame holds: messages out, events back. Dropping it hangs up on the
     /// thread and joins it.
@@ -60,8 +61,10 @@ mod native {
 
         /// Watch exactly `paths` from the next message on, those in `expected_absent` taken as
         /// missing until the first poll reads them (`FileWatch::set_registered`).
-        pub(in crate::editor_game) fn register(&self, paths: BTreeSet<PathBuf>, expected_absent: BTreeSet<PathBuf>) {
-            self.send(WatchMessage::Register(paths, expected_absent));
+        pub(in crate::editor_game) fn register(
+            &self, paths: BTreeSet<PathBuf>, expected_absent: BTreeSet<PathBuf>, loaded: LoadedStamps,
+        ) {
+            self.send(WatchMessage::Register(paths, expected_absent, loaded));
         }
 
         /// The editor wrote `path` itself and read `stamp` right after, `None` where the
@@ -122,7 +125,13 @@ mod native {
 
     fn apply_message(watch: &mut FileWatch, message: WatchMessage, events: &Sender<WatchEvent>) -> Result<(), mpsc::SendError<WatchEvent>> {
         match message {
-            WatchMessage::Register(paths, expected_absent) => { watch.set_registered(paths, &expected_absent); Ok(()) }
+            WatchMessage::Register(paths, expected_absent, loaded) => {
+                watch.set_registered(paths, &expected_absent);
+                for (path, stamp) in loaded {
+                    watch.seed_loaded_stamp(path, stamp);
+                }
+                Ok(())
+            }
             WatchMessage::Written(path, stamp) => {
                 if let Some(stamp) = stamp { watch.note_written(&path, stamp); }
                 events.send(WatchEvent::Noted(path))
@@ -135,7 +144,7 @@ mod native {
     pub(in crate::editor_game) fn poll_after_removal(path: PathBuf, mutation: impl FnOnce()) -> Vec<WatchEvent> {
         let mut watch = FileWatch::new();
         let (sender, receiver) = mpsc::channel();
-        apply_message(&mut watch, WatchMessage::Register([path.clone()].into(), BTreeSet::new()), &sender).unwrap();
+        apply_message(&mut watch, WatchMessage::Register([path.clone()].into(), BTreeSet::new(), Vec::new()), &sender).unwrap();
         assert!(watch.poll().is_empty());
         apply_message(&mut watch, WatchMessage::Removed(path), &sender).unwrap();
         mutation();
@@ -164,7 +173,9 @@ mod web {
             Self
         }
 
-        pub(in crate::editor_game) fn register(&self, _paths: BTreeSet<PathBuf>, _expected_absent: BTreeSet<PathBuf>) {}
+        pub(in crate::editor_game) fn register(
+            &self, _paths: BTreeSet<PathBuf>, _expected_absent: BTreeSet<PathBuf>, _loaded: Vec<(PathBuf, Option<ChangeStamp>)>,
+        ) {}
 
         pub(in crate::editor_game) fn note_written(&self, _path: PathBuf, _stamp: Option<ChangeStamp>) {}
 

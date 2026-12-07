@@ -129,3 +129,31 @@ fn cached_master_errors_keep_their_original_kind_and_message() {
     assert_eq!(malformed.to_string().matches("Invalid texture data:").count(), 1);
     assert_eq!(assets.load_sprite_sheet(MASTER).unwrap_err().to_string(), malformed.to_string());
 }
+
+#[test]
+fn reopening_after_a_grid_change_refreshes_the_saved_default_and_keeps_an_authored_crop() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join(MASTER);
+    std::fs::write(&path, MASTER_BYTES).unwrap();
+    let config = AssetConfig { base_path: directory.path().to_string_lossy().into_owned(), ..Default::default() };
+    let mut assets = AssetManager::headless(config.clone());
+    let sheet = assets.load_sprite_sheet(MASTER).unwrap();
+    let mut world = World::new();
+    let first = world.create_entity();
+    world.add_component(&first, ecs::sprite_components::Name::new("First")).unwrap();
+    world.add_component(&first, sheet.sprite()).unwrap();
+    let crop = world.create_entity();
+    world.add_component(&crop, ecs::sprite_components::Name::new("Crop")).unwrap();
+    world.add_component(&crop, sheet.sprite().with_tex_region(0.2, 0.0, 0.3, 0.9)).unwrap();
+    let data = world_to_scene_data(&world, "Master", None, &|handle| assets.texture_path(handle).unwrap().to_string());
+    let saved = serialize_to_ron(&data).unwrap();
+
+    std::fs::write(path, include_bytes!("../fixtures/aseprite/ref_rgba_blend.aseprite")).unwrap();
+    let mut reopened = AssetManager::headless(config);
+    let mut world = World::new();
+    let loaded = SceneLoader::instantiate(&SceneLoader::parse(&saved).unwrap(), &mut world, &mut reopened).unwrap();
+    let first = world.get::<Sprite>(loaded.get_entity("First").unwrap()).unwrap();
+    let crop = world.get::<Sprite>(loaded.get_entity("Crop").unwrap()).unwrap();
+    assert_eq!(first.tex_region, [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(crop.tex_region, [0.2, 0.0, 0.3, 0.9]);
+}

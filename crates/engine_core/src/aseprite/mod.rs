@@ -46,6 +46,8 @@ pub struct AsepriteSheet {
     pub rgba: Vec<u8>,
     /// Cell grid aligned to the original Aseprite canvas size in 4-column rows.
     pub grid: SheetGrid,
+    /// Number of source frames, excluding padding cells in the last row.
+    pub frame_count: u32,
     /// Named animation clips parsed from frame tags in declaration order.
     pub clips: Vec<(String, AnimationClip)>,
 }

@@ -19,6 +19,8 @@ pub enum TextureError {
     ImageLoadError(String),
     #[error("Invalid texture format")]
     InvalidFormat,
+    #[error("Texture handle {0} is not loaded")]
+    NotLoaded(u32),
     #[error("Texture too large: {width}x{height}, max: {max_dimension}")]
     TextureTooLarge { width: u32, height: u32, max_dimension: u32 },
 }
@@ -228,6 +230,20 @@ impl TextureManager {
         data: &[u8],
         config: TextureLoadConfig,
     ) -> Result<TextureHandle, TextureError> {
+        self.validate_rgba(width, height, data)?;
+        let handle = TextureHandle { id: self.next_handle };
+        self.next_handle += 1;
+        if let Some(gpu) = &self.gpu {
+            let format = config.format.unwrap_or(TextureFormat::Rgba8UnormSrgb);
+            let sampler = config.sampler_config.create_sampler(&gpu.device, Some("Texture Sampler"));
+            let texture = Self::create_texture_from_rgba(gpu, width, height, data, format, sampler);
+            self.textures.insert(handle, texture);
+        }
+        self.live.insert(handle);
+        Ok(handle)
+    }
+
+    fn validate_rgba(&self, width: u32, height: u32, data: &[u8]) -> Result<(), TextureError> {
         if width > self.max_texture_dimension || height > self.max_texture_dimension {
             return Err(TextureError::TextureTooLarge {
                 width,
@@ -239,20 +255,35 @@ impl TextureManager {
         // Dimensions first, so an oversized image reports TextureTooLarge even
         // when its buffer is also the wrong length (or would overflow the count).
         let byte_count = checked_rgba_byte_count(width, height)?;
-        if data.len() != byte_count {
+        if width == 0 || height == 0 || data.len() != byte_count {
             return Err(TextureError::InvalidFormat);
         }
+        Ok(())
+    }
 
-        let handle = TextureHandle { id: self.next_handle };
-        self.next_handle += 1;
-
-        if let Some(gpu) = &self.gpu {
-            let texture = Self::create_texture_from_rgba(gpu, width, height, data, config)?;
-            self.textures.insert(handle, texture);
+    /// Replace a loaded texture's pixels, preserving the handle, format, and sampler.
+    /// Returns whether the texture view changed and needs a new bind group.
+    pub fn replace_rgba(
+        &mut self,
+        handle: TextureHandle,
+        width: u32,
+        height: u32,
+        data: &[u8],
+    ) -> Result<bool, TextureError> {
+        self.validate_rgba(width, height, data)?;
+        if !self.live.contains(&handle) {
+            return Err(TextureError::NotLoaded(handle.id));
         }
-        self.live.insert(handle);
-
-        Ok(handle)
+        let Some(gpu) = &self.gpu else { return Ok(false) };
+        let resource = self.textures.get_mut(&handle).ok_or(TextureError::NotLoaded(handle.id))?;
+        if (width, height) == (resource.width, resource.height) {
+            Self::write_rgba(&gpu.queue, &resource.texture, data);
+            return Ok(false);
+        }
+        *resource = Self::create_texture_from_rgba(
+            gpu, width, height, data, resource.texture.format(), resource.sampler.clone(),
+        );
+        Ok(true)
     }
 }
 
@@ -361,10 +392,9 @@ impl TextureManager {
         width: u32,
         height: u32,
         data: &[u8],
-        config: TextureLoadConfig,
-    ) -> Result<TextureResource, TextureError> {
-        let format = config.format.unwrap_or(TextureFormat::Rgba8UnormSrgb);
-        
+        format: TextureFormat,
+        sampler: Sampler,
+    ) -> TextureResource {
         let texture = Arc::new(gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Dynamic Texture"),
             size: Extent3d {
@@ -380,31 +410,23 @@ impl TextureManager {
             view_formats: &[],
         }));
 
-        // Upload texture data using write_texture directly with simplified layout
-        gpu.queue.write_texture(
+        Self::write_rgba(&gpu.queue, &texture, data);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        TextureResource { texture, view, sampler, width, height }
+    }
+
+    fn write_rgba(queue: &Queue, texture: &wgpu::Texture, data: &[u8]) {
+        queue.write_texture(
             texture.as_image_copy(),
             data,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(width * 4),
+                bytes_per_row: Some(texture.width() * 4),
                 rows_per_image: None,
             },
             texture.size(),
         );
 
-        // Create view
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-
-        // Create sampler
-        let sampler = config.sampler_config.create_sampler(&gpu.device, Some("Texture Sampler"));
-
-        Ok(TextureResource {
-            texture: Arc::clone(&texture),
-            view,
-            sampler,
-            width,
-            height,
-        })
     }
 }
 
