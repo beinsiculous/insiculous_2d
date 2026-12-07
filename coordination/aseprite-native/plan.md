@@ -408,6 +408,14 @@ Also save a scene with a master assigned through the viewport or texture field, 
 change the master's grid, and reopen it. The automatically chosen first cell should follow
 the new grid. Preserve the region of a sprite with a hand-authored crop.
 
+Delivered in engine commit `7893475`. The native editor opened a master from its
+tile, repainted the viewport and thumbnail after a save, held the paused frame
+across a grid change, and refreshed the loaded master on Rescan. A sprite assigned
+in the viewport followed the new first cell after closing and reopening the scene.
+The browser verified live same-name replacement and one upload on a cold PNG
+sheet open. A failed scene load preserves the live world, and the first sidecar
+is revalidated before it becomes part of a live sheet.
+
 **Batch 4 — the sync and the docs.** deion_assets' `sync_sprites.py` and its tests, the rule
 rewrites, pong moved; `training.md`'s Sprite Sheet Pattern gains the master paragraph,
 `CLAUDE.md`'s SSOT table a row for the reader, the engine guides' pitfall tables their rows,

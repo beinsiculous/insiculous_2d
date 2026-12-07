@@ -20,3 +20,11 @@ scorecard (`../external-tools/reviewer-comparison.md`) is the baseline this effo
 | batch 2, fixes to loading and assignment | kimi | 0 | 0 | 0 | 0 | “No findings.” | 4 m 14 s |
 | batch 2, upload naming | kimi | 1 | 1 | 0 | 0 | “Re-importing `hero.ASE` with `replace=true` now targets and overwrites `hero.ase`” when an archive already contains both. The exact existing name now takes precedence when replacing a master. | 2 m 06 s |
 | batch 2, upload compatibility follow-up | kimi | 0 | 0 | 0 | 0 | “An existing exact mixed-case path is selected consistently during both the replacement prompt and the confirmed write.” | 1 m 52 s |
+| batch 3, full diff | kimi | 3 | 3 | 0 | 0 | A sheet reload erased an authored crop with no selected clip, Stop replayed obsolete clip names over paused edits, and static PNG sprites kept the prior sampler. | 9 m 06 s |
+| batch 3, renderer and scene | deepseek | 7 | 3 | 1 | 3 | Retaining a removed tag exposed a nonexistent frame to scripts. A first sidecar needed to apply its sampler, and asset lookups could mask pending disk changes. | 13 m 55 s |
+| batch 3, crop and playback fixes | kimi | 1 | 1 | 0 | 0 | Retaining a live PNG sheet's metadata also suppressed scene-load validation and hid malformed sidecars from explicit loads. | 8 m 07 s |
+| batch 3, clip query and sampler fixes | kimi | 0 | 0 | 0 | 0 | The unresolved clip and first-sidecar sampler cases passed review. | 2 m 08 s |
+| batch 3, sheet revalidation | kimi | 2 | 2 | 0 | 0 | Speculative scene loads could refresh a live sheet, and a PNG could gain its first sidecar while its old pixels remained in the cache. | 4 m 46 s |
+| batch 3, scene preflight | kimi | 1 | 1 | 0 | 0 | A texture failure in the committed pass could occur after the live world was cleared. The replacement now installs only after it builds successfully. | 5 m 50 s |
+| batch 3, atomic scene replacement | kimi | 2 | 2 | 0 | 0 | A sidecar saved between passes could lose its change stamp, and browser preflight could upload an unchanged sheet twice. | 4 m 42 s |
+| batch 3, final sidecar adoption | kimi | 0 | 0 | 0 | 0 | “Verdict: Mergeable.” The browser also confirmed one sheet upload on cold open. | 4 m 10 s |
