@@ -934,3 +934,7 @@ plans keep their Junie references as records of what was true when written.
 - The web bundle build rejects generated glue with a JavaScript eval import.
 
 2026-12-03 — Added the Phase J Steam release checklist for Insiculous Arcade. It records Valve's onboarding and review sequence, native package and paid asset checks, SteamPipe testing, and store deliverables.
+
+2026-12-07 — Browser verification of the editor’s music slot (beinsiculous/insiculous_2d#199):
+- Stop logs the cleared slot with the previous song or track label after the audio manager confirms the slot is empty.
+- The Tong editor browser probe starts a session and checks that Stop clears the same track reported at Play. The guide points to the reusable probe.
