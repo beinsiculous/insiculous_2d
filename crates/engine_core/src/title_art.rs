@@ -20,7 +20,6 @@
 //! ```
 
 use glam::Vec2;
-use renderer::TextureFilter;
 use ui::{Color, Rect, UIContext};
 
 use crate::assets::AssetManager;
@@ -52,7 +51,7 @@ impl TitleArt {
             log::warn!("The title art {path} is all backdrop, so the title keeps its plain menu");
             return None;
         };
-        match assets.load_texture_filtered(path, TextureFilter::Nearest) {
+        match assets.load_presentation_texture(path) {
             Ok(texture) => Some(Self {
                 texture_id: texture.id,
                 size: Vec2::new(backdrop.size.x as f32, backdrop.size.y as f32),

@@ -49,6 +49,11 @@ setting: you pick the tools, the engine knows what a file means.
 | SoundFont | `.sf2` | Music | the asset folder | reload the playing song when it names the bank |
 | Image | `.png`, `.jpg`, `.jpeg`, `.bmp`, `.gif`, `.aseprite`, `.ase` | Art | the asset folder | reload image pixels or the master's complete sprite sheet |
 
+Aseprite masters can be assigned directly to sprites and opened from their
+asset tile using the Art tool. See [the sprite layout rules](PROJECT_LAYOUT.md#a-games-synced-sprites)
+and [the Sprite Sheet Pattern](../training.md#sprite-sheet-pattern-aseprite-or-png-with-a-sidecar)
+for how projects load and sync each form.
+
 A file of any other type has no tool: a request for one says "No external tool opens <file>:
 its type is unknown". A song's sidecar is the MIDI file's whole name with `.ron` added
 (`theme.midi` pairs with `theme.midi.ron`). § Hot reload says what each reload does.

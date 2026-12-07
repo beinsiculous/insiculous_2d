@@ -348,12 +348,12 @@ world.add_component(&entity, Sprite::new(texture.id)).ok();
 
 **Files:** `assets.rs`, `texture.rs`
 
-### Sprite Sheet Pattern (`.sheet.ron` + named clips)
-A sheet is a PNG plus a `.sheet.ron` sidecar under the **same stem**
-(`sprites/deion_16.png` ↔ `sprites/deion_16.sheet.ron`). The sidecar declares
-the pixel cell size, the sampling filter, and the clips; the grid is derived at
-load from the PNG's dimensions ÷ the cell size, so normalized UVs never appear
-in any file.
+### Sprite Sheet Pattern (Aseprite or PNG with a sidecar)
+Pass either an Aseprite master or a PNG to `load_sprite_sheet`. A master
+defines its cell size with the canvas and its clips with frame tags. A PNG's
+same-stem `.sheet.ron` sidecar (`sprites/deion_16.sheet.ron` for
+`sprites/deion_16.png`) defines the pixel cell size, sampling filter, and
+named clips. The loader derives the PNG grid from its dimensions and cell size.
 
 ```ron
 // assets/sprites/deion_16.sheet.ron

@@ -28,3 +28,23 @@ scorecard (`../external-tools/reviewer-comparison.md`) is the baseline this effo
 | batch 3, scene preflight | kimi | 1 | 1 | 0 | 0 | A texture failure in the committed pass could occur after the live world was cleared. The replacement now installs only after it builds successfully. | 5 m 50 s |
 | batch 3, atomic scene replacement | kimi | 2 | 2 | 0 | 0 | A sidecar saved between passes could lose its change stamp, and browser preflight could upload an unchanged sheet twice. | 4 m 42 s |
 | batch 3, final sidecar adoption | kimi | 0 | 0 | 0 | 0 | “Verdict: Mergeable.” The browser also confirmed one sheet upload on cold open. | 4 m 10 s |
+| batch 4, engine | kimi | 0 | 0 | 0 | 0 | “Mergeable.” | 2 m 27 s |
+| batch 4, Pong text | kimi | 0 | 0 | 0 | 0 | “Mergeable based on static review.” The binary assets were checked locally against the pinned art commit. | 1 m 35 s |
+| batch 4, Deion sync | kimi | 3 | 3 | 0 | 0 | Retiring the old pair can leave a game still naming its PNG. Update consumer paths in the same change. The capsule destination stays PNG-only and concept masters remain reference-only. | 6 m 06 s |
+| batch 4, Deion sync | gemini | 3 | 2 | 1 | 0 | Masters can ship “hidden quarantined AI layers.” Paid builds use flattened pairs. A free master must have its verified export pair at the pin. The existing AI filename check already covers every extension. | 8 m 18 s |
+| batch 4, Deion rollout follow-up | kimi | 0 | 0 | 0 | 0 | “Resolved paths prevent relative-path bypass of the capsule guard.” | 2 m 09 s |
+| batch 4, Deion rollout follow-up | gemini | 2 | 0 | 2 | 0 | Confirmed that the capsule check receives a resolved list path and that no Python caller uses the renamed internal helper. | 0 m 50 s |
+| batch 4, Deion paid gate follow-up | kimi | 2 | 2 | 0 | 0 | “Symlinked Aseprite masters bypass the new paid-release gate.” The release README also needed the updated contract. | 2 m 35 s |
+| batch 4, Deion paid symlinks | kimi | 1 | 1 | 0 | 0 | “Clean-named symlinks still bypass both paid-release checks.” The gate now checks visible names and resolved targets. | 2 m 03 s |
+| batch 4, Deion paid link targets | kimi | 2 | 2 | 0 | 0 | “A trailing slash lets the root asset-directory symlink bypass target inspection.” The gate resolves the root independently and accepts directories with master-like suffixes. | 2 m 45 s |
+| batch 4, Deion paid asset root | kimi | 1 | 1 | 0 | 0 | “Resolved `ai_*` directories now bypass the paid-release gate.” Restored quarantine for the prefix on directories and tested it alongside a permitted `exports.ASE` directory. | 1 m 41 s |
+
+## Sprint totals
+
+| reviewer | reviews | findings | real | false | policy | partial |
+|---|---:|---:|---:|---:|---:|---:|
+| kimi | 22 | 42 | 42 | 0 | 0 | 0 |
+| gemini | 4 | 23 | 17 | 5 | 0 | 1 |
+| deepseek | 2 | 12 | 5 | 1 | 6 | 0 |
+| codex | 2 | 10 | 10 | 0 | 0 | 0 |
+| Total | 30 | 87 | 74 | 6 | 6 | 1 |

@@ -427,6 +427,20 @@ milestone's issues closed by their commits, the lessons to `log_archive.md`,
 `review/aseprite-native/` archived, the scorecard's totals, the follow-up issue for the
 expansions — is the planner's.
 
+**Delivered.** The engine's presentation loaders and guides landed in `12217dd`.
+Tong migrated all 13 sprite and presentation assets at its existing art pin in
+`fd096a4`. The Deion sync and release rules landed in `d3c3d2a`, and the working-set
+sync gate in `21da044`. A free game can sync a master once its verified PNG and
+sidecar are at the pin. The public capsule list uses PNG pairs. Paid builds use
+flattened pairs after human cleanup, and the release gate checks editable
+masters and symlink targets. The clip expansion remains tracked in #232.
+
+The engine and exporter each passed checks against all 112 committed art pairs.
+The final engine branch passed 2,353 workspace tests. In a before-and-after
+WebGPU run, Tong reached a match in both builds and rendered pixel-identical
+title screens. The game bundle went from 10,015,706 to 10,055,075 bytes, and the
+editor bundle from 14,491,315 to 14,531,738 bytes.
+
 **Order.** 1 → 2 → 3 → 4; batch 1 goes out only after External Tools batch 3 has landed (ruling
 (c)), and interleaves with its batches 4–8 one at a time.
 
