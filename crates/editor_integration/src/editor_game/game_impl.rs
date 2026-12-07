@@ -89,6 +89,7 @@ impl<G: Game> Game for EditorGame<G> {
     }
 
     fn update(&mut self, ctx: &mut GameContext) {
+        let exit_confirmation_was_up = self.exit_confirmation_up();
         self.prepare_frame(ctx);
         let window_size = self.points_window_size(ctx.window_size);
         self.render_early_overlays(ctx);
@@ -140,7 +141,11 @@ impl<G: Game> Game for EditorGame<G> {
         self.render_panels(ctx, &pickables);
         self.handle_viewport_picking(ctx.ui, ctx.input, ctx.world, ctx.assets, &pickables);
         self.handle_gizmo(ctx);
-        self.update_inner_game(ctx);
+        if exit_confirmation_was_up || self.exit_confirmation_up() {
+            ctx.time_scale = self.hold_editor_time(ctx.time_scale);
+        } else {
+            self.update_inner_game(ctx);
+        }
         self.finish_frame(ctx);
     }
 
@@ -170,6 +175,9 @@ impl<G: Game> Game for EditorGame<G> {
     }
 
     fn on_key_released(&mut self, key: KeyCode, ctx: &mut GameContext) {
+        if self.exit_confirmation_up() {
+            return;
+        }
         // Seal the arrow-nudge merge window: consecutive repeats of a held
         // arrow merged into one NudgeCommand (or, in the Conductor panel's sidebar, one
         // number field's arrow nudges into one song entry); releasing the key closes that
@@ -190,6 +198,10 @@ impl<G: Game> Game for EditorGame<G> {
 
     fn on_resize(&mut self, width: u32, height: u32) {
         self.inner.on_resize(width, height);
+    }
+
+    fn on_close_requested(&mut self) -> bool {
+        self.request_editor_exit() && self.inner.on_close_requested()
     }
 
     fn on_exit(&mut self) {
