@@ -65,21 +65,23 @@ impl TabPress {
 /// Where a dragged tab would land.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DropTarget {
+    /// At the start of the group, marked before its first drawn tab.
+    GroupStart(PanelId),
     /// After this drawn tab, in its group.
     AfterTab(PanelId),
     /// Over a strip's empty run: after its last drawn tab.
     StripEnd(PanelId),
-    /// A collapsed side strip, which draws no tabs: after its active panel.
+    /// A narrow side tab or collapsed side strip: after its active panel.
     CollapsedStrip(PanelId),
     /// A new group at the end of this edge.
     Edge(DockPosition),
 }
 
 impl DropTarget {
-    /// The panel the dropped one would follow; none for an edge.
-    fn follows(self) -> Option<PanelId> {
+    /// The panel the target points to; none for an edge.
+    fn anchor(self) -> Option<PanelId> {
         match self {
-            Self::AfterTab(tab) | Self::StripEnd(tab) | Self::CollapsedStrip(tab) => Some(tab),
+            Self::GroupStart(tab) | Self::AfterTab(tab) | Self::StripEnd(tab) | Self::CollapsedStrip(tab) => Some(tab),
             Self::Edge(_) => None,
         }
     }
@@ -87,6 +89,7 @@ impl DropTarget {
     /// The one action a drop here asks of the host.
     pub(super) fn action(self, dragged: PanelId) -> DockAction {
         match self {
+            Self::GroupStart(tab) => DockAction::GroupFirst(dragged, tab),
             Self::AfterTab(tab) | Self::StripEnd(tab) | Self::CollapsedStrip(tab) => DockAction::GroupWith(dragged, tab),
             Self::Edge(edge) => DockAction::MoveTo(dragged, edge),
         }
@@ -100,7 +103,7 @@ pub(super) struct GroupView {
     pub(super) bounds: Rect,
     /// The tabs its strip draws, in order; empty for a group drawn without a strip.
     pub(super) tabs: Vec<(PanelId, Rect)>,
-    /// For a collapsed side group, drawn as a vertical strip, the active panel it stands for.
+    /// For a side group drawn as one vertical tab or strip, the active panel it stands for.
     pub(super) collapsed_strip: Option<PanelId>,
     /// Whether the group is open as the overlay floating above the others.
     pub(super) overlay: bool,
@@ -123,7 +126,7 @@ impl DropFrame {
 }
 
 /// The target under `pointer` for a drag of `dragged`, in precedence: a drawn tab (any group's,
-/// whatever its collapse) or a strip's empty run, then a collapsed side strip, then an edge zone
+/// whatever its collapse) or a strip's empty run, then a vertical side tab or strip, then an edge zone
 /// the panel may move to. A tab or a strip wins over the zone it sits in, and the dragged
 /// panel's own tab is no target. Anywhere else there is none.
 pub(super) fn resolve_target(pointer: Vec2, dragged: PanelId, frame: &DropFrame) -> Option<DropTarget> {
@@ -139,7 +142,7 @@ pub(super) fn resolve_target(pointer: Vec2, dragged: PanelId, frame: &DropFrame)
 }
 
 /// A group's claim on the pointer: `None` when the group does not hold it, `Some(None)` when it
-/// does and offers nothing (a drop after the dragged panel itself), otherwise its target.
+/// does and offers nothing (a drop on the dragged panel's own tab or strip), otherwise its target.
 fn group_claim(pointer: Vec2, dragged: PanelId, group: &GroupView) -> Option<Option<DropTarget>> {
     let target = if let Some(active) = group.collapsed_strip {
         if !group.bounds.contains(pointer) { return None; }
@@ -148,10 +151,15 @@ fn group_claim(pointer: Vec2, dragged: PanelId, group: &GroupView) -> Option<Opt
         let &(last, _) = group.tabs.last()?;
         let strip = Rect::new(group.bounds.x, group.bounds.y, group.bounds.width, HEADER_HEIGHT);
         if !strip.contains(pointer) { return None; }
-        group.tabs.iter().find(|(_, bounds)| bounds.contains(pointer))
-            .map_or(DropTarget::StripEnd(last), |(tab, _)| DropTarget::AfterTab(*tab))
+        let &(first, bounds) = group.tabs.first()?;
+        if bounds.contains(pointer) && pointer.x < bounds.center().x {
+            DropTarget::GroupStart(first)
+        } else {
+            group.tabs.iter().find(|(_, bounds)| bounds.contains(pointer))
+                .map_or(DropTarget::StripEnd(last), |(tab, _)| DropTarget::AfterTab(*tab))
+        }
     };
-    Some((target.follows() != Some(dragged)).then_some(target))
+    Some((target.anchor() != Some(dragged)).then_some(target))
 }
 
 /// The edges whose zone holds `pointer`, the nearer side edge first, so a corner goes to the
@@ -250,16 +258,14 @@ impl DockArea {
             && group.panels.iter().all(|member| *member == id || !self.get_panel(*member).is_some_and(|panel| panel.visible))
     }
 
-    /// This frame's layout as the target resolution reads it. A narrow side group's one tab is
-    /// neither a strip nor a collapsed strip, so it is no target.
+    /// This frame's layout as the target resolution reads it.
     pub(super) fn drop_frame(&self, dragged: PanelId) -> DropFrame {
-        let groups = (0..self.groups.len()).filter(|index| self.group_visible(*index)).filter_map(|index| {
+        let groups = (0..self.groups.len()).filter(|index| self.group_visible(*index)).map(|index| {
             let group = &self.groups[index];
             let overlay = self.narrow_overlay == Some(index);
-            if self.narrow && Self::is_side(group.position) && !overlay { return None; }
             let collapsed_strip = (!self.has_tab_strip(index)).then_some(group.active);
             let tabs = if collapsed_strip.is_some() { Vec::new() } else { self.tab_layout(index).0 };
-            Some(GroupView { bounds: group.bounds, tabs, collapsed_strip, overlay })
+            GroupView { bounds: group.bounds, tabs, collapsed_strip, overlay }
         }).collect();
         let open_edges = DockPosition::EDGES
             .into_iter().filter(|edge| self.can_move_panel_to_edge(dragged, *edge) && !self.rests_alone_at(dragged, *edge)).collect();
@@ -280,13 +286,13 @@ fn chip_bounds(ui: &UIContext, theme: &EditorTheme, title: &str, pointer: Vec2) 
 }
 
 /// The one target under the pointer, told by shape and text, never by colour alone: an
-/// insertion bar after the tab the panel would follow, a ring round a collapsed strip, a
+/// insertion bar at the landing position, a ring round a vertical side tab or strip, a
 /// band along an edge with the edge's name in it.
 fn draw_target(ui: &mut UIContext, theme: &EditorTheme, frame: &DropFrame, target: DropTarget) {
     match target {
-        DropTarget::AfterTab(tab) | DropTarget::StripEnd(tab) => {
+        DropTarget::GroupStart(tab) | DropTarget::AfterTab(tab) | DropTarget::StripEnd(tab) => {
             let Some(bounds) = frame.tab_bounds(tab) else { return; };
-            let x = bounds.right();
+            let x = if matches!(target, DropTarget::GroupStart(_)) { bounds.x } else { bounds.right() };
             ui.rect(Rect::new(x - BAR_WIDTH / 2.0, bounds.y, BAR_WIDTH, bounds.height), theme.focus_ring);
             for y in [bounds.y, bounds.bottom() - 2.0] {
                 ui.rect(Rect::new(x - BAR_CAP_WIDTH / 2.0, y, BAR_CAP_WIDTH, 2.0), theme.focus_ring);

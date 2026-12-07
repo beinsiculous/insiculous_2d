@@ -91,6 +91,16 @@ impl Default for RenderManager {
 }
 
 impl RenderManager {
+    /// Invalidate cached views in both passes before drawing a resized texture.
+    pub fn evict_texture(&mut self, handle: TextureHandle) {
+        if let Some(pipeline) = &mut self.sprite_pipeline {
+            pipeline.evict_texture(handle);
+        }
+        if let Some(pipeline) = &mut self.ui_pipeline {
+            pipeline.evict_texture(handle);
+        }
+    }
+
     /// Create a new render manager with default settings.
     pub fn new() -> Self {
         Self {

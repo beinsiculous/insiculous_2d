@@ -97,7 +97,7 @@ fn render_body(editor: &mut EditorContext, ui: &mut UIContext, bounds: Rect, vie
     let accepts = |payload: &DragPayload| {
         matches!(payload, DragPayload::Sound { .. } | DragPayload::Song { .. } | DragPayload::SoundFont { .. })
     };
-    if editor.drag_drop.dragging_payload().is_some_and(accepts) && bounds.contains(ui.mouse_pos()) {
+    if editor.drag_drop.dragging_payload().is_some_and(accepts) && ui.is_pointer_over(bounds) {
         ui.rect_border(bounds, editor.theme.accent_blue, 2.0, 0.0);
     }
     if let Some((payload, _)) = editor.drag_drop.take_drop_in(bounds) {

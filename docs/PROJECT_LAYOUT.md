@@ -19,6 +19,7 @@ name.
 | `scenes/` | `.scene.ron` | `<name>.scene.ron` | `snake_case`; a two-player variant `<name>_2p` |
 | `scripts/` | `.rhai` | `<name>.rhai` | the entity or role it drives: `paddle.rhai`, `goal.rhai` |
 | `sprites/` | `.png` | `<name>.png` + `<name>.sheet.ron`, always the pair (a `.jpg`, `.jpeg` or `.bmp` image sits here too, with no sidecar) | `DEION_STYLE.md` §6: `snake_case`, a size suffix names the cell or the sheet (`_32x32`, `_480x288`), `ai_` prefix on an AI first cut |
+| `sprites/` | `.aseprite` | An Aseprite master (`.aseprite` or `.ase`) with its frames and tags | Same sprite naming rules as the PNG pair |
 | `sounds/` | `.wav` | recorded one-shots and loops (`.wav`, `.ogg`, `.mp3`, `.flac`) + `LICENSE` | `snake_case`, for the action: `jump.wav`, not `snd_jump.wav` |
 | `music/` | `.mid` | `<stem>.mid` + `<stem>.mid.ron` + `LICENSE`; `samples/` per `SONG_FORMAT.md` | `SONG_FORMAT.md` |
 | `soundfonts/` | `.sf2` | `<name>.sf2` + `LICENSE` | the game's or the bank's name |
@@ -64,11 +65,12 @@ And the engine writes a few names of its own, which the checker accepts:
 ## Migration-created projects
 
 The web playground's preserved projects follow this layout like any other full project.
-`pong-classic` (the stored-only copy of a saved bundled source project) and its recovery
-copies `pong-recovered`, `pong-recovered-2`, … are complete, editable asset trees: every
-file under `assets/` obeys the folders and names above, and a recovered copy is not
-read-only or archive-limited. The bundled source (`pong`) stays a normal bundled project
-and is never written by migration, recovery or reset.
+`tong` is the fresh bundled project and the normal editable match; `pong` remains a
+bundled source baseline. `pong-classic` (the stored-only copy of a saved bundled source
+project) and its recovery copies `pong-recovered`, `pong-recovered-2`, … are complete,
+editable asset trees: every file under `assets/` obeys the folders and names above, and a
+recovered copy is not read-only or archive-limited. The bundled source (`pong`) stays a
+normal bundled project and is never written by migration, recovery or reset.
 
 `assets/migrations.json` in a playground bundle is generated build metadata, not a project
 file: it names the relationship, the source's sorted-first entry scene and its complete
@@ -110,6 +112,15 @@ playground project are checked by hand before a change to them lands:
 ```sh
 scripts/check_project_layout.sh examples
 scripts/check_project_layout.sh crates/playground/assets/projects/pong
+scripts/check_project_layout.sh crates/playground/assets/projects/tong
+```
+
+The bundled Tong project's `sprites/` is sync-owned like a game's, so it is checked the
+same way:
+
+```sh
+python3 ../deion_assets/scripts/sync_sprites.py crates/playground/assets/projects/tong
+python3 ../deion_assets/scripts/sync_sprites.py crates/playground/assets/projects/tong --check
 ```
 
 `scripts/build_wasm.sh` checks pinned sprites against `deion_assets` before

@@ -186,7 +186,7 @@ impl<G: Game> EditorGame<G> {
                     let hot_reload = &self.hot_reload;
                     unapplied = self.command_history.rebase_session_entries(world, |restored| {
                         snapshot.restore(restored);
-                        hot_reload.prepare_session_sheet_animations(restored);
+                        hot_reload.apply_session_clip_history(restored);
                     });
                 }
             }
@@ -224,7 +224,7 @@ impl<G: Game> EditorGame<G> {
             self.command_history.drop_session_entries();
         }
         let dropped = self.restore_snapshot(world, paused_edits);
-        self.reapply_session_sheets(world);
+        self.reapply_session_sheets(world, paused_edits == PausedEdits::Keep);
         let kept = self.command_history.session_entry_count();
         self.command_history.end_session();
         self.restore_editing_camera();

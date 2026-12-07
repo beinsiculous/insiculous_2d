@@ -108,7 +108,7 @@ pub use asset_browser::{
 };
 pub use behavior_editor::edit_behavior;
 pub use confirm_dialog::{ConfirmChoice, ConfirmDialog};
-pub use drag_drop::{DragDropState, DragPayload, DRAG_THRESHOLD};
+pub use drag_drop::{DragDropState, DragPayload, SpriteTexture, DRAG_THRESHOLD};
 pub use song::{Gesture, SongDocument, SongEdit, SongEditError};
 pub use sound_field::edit_sound_field;
 pub use texture_field::{edit_texture_field, InspectorExtras};

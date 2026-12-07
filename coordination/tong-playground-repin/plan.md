@@ -178,9 +178,25 @@ Gate: `cargo test -p playground`, packaging tests, then `cargo check --workspace
 
 ### Batch 3 — Tong data project, synced art and rules tests (playground)
 
+**DONE — `d05b97f`.** Gemini's batch and three accepted-fix passes were reviewed by Claude,
+Codex and the planner across `review-10` through `review-13`; every finding has a recorded
+adjudication. All required gates pass on the committed tree. Batch 4 still owns the v9/site
+cutover, so #146 and #148 remain open.
+
 Files: new `crates/playground/assets/projects/tong/`, Tong rules tests, and updates to
 `docs/{SCRIPTING.md,PROJECT_LAYOUT.md,WEB_PLAYGROUND.md}` and `crates/playground/CLAUDE.md`.
 Keep the existing `pong` project/tests as frozen compatibility coverage.
+
+**Pre-handoff corrections, re-verified after Batch 2.** The seven-source pin is `de1390b67865d60137c2d43c9ecc09f417f84371`;
+the native reference is `../games/pong` at `719905e5c443744de80c40768dca9037bd299f77`. The entry
+scene is `assets/scenes/tong.scene.ron`. `ProjectHost::update_frame` remains `pub(crate)`: integration
+tests drive its public `Game` implementation through `GameHarness<ProjectHost>`, load the real scene
+through `SceneLoader::load_and_instantiate`, and insert `SceneInstance.physics` into the world as the
+editor's load path does. Tests that must inspect drained contacts may instead own a `PhysicsSystem`
+around the public `ScriptRunner` phases. Do not widen host APIs or add production scripting/physics
+seams for tests. Goal reactions are the reviewed tong `scored_on` and grill `score` one-shots;
+detached fire, particles and grid ripples stay excluded. `docs/WEB_PLAYGROUND.md` is 575 lines, so
+its Tong addition must fit within the same 600-line ceiling rather than append unchecked.
 
 - Sync seven core sheets from Tong's existing pinned `deion_assets` commit: left/right tongs,
   meatball, left/right grills, court tile and court edge. Include sidecars, `ai_` names and a new
@@ -198,6 +214,39 @@ Keep the existing `pong` project/tests as frozen compatibility coverage.
 Gate: Tong rules tests, `cargo test -p playground`, project-layout and sprite-sync checks.
 
 ### Batch 4 — playground v9 and site cutover (engine + insiculous_web)
+
+**DONE — engine `acd1ded`, web `2a48baa`.** Gemini authored Batch 4 and the web review-15..18 fix passes. Engine `review-14` (Claude 1 doc finding accepted, Codex 0, Kimi planner 0) and site `review-14` through `review-18` (Claude + Codex, both Mergeable on `review-18`; final narrow Codex F1 / Claude F3–F4 hunks user-adjudicated and gated by `npm run verify`) are all recorded in `reviewer-comparison.md` and `rebuttal-14.md`..`rebuttal-18.md`. All engine and web gates pass (`npm run verify` including 10/10 migration, 4/4 transition, 14/14 window, 40 MiB refresh `2,581 ms` / recovery `3,896 ms`). Closes `beinsiculous/insiculous_2d#146` and `#148`.
+
+**Pre-handoff corrections, re-verified after Batch 3 (`d05b97f`).** The engine remains on `jesse`;
+the web checkout is also on `jesse` at `c1b4362`. The five version lines are
+`crates/playground/src/web_entry.rs:5-9` and its constants at `:32`/`:34`. `docs/WEB_PLAYGROUND.md`
+is 587 lines and must stay below 600 by replacing its stale v8 invocation/tree/version text rather
+than appending; `docs/WEB_MIGRATIONS.md:13-19` already has the correct v9/Tong/migration invocation.
+`src/content.config.ts:32` still says Tong's data slug is `pong` and must be corrected with the
+frontmatter. Tong's game `wasm: '/games/tong/v9/game.js'` and Rust-editor
+`editor: '/playground/pong/v8/game.js'` are independent and do not move in this batch.
+
+The real site version targets are `PlaygroundEmbed.astro:26`, `preview.astro:31`,
+`postbuild-check.mjs:53-54`, `boot-check.mjs:51,55`, the new `public/playground/v9/` bundle and its
+`bundle-versions.json` reservation. Keep `public/playground/v8/`, delete only v6/v7 directories and
+retain all fingerprint records. `tests/bundle-versions.test.mjs` uses v8 as fixture data and is not
+a mechanical version-bump target. Record the built bundle with `npm run bundles:record --
+playground/v9` rather than editing its digest by hand.
+
+The page currently declares `playground_archive_slug(bytes): string` (`playground-boot.ts:30`) and
+calls it synchronously (`playground-project-transitions.ts:238`); both must become the shipped
+Promise contract and the lock must be taken only after it resolves. The picker refresh is the
+synchronous `refreshProjectList` at `playground-project-transitions.ts:64`, called from
+`playground-embed.ts:134`; it must await `playground_refresh_project_list()` before rebuilding any
+option, with the structured `migration` fields from `projects.rs:134-146` and the status `target`
+passed to `playground_recover_source(target)`. Add the recovery action without changing the
+engine. The existing pre-Wasm requested-source lock and engine redirect already provide the
+settled lock sequence; prove it in the browser instead of adding a second routing system.
+
+Real-browser coverage must run inside `npm run verify`, using focused scripts/modules rather than
+growing `boot-check.mjs` past readability. Cover every Batch 4 scenario, including the ~40 MiB
+source-asset picker/recovery measurement, and report measured milliseconds. No site manual-only
+or engine-only substitute is accepted for the cutover gate.
 
 Engine: bump `ASSET_BASE`/`BUNDLE_VERSION` to v9, refresh version docs/invocation, document Classic
 as the preserved project and v9 as forward-fix-only for data, and append `coordination/PROGRESS.md`.

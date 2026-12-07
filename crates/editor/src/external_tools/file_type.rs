@@ -54,6 +54,7 @@ pub enum ReloadPolicy {
     None,
     RecompileScript,
     ReloadDocument,
+    ReloadTexture,
     ReloadSheet,
     ReloadSong,
     ReloadSample,
@@ -107,6 +108,9 @@ impl FileType {
         if is_midi_path(path) {
             return Some(FileType::Midi);
         }
+        if common::asset_path::is_aseprite_path(path) {
+            return Some(FileType::Image);
+        }
         let extension = path.extension()?.to_str()?.to_ascii_lowercase();
         let file_type = match extension.as_str() {
             "rs" => FileType::RustSource,
@@ -140,10 +144,12 @@ impl FileType {
     }
 
     /// What a change to `path`, a file of this type, asks the editor to do. Only a
-    /// `.ron` consults the path: a sidecar's suffix says whose sidecar it is.
+    /// RON sidecars and art masters supply their own sheet metadata.
     pub fn reload_policy(self, path: &Path) -> ReloadPolicy {
         match self {
-            FileType::RustSource | FileType::DawProject | FileType::Image => ReloadPolicy::None,
+            FileType::RustSource | FileType::DawProject => ReloadPolicy::None,
+            FileType::Image if common::asset_path::is_aseprite_path(path) => ReloadPolicy::ReloadSheet,
+            FileType::Image => ReloadPolicy::ReloadTexture,
             FileType::RhaiScript => ReloadPolicy::RecompileScript,
             FileType::Ron => ron_reload_policy(path),
             FileType::Midi | FileType::SoundFont => ReloadPolicy::ReloadSong,
@@ -234,6 +240,8 @@ mod tests {
             ("art/ship.png", FileType::Image, ToolCategory::Art),
             ("art/ship.jpeg", FileType::Image, ToolCategory::Art),
             ("art/ship.gif", FileType::Image, ToolCategory::Art),
+            ("art/ship.ASE", FileType::Image, ToolCategory::Art),
+            ("art/ship.aseprite", FileType::Image, ToolCategory::Art),
         ];
         for (path, file_type, category) in rows {
             assert_eq!(FileType::of(Path::new(path), &daw), Some(file_type), "{path}");
@@ -266,9 +274,10 @@ mod tests {
     }
 
     #[test]
-    fn test_rust_source_and_images_reload_nothing() {
+    fn test_images_reload_pixels_and_masters_reload_sheets() {
         assert_eq!(FileType::RustSource.reload_policy(Path::new("src/main.rs")), ReloadPolicy::None);
-        assert_eq!(FileType::Image.reload_policy(Path::new("art/ship.png")), ReloadPolicy::None);
+        assert_eq!(FileType::Image.reload_policy(Path::new("art/ship.png")), ReloadPolicy::ReloadTexture);
+        assert_eq!(FileType::Image.reload_policy(Path::new("art/ship.ASE")), ReloadPolicy::ReloadSheet);
         assert_eq!(FileType::DawProject.reload_policy(Path::new("music/theme.evil")), ReloadPolicy::None);
         assert_eq!(FileType::SoundFont.reload_policy(Path::new("cast.sf2")), ReloadPolicy::ReloadSong);
     }

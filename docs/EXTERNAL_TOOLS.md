@@ -47,7 +47,7 @@ setting: you pick the tools, the engine knows what a file means.
 | Audio sample | `.wav`, `.ogg`, `.flac`, `.mp3` | Sample | the asset folder | reload the sample; reload the playing song when it names the sample |
 | DAW project | the DAW project extensions (`.evil`, `.prj`, `.nsp` by default) | Music | the asset folder | nothing: a workstation's project is not an asset |
 | SoundFont | `.sf2` | Music | the asset folder | reload the playing song when it names the bank |
-| Image | `.png`, `.jpg`, `.jpeg`, `.bmp`, `.gif` | Art | the asset folder | nothing here; the texture reload and `.aseprite` files are the Aseprite work's (`coordination/aseprite-native/plan.md`) |
+| Image | `.png`, `.jpg`, `.jpeg`, `.bmp`, `.gif`, `.aseprite`, `.ase` | Art | the asset folder | reload image pixels or the master's complete sprite sheet |
 
 A file of any other type has no tool: a request for one says "No external tool opens <file>:
 its type is unknown". A song's sidecar is the MIDI file's whole name with `.ron` added

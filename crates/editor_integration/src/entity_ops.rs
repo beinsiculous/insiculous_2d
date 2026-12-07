@@ -155,25 +155,28 @@ pub fn create_archetype(
     }
 }
 
-/// Assign a texture handle to an entity's Sprite, recording an undo entry.
+/// Assign a texture and its default region to a Sprite in one undo entry.
 /// Returns false (and records nothing) when the entity has no Sprite or the
 /// texture is unchanged. Used by the asset browser's Assign button and drops.
-pub fn assign_sprite_texture(
+pub fn assign_sprite_texture<'path>(
     world: &mut World,
     entity: EntityId,
-    texture_handle: u32,
+    texture: editor::SpriteTexture,
+    texture_path: impl Fn(u32) -> Option<&'path str>,
     history: &mut editor::CommandHistory,
 ) -> bool {
     let Some(old) = world.get::<Sprite>(entity).cloned() else {
         return false;
     };
-    if old.texture_handle == texture_handle {
+    let mut new = old.clone();
+    texture.assign_to(&mut new, texture_path(old.texture_handle));
+    if old.texture_handle == new.texture_handle
+        && old.tex_region == new.tex_region && old.master_first_cell == new.master_first_cell
+    {
         return false;
     }
-    let mut new = old.clone();
-    new.texture_handle = texture_handle;
     if let Some(sprite) = world.get_mut::<Sprite>(entity) {
-        sprite.texture_handle = texture_handle;
+        *sprite = new.clone();
     }
     // Discrete assignments are discrete undo entries — no merging.
     history.push_already_executed(Box::new(editor::commands::SetSpriteCommand::new(
@@ -182,20 +185,22 @@ pub fn assign_sprite_texture(
     true
 }
 
-/// Create a sprite entity showing `texture_handle` at `position`, named from
+/// Create a sprite entity showing a texture at `position`, named from
 /// the asset's file stem, and record its creation for undo. Used when a
 /// texture is dropped on empty viewport space.
 pub fn create_sprite_entity_with_texture(
     world: &mut World,
     selection: &mut Selection,
     position: Vec2,
-    texture_handle: u32,
+    texture: editor::SpriteTexture,
     name_stem: &str,
     counter: &mut u32,
     history: &mut editor::CommandHistory,
 ) -> EntityId {
     let entity = create_base_entity(world, selection, position, name_stem, counter);
-    world.add_component(&entity, Sprite::new(texture_handle)).ok();
+    let mut sprite = Sprite::new(texture.handle);
+    texture.assign_to(&mut sprite, None);
+    world.add_component(&entity, sprite).ok();
     history.push_already_executed(Box::new(
         editor::commands::CreateEntityCommand::already_created(world, entity),
     ));
@@ -340,26 +345,50 @@ mod tests {
         let bare = create_empty_entity(&mut world, &mut selection, Vec2::ZERO, &mut counter);
         let mut history = CommandHistory::new();
 
-        assert!(assign_sprite_texture(&mut world, sprite, 7, &mut history));
+        let master = editor::SpriteTexture { handle: 7, first_cell: Some([0.0, 0.0, 0.25, 0.5]) };
+        assert!(assign_sprite_texture(&mut world, sprite, master, |_| None, &mut history));
         assert_eq!(world.get::<Sprite>(sprite).map(|s| s.texture_handle), Some(7));
+        assert_eq!(world.get::<Sprite>(sprite).map(|s| s.tex_region), master.first_cell);
         assert!(history.undo(&mut world));
         assert_eq!(world.get::<Sprite>(sprite).map(|s| s.texture_handle), Some(0), "undo restores the old texture");
+        assert_eq!(world.get::<Sprite>(sprite).unwrap().tex_region, [0.0, 0.0, 1.0, 1.0]);
 
-        assert!(!assign_sprite_texture(&mut world, sprite, 0, &mut history), "same handle is a no-op");
-        assert!(!assign_sprite_texture(&mut world, bare, 7, &mut history), "no Sprite is a no-op");
+        let original = editor::SpriteTexture { handle: 0, first_cell: None };
+        assert!(!assign_sprite_texture(&mut world, sprite, original, |_| None, &mut history), "same handle is a no-op");
+        assert!(!assign_sprite_texture(&mut world, bare, master, |_| None, &mut history), "no Sprite is a no-op");
         assert!(!history.can_undo(), "no-ops record nothing");
+    }
+
+    #[test]
+    fn replacing_a_master_with_a_png_resets_the_crop_and_undo_restores_the_first_cell() {
+        let mut world = World::new();
+        let entity = world.create_entity();
+        let master_region = [0.0, 0.0, 0.25, 1.0];
+        let mut sprite = Sprite::new(7);
+        sprite.tex_region = master_region;
+        world.add_component(&entity, sprite).unwrap();
+        let mut history = CommandHistory::new();
+        let image = editor::SpriteTexture { handle: 8, first_cell: None };
+        assert!(assign_sprite_texture(&mut world, entity, image, |_| Some("hero.ase"), &mut history));
+        let assigned = world.get::<Sprite>(entity).unwrap();
+        assert_eq!(assigned.texture_handle, 8);
+        assert_eq!(assigned.tex_region, [0.0, 0.0, 1.0, 1.0]);
+        assert!(history.undo(&mut world));
+        assert_eq!(world.get::<Sprite>(entity).unwrap().tex_region, master_region);
     }
 
     #[test]
     fn test_texture_dropped_on_empty_space_spawns_an_undoable_named_sprite() {
         let (mut world, mut selection, mut counter) = (World::new(), Selection::new(), 0);
         let mut history = CommandHistory::new();
+        let master = editor::SpriteTexture { handle: 9, first_cell: Some([0.0, 0.0, 0.25, 0.5]) };
 
         let entity = create_sprite_entity_with_texture(
-            &mut world, &mut selection, Vec2::new(50.0, -20.0), 9, "crate", &mut counter, &mut history,
+            &mut world, &mut selection, Vec2::new(50.0, -20.0), master, "crate", &mut counter, &mut history,
         );
 
         assert_eq!(world.get::<Sprite>(entity).map(|s| s.texture_handle), Some(9));
+        assert_eq!(world.get::<Sprite>(entity).map(|s| s.tex_region), master.first_cell);
         assert_eq!(world.get::<common::Transform2D>(entity).map(|t| t.position), Some(Vec2::new(50.0, -20.0)));
         assert!(
             world.get::<Name>(entity).is_some_and(|n| n.as_str().starts_with("crate")),

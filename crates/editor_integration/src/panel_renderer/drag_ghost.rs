@@ -11,13 +11,17 @@ use engine_core::contexts::GameContext;
 /// under the cursor inert for the frame.
 pub(crate) fn render_drag_ghost(editor: &mut EditorContext, ctx: &mut GameContext) {
     match editor.drag_drop.dragging_payload() {
-        Some(DragPayload::Texture { handle, .. }) => {
-            let handle = *handle;
+        Some(DragPayload::Texture { texture, .. }) => {
             let mouse = ctx.ui.mouse_pos();
             let ghost = ui::Rect::new(mouse.x - 24.0, mouse.y - 24.0, 48.0, 48.0);
             // DragGhost band: the ghost rides above even an open dropdown.
             ctx.ui.begin_overlay_in(ui::UiLayer::DragGhost, ghost);
-            ctx.ui.image(ghost, handle, ui::Color::new(1.0, 1.0, 1.0, 0.8));
+            ctx.ui.image_region(
+                ghost,
+                texture.handle,
+                ui::Color::new(1.0, 1.0, 1.0, 0.8),
+                texture.first_cell.unwrap_or([0.0, 0.0, 1.0, 1.0]),
+            );
             ctx.ui.end_overlay();
         }
         // A script, a sound, a song and a SoundFont have no thumbnail: the ghost is the

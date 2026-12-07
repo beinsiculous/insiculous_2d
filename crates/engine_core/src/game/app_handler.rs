@@ -34,9 +34,27 @@ fn is_input_event(event: &WindowEvent) -> bool {
         WindowEvent::KeyboardInput { .. }
             | WindowEvent::MouseInput { .. }
             | WindowEvent::CursorMoved { .. }
+            | WindowEvent::CursorEntered { .. }
+            | WindowEvent::CursorLeft { .. }
             | WindowEvent::MouseWheel { .. }
             | WindowEvent::Focused(false)
     )
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod input_event_tests {
+    use super::*;
+    use winit::event::DeviceId;
+
+    #[test]
+    fn cursor_entry_and_exit_wake_the_idle_loop() {
+        for event in [
+            WindowEvent::CursorEntered { device_id: DeviceId::dummy() },
+            WindowEvent::CursorLeft { device_id: DeviceId::dummy() },
+        ] {
+            assert!(is_input_event(&event));
+        }
+    }
 }
 
 /// Whether a mouse button is held right now. Read from the device state

@@ -25,6 +25,7 @@ pub(super) fn kind_for_path(path: &Path, daw_project_extensions: &[String]) -> O
         return Some(AssetKind::Companion);
     }
     if is_midi_path(path) { return Some(AssetKind::Song); }
+    if common::asset_path::is_aseprite_path(path) { return Some(AssetKind::Aseprite); }
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "png" | "jpg" | "jpeg" | "bmp" => Some(AssetKind::Image),
         "ron" => Some(AssetKind::Scene),
@@ -164,7 +165,7 @@ pub fn scan_assets(base: &Path, daw_project_extensions: &[String]) -> AssetScan 
                 .is_some_and(|key| companions_here.contains(&key));
             scan.files.push(AssetEntry {
                 name: name.into(), relative_path, kind, has_sidecar,
-                texture_handle: None, load_failed: false, image_size: None,
+                texture_handle: None, load_failed: false, image_size: None, first_cell: None,
             });
         }
     }
@@ -195,6 +196,7 @@ const CONVENTIONS: &[Convention] = &[
     Convention { kind: AssetKind::Scene, root: "scenes/", extension: ".scene.ron" },
     Convention { kind: AssetKind::Script, root: "scripts/", extension: ".rhai" },
     Convention { kind: AssetKind::Image, root: "sprites/", extension: ".png" },
+    Convention { kind: AssetKind::Aseprite, root: "sprites/", extension: ".aseprite" },
     Convention { kind: AssetKind::Sound, root: "sounds/", extension: ".wav" },
     Convention { kind: AssetKind::Song, root: "music/", extension: ".mid" },
     Convention { kind: AssetKind::SoundFont, root: "soundfonts/", extension: ".sf2" },

@@ -24,7 +24,7 @@ fn image(name: &str) -> AssetEntry {
         kind: AssetKind::Image,
         texture_handle: None,
         load_failed: false,
-            has_sidecar: false, image_size: None,
+            has_sidecar: false, image_size: None, first_cell: None,
     }
 }
 

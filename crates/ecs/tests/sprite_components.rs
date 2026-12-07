@@ -217,7 +217,7 @@ fn test_component_meta_field_order_matches_the_inspector() {
         (
             Sprite::type_name(),
             &[
-                "offset", "rotation", "scale", "tex_region", "color", "depth", "visible", "emissive",
+                "offset", "rotation", "scale", "tex_region", "master_first_cell", "color", "depth", "visible", "emissive",
                 "alpha_cutoff", "texture_handle",
             ],
         ),

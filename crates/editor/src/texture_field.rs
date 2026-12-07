@@ -56,16 +56,17 @@ pub struct InspectorExtras<'a> {
 
 /// Render a texture slot: label + a boxed value showing the texture's path
 /// (falling back to the raw handle), acting as a drop target for
-/// [`DragPayload::Texture`]. Returns `Changed(handle)` when a drop lands.
+/// [`DragPayload::Texture`]. Returns the texture and default region on a change.
 pub fn edit_texture_field(
     ui: &mut UIContext,
     label: &str,
-    handle: u32,
+    sprite: &ecs::Sprite,
     drag_drop: &mut DragDropState,
     display: Option<&str>,
     layout: RowLayout,
     style: &EditableFieldStyle,
-) -> EditResult<u32> {
+) -> EditResult<crate::SpriteTexture> {
+    let handle = sprite.texture_handle;
     draw_field_label(ui, label, &layout, style);
 
     let slot_bounds = ui::Rect::new(
@@ -77,7 +78,7 @@ pub fn edit_texture_field(
 
     // Slot box; highlight while a texture drag hovers it
     let dragging_texture = matches!(drag_drop.dragging_payload(), Some(DragPayload::Texture { .. }));
-    let hovered = slot_bounds.contains(ui.mouse_pos());
+    let hovered = ui.is_pointer_over(slot_bounds);
     ui.rect_rounded(slot_bounds, style.slot_bg, 2.0);
     if dragging_texture && hovered {
         ui.rect_border(slot_bounds, style.drop_highlight, 2.0, 2.0);
@@ -100,11 +101,13 @@ pub fn edit_texture_field(
         slot_bounds.width,
         slot_bounds.height,
     );
-    if let Some((DragPayload::Texture { handle: new_handle, .. }, _)) =
+    if let Some((DragPayload::Texture { texture, .. }, _)) =
         drag_drop.take_drop_in(drop_bounds)
     {
-        if new_handle != handle {
-            return EditResult::Changed(new_handle);
+        if texture.handle != handle || texture.first_cell.is_some_and(|region| {
+            region != sprite.tex_region || Some(region) != sprite.master_first_cell
+        }) {
+            return EditResult::Changed(texture);
         }
     }
     EditResult::Unchanged
@@ -118,8 +121,8 @@ mod tests {
     use glam::Vec2;
 
     /// Arm a texture drag, move past the threshold, release at `pos`.
-    fn drop_texture_at(drag_drop: &mut DragDropState, handle: u32, pos: Vec2) {
-        drag_drop.arm(DragPayload::Texture { handle, path: "tex.png".into() }, Vec2::ZERO);
+    fn drop_texture_at(drag_drop: &mut DragDropState, texture: crate::SpriteTexture, pos: Vec2) {
+        drag_drop.arm(DragPayload::Texture { texture, path: "tex.png".into() }, Vec2::ZERO);
         drag_drop.begin_frame(Vec2::new(50.0, 50.0), true, false);
         drag_drop.begin_frame(pos, false, true);
     }
@@ -129,10 +132,13 @@ mod tests {
         let style = EditableFieldStyle::default();
         // The slot spans x: 10+label_width .. +input_width+40, y: 12 .. 12+row_height-4.
         let slot_center = Vec2::new(10.0 + style.label_width + 20.0, 12.0 + 8.0);
+        let image = crate::SpriteTexture { handle: 7, first_cell: None };
+        let master = crate::SpriteTexture { handle: 1, first_cell: Some([0.0, 0.0, 0.25, 0.5]) };
         let cases = [
-            (7, slot_center, EditResult::Changed(7)),
-            (7, Vec2::new(700.0, 500.0), EditResult::Unchanged), // dropped elsewhere
-            (1, slot_center, EditResult::Unchanged),               // the handle it already has
+            (image, slot_center, EditResult::Changed(image)),
+            (image, Vec2::new(700.0, 500.0), EditResult::Unchanged),
+            (crate::SpriteTexture { handle: 1, first_cell: None }, slot_center, EditResult::Unchanged),
+            (master, slot_center, EditResult::Changed(master)),
         ];
         for (dropped, at, expected) in cases {
             let mut ui = UIContext::new();
@@ -143,11 +149,11 @@ mod tests {
             let result = frame(&mut ui, &input, |ui| {
                 let layout = field_row(Vec2::new(10.0, 10.0), 10.0, 400.0, &style);
                 edit_texture_field(
-                    ui, "Texture", 1, &mut drag_drop, Some("old.png"), layout, &style,
+                    ui, "Texture", &ecs::Sprite::new(1), &mut drag_drop, Some("old.png"), layout, &style,
                 )
             });
 
-            assert_eq!(result, expected, "dropping handle {dropped} at {at} (a no-op drop must not dirty the scene)");
+            assert_eq!(result, expected, "dropping {dropped:?} at {at}");
         }
     }
 }

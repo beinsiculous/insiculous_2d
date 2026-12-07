@@ -382,6 +382,18 @@ ctx.world.add_component(&hero, animation).ok();
 ```
 
 Playback rules worth knowing:
+- Pass `sprites/deion.aseprite` or `sprites/deion.ase` to load frames and tagged
+  clips directly from an Aseprite master. A plain sprite assigned a master in
+  the editor starts on its first cell. When a scene loads a master, a region of
+  `(0.0, 0.0, 1.0, 1.0)` also selects the first cell. This applies to omitted and
+  explicit defaults. A selected clip takes over when its frame resolves.
+  Other regions retain their authored values until a clip supplies its frame.
+- The editor refreshes file textures in place after a valid save. A master
+  reload updates live sprites, thumbnails, grids, and clips. Paused animations
+  keep their position when possible. A missing tag stops the animation on the
+  first cell and retains its name. A game-held `SpriteSheet` is a snapshot.
+  Load it again to read the latest grid and clips, as a game's `init` does on
+  a new play session.
 - **`play(name)` always restarts** at frame 0 — it's a transition call. From
   code that re-asserts its clip every frame (a state machine), use
   **`ensure_playing(name)`**, which only restarts when the named clip isn't

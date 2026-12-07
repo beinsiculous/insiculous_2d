@@ -102,6 +102,7 @@ pub enum DrawCommand {
         bounds: Rect,
         texture_id: u32,
         tint: Color,
+        texture_region: [f32; 4],
         corner_radius: f32,
         depth: f32,
     },

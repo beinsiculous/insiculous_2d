@@ -128,7 +128,7 @@ impl PhysicsSystem {
                 if let Some(coll) = world.get_mut::<Collider>(entity) {
                     coll.handle = collider.handle;
                 }
-                if !needs_add {
+                if edited && recorded.is_some() {
                     self.pushed_edits_last_update += 1;
                 }
                 if let Some(baseline) = self.baselines.get_mut(&entity) {

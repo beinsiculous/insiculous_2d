@@ -69,6 +69,7 @@ player-aware settings layer (the universal mapping games consume).
 | Gamepad disconnect drops state so sources read released without firing a `just_released` edge | `tests/input_handler_integration.rs test_pads_register_on_first_event_or_connect_and_disconnect_drops_state_without_an_edge` |
 | `InputMapping::new()` is empty with no implicit bindings, requiring explicit binding configuration | `tests/input_mapping.rs test_new_mapping_binds_nothing_implicitly` |
 | Scroll pixel deltas must be normalized to notches (`PixelDelta` ÷ 100) | `tests/mouse.rs test_wheel_notches_and_trackpad_pixels_accumulate_as_notches_and_clear_each_frame` |
+| `CursorLeft` records an absent cursor until `CursorEntered` or a move; its last position must not keep hovering | `tests/mouse.rs test_cursor_entry_and_exit_are_processed_at_the_window_boundary` |
 
 ## Testing
 - `cargo test -p input` — 0 failed, 0 ignored

@@ -106,6 +106,16 @@ impl FileWatch {
         self.registered = paths;
     }
 
+    /// Use the stamp the host loaded before the first poll, which may already see an edit.
+    pub fn seed_loaded_stamp(&mut self, path: PathBuf, stamp: Option<ChangeStamp>) {
+        if self.registered.contains(&path) {
+            self.observed.entry(path).or_insert(Observation {
+                settled: Some(stamp.map_or(Observed::Absent, Observed::Present)),
+                pending: None,
+            });
+        }
+    }
+
     /// The editor wrote `path` itself and read `stamp` right after: that is the path's
     /// state now, and a change caught before this note is dropped. A write by another
     /// program after it still differs from `stamp`, so it is reported.

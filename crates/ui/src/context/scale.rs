@@ -54,6 +54,11 @@ impl UIContext {
         self.draw_list.image(self.to_physical(bounds), texture_id, tint);
     }
 
+    /// Draw a textured image sampling a normalized rectangle within its texture.
+    pub fn image_region(&mut self, bounds: Rect, texture_id: u32, tint: Color, texture_region: [f32; 4]) {
+        self.draw_list.image_region(self.to_physical(bounds), texture_id, tint, texture_region);
+    }
+
     /// Draw a circle.
     pub fn circle(&mut self, center: Vec2, radius: f32, color: Color) {
         self.draw_list.circle(center * self.pixels_per_point, self.to_physical_length(radius), color);

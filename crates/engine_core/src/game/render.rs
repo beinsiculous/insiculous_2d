@@ -145,7 +145,10 @@ impl<G: Game> GameRunner<G> {
             self.ui_batcher.batches().values().filter(|batch| !batch.instances.is_empty()).collect();
         let ui_batch_refs: Vec<&SpriteBatch> = self.ui_runs.build(&ui_batches).iter().collect();
 
-        if let Some(asset_manager) = &self.asset_manager {
+        if let Some(asset_manager) = &mut self.asset_manager {
+            for handle in asset_manager.take_replaced_texture_views() {
+                self.render_manager.evict_texture(handle);
+            }
             let textures = asset_manager.textures();
             if let Err(error) = self.render_manager.render(&batch_refs, &ui_batch_refs, textures) {
                 if matches!(error, renderer::RendererError::DeviceLost) {

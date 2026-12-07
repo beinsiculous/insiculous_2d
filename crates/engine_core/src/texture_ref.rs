@@ -14,8 +14,7 @@ use crate::scene_data::SceneLoadError;
 
 pub(crate) const RUNTIME_RGBA_TEXTURE_REF: &str = "#rgba";
 
-/// What a `.sheet.ron` sidecar contributes to a `SpriteAnimation`: how the
-/// sheet is cut up, and the clips authored over it.
+/// A sheet's grid and clips, from a PNG sidecar or an Aseprite master.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SheetData {
     pub grid: SheetGrid,
@@ -34,20 +33,22 @@ pub trait TextureResolver {
     /// Resolve a texture reference string to a handle.
     fn resolve_texture(&mut self, texture_ref: &str) -> Result<TextureHandle, SceneLoadError>;
 
-    /// Read the sidecar belonging to a sheet PNG, if there is a usable one.
+    /// Read a sheet's metadata from its source, if usable.
     ///
-    /// `texture_ref` is the PNG path; the sidecar is its same-stem
-    /// `.sheet.ron` neighbour. `None` covers every "carry on without it"
-    /// case — no sidecar, unreadable PNG, malformed RON — so a scene load
-    /// falls back to its baked values rather than dying on a half-saved
-    /// file. Implementations warn; they do not fail.
+    /// A PNG gets its metadata from a same-stem `.sheet.ron` sidecar.
+    /// A resolver that supplies a composed Aseprite texture should also
+    /// supply its sheet metadata so the scene can resolve the first cell.
+    /// With no usable metadata, scene loading uses its baked values.
     fn sheet_for(&mut self, _texture_ref: &str) -> Option<SheetData> {
         None
     }
 
-    /// Drop any cached sidecar reads, so the next resolve sees the files as
-    /// they are on disk. Called at the start of every scene load.
+    /// Refresh sheet lookups at the start of a scene load.
+    /// A loaded texture keeps its metadata until the whole sheet validates.
     fn clear_sidecar_cache(&mut self) {}
+
+    /// Keep live sheet replacements out of a speculative scene load.
+    fn set_scene_preflight(&mut self, _active: bool) {}
 }
 
 impl TextureResolver for AssetManager {
@@ -63,6 +64,10 @@ impl TextureResolver for AssetManager {
         // Spelled out rather than `self.clear_sidecar_cache()`, which would
         // read as recursion even though the inherent method wins.
         AssetManager::clear_sidecar_cache(self)
+    }
+
+    fn set_scene_preflight(&mut self, active: bool) {
+        self.scene_preflight = active;
     }
 }
 
@@ -90,6 +95,11 @@ pub(crate) fn resolve_texture(
         );
         Ok(TextureHandle::WHITE)
     } else {
+        if common::asset_path::is_aseprite_path(std::path::Path::new(texture_ref)) {
+            return assets.load_master(texture_ref)
+                .map(|(texture, _)| texture)
+                .map_err(|error| SceneLoadError::TextureLoadError(error.to_string()));
+        }
         // Load as file path. A sheet declares its own sampling in its
         // `.sheet.ron` sidecar, so scene-referenced pixel-art sheets get
         // Nearest without every game repeating itself; anything without a

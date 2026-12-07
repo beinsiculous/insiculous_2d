@@ -120,6 +120,8 @@ impl DockPosition {
 pub enum DockAction {
     MoveTo(PanelId, DockPosition),
     GroupWith(PanelId, PanelId),
+    /// Put the first panel at the start of the second panel's group.
+    GroupFirst(PanelId, PanelId),
     Show(PanelId),
     Hide(PanelId),
 }

@@ -66,6 +66,8 @@ pub struct EditorRunOptions {
     /// The mailbox a host with no file watcher files an import of the open song's `.mid` in;
     /// the frame takes it before the watcher's changes and the document adopts its score.
     pub song_import: Option<Arc<Mutex<Option<SongImport>>>>,
+    /// Raised by the web bridge after importing an asset the browser should discover.
+    pub asset_imported: Option<Arc<Mutex<std::collections::BTreeSet<String>>>>,
     /// The status bar's current snapshot and pending errors, mirrored after every frame for
     /// the host's live region and Copy control.
     pub status_text: Option<Arc<Mutex<editor::status_bar::StatusMirror>>>,
@@ -122,6 +124,7 @@ pub fn run_game_with_editor_opts<G: Game>(
     editor_game.preview_open = options.preview_open;
     editor_game.open_song_mirror = options.open_song;
     editor_game.song_import = options.song_import;
+    editor_game.asset_imported = options.asset_imported;
     editor_game.status_text_mirror = options.status_text;
     editor_game.system_clipboard = options.system_clipboard;
     #[cfg(not(target_arch = "wasm32"))]

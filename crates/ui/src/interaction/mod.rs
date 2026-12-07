@@ -433,7 +433,7 @@ impl InteractionManager {
 
         // Determine state and interactions
         let is_active = self.active_widget == Some(id);
-        let is_hot = mouse_in_bounds;
+        let is_hot = self.input.mouse_inside_window && mouse_in_bounds;
 
         // Click happens when mouse is released while active AND still over the widget
         let clicked = is_active && self.input.mouse_just_released && mouse_in_bounds;

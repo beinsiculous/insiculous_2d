@@ -57,6 +57,45 @@ fn assert_session_untouched(editor: &EditorGame<DummyGame>, world: &World, case:
 }
 
 #[test]
+fn scene_replacement_keeps_unsaved_work_when_a_texture_fails_after_preflight() {
+    #[derive(Default)]
+    struct VanishingTexture {
+        preflight: bool,
+    }
+
+    impl engine_core::TextureResolver for VanishingTexture {
+        fn set_scene_preflight(&mut self, active: bool) {
+            self.preflight = active;
+        }
+
+        fn resolve_texture(&mut self, path: &str) -> Result<renderer::TextureHandle, engine_core::SceneLoadError> {
+            if self.preflight {
+                Ok(renderer::TextureHandle::WHITE)
+            } else {
+                Err(engine_core::SceneLoadError::TextureLoadError(path.to_string()))
+            }
+        }
+    }
+
+    let mut world = World::new();
+    let mut editor = session_with_unsaved_work(&mut world);
+    let original = world.entities()[0];
+    world.insert_resource(42_u32);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("next.scene.ron");
+    std::fs::write(&path, r#"SceneData(name: "Next", entities: [
+        (components: [Sprite(texture: "hero.png")]),
+    ])"#).unwrap();
+
+    let error = editor.load_scene(&mut world, &mut VanishingTexture::default(), &path).unwrap_err();
+
+    assert!(error.to_string().contains("hero.png"));
+    assert_session_untouched(&editor, &world, "second pass");
+    assert_eq!(world.entities(), [original]);
+    assert_eq!(world.resource::<u32>(), Some(&42));
+}
+
+#[test]
 fn test_save_writes_a_file_that_parses_back_and_clears_dirty() -> std::io::Result<()> {
     let dir = tempfile::tempdir()?;
     let mut editor = editor_game();

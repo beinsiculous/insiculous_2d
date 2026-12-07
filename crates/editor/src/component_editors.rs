@@ -161,8 +161,10 @@ pub fn edit_sprite(
         inspector.f32("Depth", sprite.depth, ranges::DEPTH).assign(&mut new.depth, &mut hint, "depth");
     });
 
-    // Texture slot: shows the resolved path, accepts asset-browser drops
-    inspector.texture("Texture", sprite.texture_handle, extras).assign(&mut new.texture_handle, &mut hint, "texture_handle");
+    if let EditResult::Changed(texture) = inspector.texture("Texture", sprite, extras) {
+        texture.assign_to(&mut new, extras.texture_display.as_deref());
+        hint = Some("texture_handle");
+    }
 
     hint.map(|field_hint| ComponentEdit { new_value: new, field_hint })
 }

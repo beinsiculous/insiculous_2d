@@ -21,16 +21,20 @@ playground/<version>/
         │   └── assets/
         ├── pong/
         │   └── assets/
+        ├── tong/
+        │   └── assets/
         └── game-template/
             └── assets/
 ```
 
 Invocation of record, run from the engine root:
 ```sh
-scripts/build_wasm.sh crates/playground playground --kind playground --version v8 \
+scripts/build_wasm.sh crates/playground playground --kind playground --version v9 \
     --project examples=Examples=examples \
     --project pong=Pong=crates/playground/assets/projects/pong \
+    --project tong=Tong=crates/playground/assets/projects/tong \
     --project game-template="Game Template"=../games/game-template \
+    --migration pong-classic=pong="Pong Classic"=tong \
     --sync ../insiculous_web/public
 ```
 
@@ -43,7 +47,7 @@ Each entry carries:
 {
   "slug": "examples",
   "title": "Examples",
-  "bundle_version": "v8",
+  "bundle_version": "v9",
   "content_hash": "<sha256-hex>",
   "origin": "bundled"
 }
@@ -53,16 +57,16 @@ the project's `<dir>/assets`.
 
 ## The bundle contract
 
-`ASSET_BASE = "/playground/v8/assets"` and `BUNDLE_VERSION = "v8"` (`web_entry.rs`). The
+`ASSET_BASE = "/playground/v9/assets"` and `BUNDLE_VERSION = "v9"` (`web_entry.rs`). The
 version token appears in five places, listed in that file's header: the deployed directory
-`public/playground/v8/`, the asset URLs the engine fetches, `projects.json`'s
+`public/playground/v9/`, the asset URLs the engine fetches, `projects.json`'s
 `bundle_version`, the build script's output directory, and every `StoredFile`'s
 `bundle_version`. Bumping it is a coordinated change across all five.
 
 A project's root is computed, never stored: `{ASSET_BASE}/projects/<slug>` on the web,
 `<dir>/projects/<slug>` natively; its asset base is `{root}/assets`. Every file the engine
 reads or writes is keyed by that base-joined string (`common::vfs`'s canonical key), e.g.
-`/playground/v8/assets/projects/examples/assets/scenes/behavior_demo.scene.ron`. A relative
+`/playground/v9/assets/projects/examples/assets/scenes/behavior_demo.scene.ron`. A relative
 key never resolves; relative paths given to the editor or the API are joined to the open
 project's asset base first.
 
@@ -124,6 +128,22 @@ short version: `?project=tong` is independent and reads no legacy state; a saved
 becomes the stored-only **Pong Classic** once, then later writes recover as
 `pong-recovered[-N]` copies. Only a source or target request reads the legacy records; the
 picker's real state is fetched lazily by `playground_refresh_project_list()`.
+
+## Tong's source project
+
+The fresh bundled project is `tong`, sourced from
+`crates/playground/assets/projects/tong/`: the measured 800x600 court, the seven synced
+tong, meatball, grill and court sheets under `sprites/` (its `sync.list` pins the
+`deion_assets` commit), the entry scene `assets/scenes/tong.scene.ron`, and the four rule
+scripts `assets/scripts/{tong,ball,goal,scoreboard}.rhai`. It is the normal single-player,
+medium-CPU core match — serving, the animated jaws, goals and the first-to-seven restart.
+The title, difficulty, chaos, power-up, achievement, music and localization shell is out of
+its scope, as are the detached goal fire, particles and grid ripples. The v9 bundle serves
+it, beside the frozen `pong` baseline, which exists only as Pong Classic's compatibility
+source: a saved `pong` project migrates into the stored-only `pong-classic` once, and later
+source writes are recovered as `pong-recovered[-N]` copies. v9 is forward-fix-only for
+project data; v8 stays deployed for pages opened before the cutover and is not a rollback
+path.
 
 
 ## The store
@@ -347,7 +367,8 @@ hook, which refreshes its list while keeping the selected script and its unsaved
 | `playground_archive_slug(bytes)` | `→ Promise<string>` | read-only (`bridge/window.rs`): the exact destination `playground_import_zip` will use, through the importer's validation and the same asynchronous selection. The page **awaits** it, then takes that project's lock before anything is written |
 | `playground_storage_persists()` | `→ bool` | read-only (`bridge/window.rs`): whether the store the engine chose at boot keeps edits past the page — `false` for a page that fell back to memory, for the whole life of that page |
 | `playground_read_file_bytes(path)` | `→ Result<Uint8Array>` | project-relative binary read through `vfs::read` |
-| `playground_write_file_bytes(name, bytes, replace)` | `→ Result<string>` | imports one song, sample or SoundFont by its file name (`upload.rs`), answering the JSON `{written, kind, destination, referenced_by, sidecar_lost, open_song_replaced}`. The name must match `[A-Za-z0-9._-]+` (a sample's or a SoundFont's whitespace becomes `_`; a song's name is held to the song path rule, `docs/SONG_FORMAT.md` § How the Conductor panel saves); the file is refused by its size against its loader's limit (`MIDI_BYTE_LIMIT` 1 MiB, `SAMPLE_BYTE_LIMIT` 4 MiB, `SOUND_FONT_BYTE_LIMIT` 48 MiB) and then by the loader itself before anything is written. A `.mid` or `.midi` lands in `assets/music/`, a `.wav` in `assets/music/imports/`, an `.sf2` in `assets/soundfonts/`. A taken name answers `written: false` unless `replace`; a replaced MIDI file keeps its sidecar: the new score is the score changed outside, which the song follows with its map and the track diff's lines (`sidecar_lost` is `true` when that song has a sidecar — the score changes and the map is kept) — at its next open, or at once when it is the Conductor panel's open song (`open_song_replaced`), whose document the editor hands the bytes through its import mailbox, since the browser has no file watcher |
+| `playground_aseprite_upload_limit()` | `→ number` | encoded byte limit for Aseprite uploads (64 MiB). The picker uses this export to enable Aseprite uploads and check the size before reading the file |
+| `playground_write_file_bytes(name, bytes, replace)` | `→ Result<string>` | validates a song, sample, SoundFont or Aseprite master before writing (`upload.rs`). Returns JSON `{written, kind, destination, referenced_by, sidecar_lost, open_song_replaced}`. Names match `[A-Za-z0-9._-]+`. A song also follows the song path rule in `SONG_FORMAT.md`. For other files, whitespace becomes `_`. Each loader checks its byte limit and validates the contents. MIDI goes in `assets/music/`, samples in `assets/music/imports/`, SoundFonts in `assets/soundfonts/`, and `.aseprite` and `.ase` masters in `assets/sprites/` with lowercase extensions for new files. Replacing a master with an existing exact spelling keeps that path. A taken name returns `written: false` unless `replace` is set. A replaced MIDI file keeps its map in its sidecar (`sidecar_lost` signals a sidecar exists), and the editor updates an open song through its import mailbox (`open_song_replaced`). A successful master import triggers an Assets rescan |
 | `playground_sample_references(path)` | `→ Result<string[]>` | every song under `music/` and `ai/music/` whose sidecar names the file at `path`, by its `.mid` |
 | `playground_conflicted_paths()` | `→ string[]` | sorted project-relative paths currently in conflicted state |
 | `playground_script_errors()` | `→ string[]` | runtime errors recorded by `ScriptRunner` during the current Play session |
@@ -515,10 +536,11 @@ Unknown ids are skipped; newly registered panels missing from the file join thei
 groups with default visibility. New saves write `groups` and omit the old `panels` key.
 Window and each tab's context menu offer Move to, Group with and Show or Hide, plus Window's
 Reset Layout; browsing a Window row changes nothing. A tab dragged past a few points becomes
-a chip under the pointer: over another strip a bar marks the tab it would follow, and near
-the dock's edge a band named Left, Right, Top or Bottom marks the new group it would start.
-Escape, or a release over neither, leaves the layout as it was; the Window menu is the
-keyboard's path to the same moves. A sample dragged from Assets onto the
+a chip under the pointer. Drop on the left half of the first tab to put the panel first,
+or use the insertion bar to see which tab it would follow. A narrow side tab accepts the
+drop after that group's active panel. Near the dock's edge, a band named Left, Right, Top
+or Bottom marks a new group. Escape or releasing outside a target leaves the layout as it
+was. The Window menu offers moving and grouping by keyboard. A sample dragged from Assets onto the
 Conductor's tab brings the Conductor forward for the drop. F6 reaches the tab strips; arrows walk tabs, Enter activates, Menu/Shift+F10 opens
 the actions and Escape leaves the menu, then the strip. Window size pressure changes only
 effective allocations; the saved sizes return when the window grows.

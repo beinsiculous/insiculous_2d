@@ -43,6 +43,8 @@ fn drop_frame() -> DropFrame {
 fn a_tab_or_a_strips_empty_run_is_a_join_and_the_dragged_panels_own_tab_is_nothing() {
     let frame = drop_frame();
     let at = |x: f32, y: f32, dragged: PanelId| resolve_target(Vec2::new(x, y), dragged, &frame);
+    assert_eq!(at(220.0, 410.0, DRAGGED), Some(DropTarget::GroupStart(FIRST)));
+    assert_eq!(at(220.0, 410.0, FIRST), None, "the leading half of its own tab is no target");
     assert_eq!(at(240.0, 410.0, DRAGGED), Some(DropTarget::AfterTab(FIRST)));
     assert_eq!(at(320.0, 410.0, DRAGGED), Some(DropTarget::AfterTab(SECOND)));
     assert_eq!(at(600.0, 410.0, DRAGGED), Some(DropTarget::StripEnd(SECOND)), "the empty run is after the last tab");
@@ -135,6 +137,7 @@ impl Pointer {
         self.ui.begin_frame(&self.input, Vec2::new(1280.0, 800.0));
         match dock.take_tab_drop(&self.ui) {
             Some(DockAction::GroupWith(id, other)) => dock.group_panel_with(id, other),
+            Some(DockAction::GroupFirst(id, other)) => dock.group_panel_first(id, other),
             Some(DockAction::MoveTo(id, edge)) => dock.move_panel_to_edge(id, edge),
             Some(other) => panic!("a drop is a join or a move, not {other:?}"),
             None => {}
@@ -235,6 +238,39 @@ fn a_drag_within_one_group_reorders_it() {
     pointer.release(&mut dock);
     assert_eq!(group_panels(&dock, PanelId::CONSOLE), [PanelId::CONDUCTOR, PanelId::CONSOLE, PanelId::ASSET_BROWSER]);
     assert!(dock.is_active(PanelId::ASSET_BROWSER));
+}
+
+#[test]
+fn a_drop_on_a_first_drawn_tabs_leading_half_puts_the_panel_first_even_ahead_of_hidden_tabs() {
+    let mut pointer = Pointer::new();
+    let mut dock = drawn_dock(&mut pointer);
+    dock.set_panel_visible(PanelId::ASSET_BROWSER, false);
+    dock.set_panel_visible(PanelId::CONDUCTOR, true);
+    pointer.frame(&mut dock);
+    let conductor = dock.tab_bounds(PanelId::CONDUCTOR).unwrap();
+    let leading_half = Vec2::new(conductor.x + conductor.width / 4.0, conductor.center().y);
+    pointer.drag(&mut dock, PanelId::CONSOLE, leading_half);
+    pointer.release(&mut dock);
+    assert_eq!(group_panels(&dock, PanelId::CONDUCTOR), [PanelId::CONSOLE, PanelId::ASSET_BROWSER, PanelId::CONDUCTOR]);
+    assert!(dock.is_active(PanelId::CONSOLE));
+}
+
+#[test]
+fn a_drop_on_a_narrow_side_tab_joins_the_group_and_reveals_the_moved_panel() {
+    let mut pointer = Pointer::new();
+    let mut dock = drawn_dock(&mut pointer);
+    dock.set_bounds(Rect::new(0.0, 0.0, 320.0, 600.0));
+    dock.layout();
+    pointer.frame(&mut dock);
+    assert!(dock.is_narrow());
+    let inspector = dock.tab_bounds(PanelId::INSPECTOR).unwrap().center();
+    let group_count = dock.groups().len();
+    pointer.drag(&mut dock, PanelId::ASSET_BROWSER, inspector);
+    pointer.release(&mut dock);
+    assert_eq!(group_panels(&dock, PanelId::INSPECTOR), [PanelId::INSPECTOR, PanelId::ASSET_BROWSER, PanelId::SETTINGS]);
+    assert_eq!(dock.groups().len(), group_count, "the side tab wins over the edge zone");
+    assert!(dock.is_active(PanelId::ASSET_BROWSER));
+    assert_eq!(dock.narrow_overlay(), Some(PanelId::ASSET_BROWSER));
 }
 
 #[test]

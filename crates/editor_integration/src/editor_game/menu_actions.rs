@@ -404,6 +404,7 @@ impl<G: Game> EditorGame<G> {
                 self.editor.dock_area.show_panel(id);
             }
             editor::DockAction::GroupWith(id, other) => self.editor.dock_area.group_panel_with(id, other),
+            editor::DockAction::GroupFirst(id, other) => self.editor.dock_area.group_panel_first(id, other),
             editor::DockAction::Show(id) => self.editor.dock_area.show_panel(id),
             editor::DockAction::Hide(id) => self.editor.dock_area.set_panel_visible(id, false),
         }

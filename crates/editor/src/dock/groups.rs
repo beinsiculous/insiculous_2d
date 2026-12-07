@@ -64,12 +64,21 @@ impl DockArea {
 
     /// Insert the panel immediately after `other`, activate it and keep the target's size.
     pub fn group_panel_with(&mut self, id: PanelId, other: PanelId) {
+        self.insert_group_panel(id, other, false);
+    }
+
+    /// Insert the panel first in `other`'s group, including ahead of tabs hidden by overflow.
+    pub fn group_panel_first(&mut self, id: PanelId, other: PanelId) {
+        self.insert_group_panel(id, other, true);
+    }
+
+    fn insert_group_panel(&mut self, id: PanelId, other: PanelId, at_start: bool) {
         if id == other || self.group_of(id).is_none() || self.group_of(other).is_none() { return; }
         self.detach(id);
         let Some(target) = self.group_of(other) else { return; };
         let group = &mut self.groups[target];
         let Some(index) = group.panels.iter().position(|member| *member == other) else { return; };
-        group.panels.insert(index + 1, id);
+        group.panels.insert(if at_start { 0 } else { index + 1 }, id);
         self.finish_move(id);
     }
 
@@ -84,6 +93,8 @@ impl DockArea {
         self.narrow_overlay = None;
         self.overflow_group = None;
         self.recompute_minimums();
+        // The moved tab's old content rectangle cannot say its new group is open.
+        self.layout();
         self.reveal(id);
     }
 

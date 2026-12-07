@@ -222,13 +222,13 @@ impl DrawList {
 
     /// Add a textured image by renderer texture id.
     pub fn image(&mut self, bounds: Rect, texture_id: u32, tint: Color) {
-        self.image_rounded(bounds, texture_id, tint, 0.0);
+        self.image_region(bounds, texture_id, tint, [0.0, 0.0, 1.0, 1.0]);
     }
 
-    /// Add a textured image with rounded corners.
-    pub(crate) fn image_rounded(&mut self, bounds: Rect, texture_id: u32, tint: Color, corner_radius: f32) {
+    /// Add an image sampling a normalized texture rectangle (x, y, width, height).
+    pub fn image_region(&mut self, bounds: Rect, texture_id: u32, tint: Color, texture_region: [f32; 4]) {
         let depth = self.next_depth();
-        self.push(DrawCommand::Image { bounds, texture_id, tint, corner_radius, depth });
+        self.push(DrawCommand::Image { bounds, texture_id, tint, texture_region, corner_radius: 0.0, depth });
     }
 
     /// Add text placeholder (renders as approximate rectangle without font).
