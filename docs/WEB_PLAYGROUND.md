@@ -21,16 +21,20 @@ playground/<version>/
         │   └── assets/
         ├── pong/
         │   └── assets/
+        ├── tong/
+        │   └── assets/
         └── game-template/
             └── assets/
 ```
 
 Invocation of record, run from the engine root:
 ```sh
-scripts/build_wasm.sh crates/playground playground --kind playground --version v8 \
+scripts/build_wasm.sh crates/playground playground --kind playground --version v9 \
     --project examples=Examples=examples \
     --project pong=Pong=crates/playground/assets/projects/pong \
+    --project tong=Tong=crates/playground/assets/projects/tong \
     --project game-template="Game Template"=../games/game-template \
+    --migration pong-classic=pong="Pong Classic"=tong \
     --sync ../insiculous_web/public
 ```
 
@@ -43,7 +47,7 @@ Each entry carries:
 {
   "slug": "examples",
   "title": "Examples",
-  "bundle_version": "v8",
+  "bundle_version": "v9",
   "content_hash": "<sha256-hex>",
   "origin": "bundled"
 }
@@ -53,16 +57,16 @@ the project's `<dir>/assets`.
 
 ## The bundle contract
 
-`ASSET_BASE = "/playground/v8/assets"` and `BUNDLE_VERSION = "v8"` (`web_entry.rs`). The
+`ASSET_BASE = "/playground/v9/assets"` and `BUNDLE_VERSION = "v9"` (`web_entry.rs`). The
 version token appears in five places, listed in that file's header: the deployed directory
-`public/playground/v8/`, the asset URLs the engine fetches, `projects.json`'s
+`public/playground/v9/`, the asset URLs the engine fetches, `projects.json`'s
 `bundle_version`, the build script's output directory, and every `StoredFile`'s
 `bundle_version`. Bumping it is a coordinated change across all five.
 
 A project's root is computed, never stored: `{ASSET_BASE}/projects/<slug>` on the web,
 `<dir>/projects/<slug>` natively; its asset base is `{root}/assets`. Every file the engine
 reads or writes is keyed by that base-joined string (`common::vfs`'s canonical key), e.g.
-`/playground/v8/assets/projects/examples/assets/scenes/behavior_demo.scene.ron`. A relative
+`/playground/v9/assets/projects/examples/assets/scenes/behavior_demo.scene.ron`. A relative
 key never resolves; relative paths given to the editor or the API are joined to the open
 project's asset base first.
 
@@ -134,8 +138,12 @@ tong, meatball, grill and court sheets under `sprites/` (its `sync.list` pins th
 scripts `assets/scripts/{tong,ball,goal,scoreboard}.rhai`. It is the normal single-player,
 medium-CPU core match — serving, the animated jaws, goals and the first-to-seven restart.
 The title, difficulty, chaos, power-up, achievement, music and localization shell is out of
-its scope, as are the detached goal fire, particles and grid ripples. The bundle that serves
-it and the site's cutover are the v9 work; v8 remains the live bundle until that lands.
+its scope, as are the detached goal fire, particles and grid ripples. The v9 bundle serves
+it, beside the frozen `pong` baseline, which exists only as Pong Classic's compatibility
+source: a saved `pong` project migrates into the stored-only `pong-classic` once, and later
+source writes are recovered as `pong-recovered[-N]` copies. v9 is forward-fix-only for
+project data; v8 stays deployed for pages opened before the cutover and is not a rollback
+path.
 
 
 ## The store
