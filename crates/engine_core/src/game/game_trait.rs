@@ -15,6 +15,12 @@ use super::render;
 ///
 /// Only `update` is required - all other methods have default implementations.
 pub trait Game: Sized + 'static {
+    /// Keep the native window in display points even when sprites use pixel snapping.
+    /// The editor opts in so its chrome keeps the same usable size across displays.
+    fn prefers_logical_window_size(&self) -> bool {
+        false
+    }
+
     /// Register the game's achievements. Called once by `run_game` before the window opens, so the
     /// registry exists ahead of `init` and can be exported with no GPU (`--achievements-manifest`).
     /// `strings` carries the configured locale; a game whose names are localized re-registers from
