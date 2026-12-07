@@ -28,7 +28,7 @@ impl MenuBar {
         // its parent: walking the parent's covered rows would close that child immediately.
         // A press frame never opens a child here: a child laid over its parent would take
         // this same press on its first row, so a press on a submenu row opens it on release.
-        if let Some(depth) = levels.iter().rposition(|(_, bounds)| bounds.contains(mouse)) {
+        if let Some(depth) = levels.iter().rposition(|(_, bounds)| ui.is_pointer_over(*bounds)) {
             let (menu, bounds) = &levels[depth];
             if let Some(index) = menu.items.iter().enumerate().find_map(|(index, item)| {
                 (Self::dropdown_item_bounds(*bounds, index).contains(mouse)

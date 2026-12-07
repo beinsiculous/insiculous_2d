@@ -164,7 +164,8 @@ pub(super) fn render_scene_view(
     // will read one step later, so hint and click agree.
     if !editor.is_playing() {
         let mouse = ui.mouse_pos();
-        let hover_allowed = editor.viewport.contains_screen_point(mouse)
+        let hover_allowed = ui.cursor_inside_window()
+            && editor.viewport.contains_screen_point(mouse)
             && !crate::editor_game::chrome_owns_mouse(ui)
             && !editor.drag_drop.suppresses_click()
             && !editor.gizmo_has_priority();

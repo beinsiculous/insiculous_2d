@@ -944,3 +944,6 @@ plans keep their Junie references as records of what was true when written.
 
 2026-12-07 — Physics external-edit telemetry:
 - A collider shape edit now counts once even when a low-level removal happened in the same frame. Initial creation and restoration of an unchanged collider still report zero. The public-API integration test covers the simultaneous removal/edit case (`beinsiculous/insiculous#42`).
+
+2026-12-07 — Tooltip window boundaries:
+- Long tooltip text has a contract test proving it wraps inside the window without losing characters. Winit's `CursorLeft`/`CursorEntered` now track cursor presence through input and the UI snapshot, including re-entry without motion. Direct hover highlights and pointer-driven menu navigation use the shared presence-aware helpers, while clicks and drags retain the last position. Cursor transitions also wake the web's idle loop (`beinsiculous/insiculous_2d#142`).

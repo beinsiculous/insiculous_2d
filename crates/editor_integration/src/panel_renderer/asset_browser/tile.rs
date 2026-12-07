@@ -81,7 +81,7 @@ pub(super) fn tile_interaction(
 ) -> TileInteraction {
     let slot_ui = ui::Rect::new(slot.x, slot.y, slot.width, slot.height);
     let result = ui.interact(ui::WidgetId::hashed(&format!("asset_file:{}", identity.path)), slot_ui, true);
-    let hovered = slot_ui.contains(mouse_pos);
+    let hovered = ui.is_pointer_over(slot_ui);
     if hovered {
         ui.rect_border(slot_ui, theme.hover_fill, 1.5, 4.0);
     }

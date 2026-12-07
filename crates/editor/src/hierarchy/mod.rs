@@ -400,7 +400,7 @@ impl HierarchyPanel {
             ctx.ui.rect(row_rect, ctx.fills.secondary);
         }
 
-        let is_hovered = row_rect.contains(ctx.ui.mouse_pos());
+        let is_hovered = ctx.ui.is_pointer_over(row_rect);
         let dragging_script = matches!(ctx.drag_drop.dragging_payload(), Some(DragPayload::Script { .. }));
         if dragging_script && is_hovered {
             ctx.ui.rect_border(row_rect, ctx.theme.accent_blue, 1.5, 0.0);

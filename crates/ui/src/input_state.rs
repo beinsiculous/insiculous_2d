@@ -17,6 +17,8 @@ pub const REPEAT_INTERVAL: f32 = 0.05;
 pub struct InputState {
     /// Current mouse position in screen coordinates
     pub mouse_pos: Vec2,
+    /// Whether the cursor is inside the window; a stale position never hovers.
+    pub mouse_inside_window: bool,
     /// Whether left mouse button is pressed
     pub mouse_down: bool,
     /// Whether left mouse button was just pressed this frame
@@ -64,6 +66,7 @@ impl Default for InputState {
     fn default() -> Self {
         Self {
             mouse_pos: Vec2::ZERO,
+            mouse_inside_window: false,
             mouse_down: false,
             mouse_just_pressed: false,
             mouse_just_released: false,
@@ -250,6 +253,7 @@ impl InputState {
 
         Self {
             mouse_pos: Vec2::new(mouse_position.x, mouse_position.y),
+            mouse_inside_window: mouse.is_inside_window(),
             mouse_down: mouse.is_button_pressed(MouseButton::Left),
             mouse_just_pressed: mouse.is_button_just_pressed(MouseButton::Left),
             mouse_just_released: mouse.is_button_just_released(MouseButton::Left),
@@ -349,6 +353,7 @@ mod tests {
     fn test_input_state_mirrors_the_handlers_mouse_snapshot() {
         let idle = InputState::from_input_handler(&InputHandler::new());
         assert_eq!(idle.mouse_pos, Vec2::ZERO);
+        assert!(!idle.mouse_inside_window);
         assert!(!idle.mouse_down && !idle.mouse_just_pressed && !idle.mouse_just_released);
         assert_eq!(idle.scroll_delta, 0.0);
 
@@ -356,6 +361,7 @@ mod tests {
         input.mouse_mut().update_wheel_delta(1.5);
         let pressed = InputState::from_input_handler(&input);
         assert_eq!(pressed.mouse_pos, Vec2::new(100.0, 200.0));
+        assert!(pressed.mouse_inside_window);
         assert!(pressed.mouse_down && pressed.mouse_just_pressed);
         assert!(!pressed.mouse_just_released);
         assert_eq!(pressed.scroll_delta, 1.5);

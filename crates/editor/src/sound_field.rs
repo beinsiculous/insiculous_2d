@@ -31,7 +31,7 @@ pub fn edit_sound_field(
     );
 
     let dragging_sound = matches!(drag_drop.dragging_payload(), Some(DragPayload::Sound { .. }));
-    let hovered = slot_bounds.contains(ui.mouse_pos());
+    let hovered = ui.is_pointer_over(slot_bounds);
     ui.rect_rounded(slot_bounds, style.slot_bg, 2.0);
     if dragging_sound && hovered {
         ui.rect_border(slot_bounds, style.drop_highlight, 2.0, 2.0);
