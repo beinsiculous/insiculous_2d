@@ -595,3 +595,19 @@ asking for animation frames once half a second passes without input, and wakes o
 frame the next input arrives; a reading taken during a drag, a resize or a play session
 is a different number from one taken on a still window, and only the still one is the
 measurement this row is for.
+
+### Sample-heavy song save
+
+Playground v9's Examples project on Iroh (Ryzen 9 9900X, Linux, 2026-12-07).
+Five saves per browser each copied the same MIDI and sidecar to a fresh path
+with eight distinct two-second mono PCM WAVs at 44.1 kHz and 16-bit (1.35 MiB
+total). Timing started at Enter on the Command panel's `song save <path>`
+and ended when `playground_save_state()` returned `saved` after `saving`.
+IndexedDB held all eight copied samples at every destination.
+
+| Browser | Five saves (ms) | Median (ms) |
+|---|---|---:|
+| Chromium 151.0.7922.34 | 394, 82, 112, 104, 122 | 112 |
+| Firefox 153.0 | 229, 230, 226, 250, 230 | 230 |
+
+Every save on this desktop finished within one second.

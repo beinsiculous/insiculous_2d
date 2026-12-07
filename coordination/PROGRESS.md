@@ -957,3 +957,6 @@ plans keep their Junie references as records of what was true when written.
 
 2026-12-07 — Native arcade window sizing (beinsiculous/insiculous_2d#152):
 - Pixel-snapped games request a device-pixel window and preserve its current size across display scale changes. The native editor uses display points.
+
+2026-12-07 — Playground song-save timing (beinsiculous/insiculous_2d#189):
+- Five v9 saves in each browser copied eight samples into IndexedDB. The save indicator settled in a median of 112 ms in Chromium and 230 ms in Firefox on Iroh. The workload and all readings are in `docs/WEB_PLAYGROUND.md` § Budget.
