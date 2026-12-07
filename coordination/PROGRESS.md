@@ -8,6 +8,8 @@ Agents: append entries here after pushing successfully. Most recent at top.
 
 ## Completed Tasks
 
+[2026-12-07] codex | Native editor exit | File → Exit and window close prompt for the scene, then the song. The prompts hold the running simulation, Save asks the user to Stop Play first, and the game's close veto still applies. Headless tests cover both entry points, cancellation, save failure and disk conflicts.
+
 [2026-12-03] codex | Inspector keyboard entry | Tab and Shift-Tab reach the first and last Inspector fields without a pointer. Traversal reveals fields before they accept edits and cannot transfer pending focus across entities.
 
 [2026-12-03] codex | Compact Conductor transport | The playhead gets a full-width line below the controls in Compact mode, so tempo and meter stay readable. Draw and activation coverage checks the 480- and 719-point layouts.

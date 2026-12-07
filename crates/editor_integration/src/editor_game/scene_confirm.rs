@@ -8,9 +8,7 @@
 //! standing refusal), or parks the action in `scene_confirm.pending_action`;
 //! the dialog renders EARLY in the frame (the drag-ghost pattern — its
 //! full-window blocking rect must land before the widgets it protects) and
-//! routes the choice. The song is a second document: a scene action never
-//! prompts for the song, which opening another scene does not touch, and a
-//! song action never prompts for the scene.
+//! routes the choice. Exit can prompt for both documents, in scene-then-song order.
 //!
 //! [`request_document_action`]: EditorGame::request_document_action
 
@@ -33,6 +31,7 @@ pub(super) enum PendingSceneAction {
     OpenScene(PathBuf),
     OpenSong(PathBuf),
     CloseSong,
+    Exit(Document),
     /// Play over a dirty song: the game must not start against a song it lacks.
     StartPlay,
     /// A save waiting for Overwrite or Cancel: onto another song's file, or over the song's
@@ -52,6 +51,8 @@ pub(super) enum OverwriteCause {
     AnotherSong,
     /// The song's own sidecar changed on disk since the song read it.
     MapChanged,
+    /// Exit's Save needs to overwrite the changed sidecar before it can close.
+    MapChangedOnExit,
 }
 
 /// The document whose edits an action would lose.
@@ -71,6 +72,7 @@ impl PendingSceneAction {
             PendingSceneAction::OpenScene(_) => "opening another scene",
             PendingSceneAction::OpenSong(_) => "opening another song",
             PendingSceneAction::CloseSong => "closing it",
+            PendingSceneAction::Exit(_) | PendingSceneAction::OverwriteSong(_, OverwriteCause::MapChangedOnExit) => "exiting the editor",
             PendingSceneAction::StartPlay => "Play",
             PendingSceneAction::OverwriteSong(_, OverwriteCause::AnotherSong) => "replacing another song",
             PendingSceneAction::OverwriteSong(_, OverwriteCause::MapChanged) => "replacing the map on disk",
@@ -81,6 +83,7 @@ impl PendingSceneAction {
 
     pub(super) fn document(&self) -> Document {
         match self {
+            PendingSceneAction::Exit(document) => *document,
             PendingSceneAction::DeleteAsset(_) | PendingSceneAction::RenameAsset(..)
             | PendingSceneAction::SaveAndRenameAsset(..) => Document::Scene,
             PendingSceneAction::NewScene
@@ -107,6 +110,44 @@ pub(super) struct SceneConfirm {
 }
 
 impl<G: Game> EditorGame<G> {
+    pub(super) fn exit_from_menu(&mut self, ctx: &mut GameContext) {
+        if cfg!(target_arch = "wasm32") || self.on_close_requested() {
+            ctx.request_exit();
+        }
+    }
+
+    pub(super) fn exit_confirmation_up(&self) -> bool {
+        matches!(
+            self.scene_confirm.pending_action,
+            Some(PendingSceneAction::Exit(_) | PendingSceneAction::OverwriteSong(_, OverwriteCause::MapChangedOnExit))
+        )
+    }
+
+    /// Start the native exit flow. A close request while a modal owns the
+    /// editor leaves that modal in charge, including repeated OS requests.
+    pub(super) fn request_editor_exit(&mut self) -> bool {
+        if self.dialog_up() {
+            return false;
+        }
+        self.cancel_armed_play();
+        self.confirm_exit_for(&[Document::Scene, Document::Song])
+    }
+
+    fn confirm_exit_for(&mut self, documents: &[Document]) -> bool {
+        let Some(document) = documents.iter().copied().find(|&document| self.is_document_dirty(document)) else {
+            return true;
+        };
+        self.scene_confirm.pending_choice = None;
+        self.scene_confirm.pending_action = Some(PendingSceneAction::Exit(document));
+        false
+    }
+
+    fn finish_editor_exit(&mut self, ctx: &mut GameContext) {
+        if self.inner.on_close_requested() {
+            ctx.request_exit();
+        }
+    }
+
     /// Gate an action behind the dirty check of the document it names: `true`
     /// means proceed NOW (that document is clean). A dirty one parks the action
     /// for the confirm dialog; a play session refuses outright (unchanged —
@@ -166,7 +207,7 @@ impl<G: Game> EditorGame<G> {
             (PendingSceneAction::OverwriteSong(path, OverwriteCause::AnotherSong), _) => {
                 ConfirmDialog::overwrite_song(path)
             }
-            (PendingSceneAction::OverwriteSong(path, OverwriteCause::MapChanged), _) => {
+            (PendingSceneAction::OverwriteSong(path, OverwriteCause::MapChanged | OverwriteCause::MapChangedOnExit), _) => {
                 ConfirmDialog::map_changed_on_disk(&editor::external_tools::midi_sidecar_path(path))
             }
             (PendingSceneAction::ReloadFromDisk(path), _) => ConfirmDialog::scene_changed_on_disk(path),
@@ -200,9 +241,19 @@ impl<G: Game> EditorGame<G> {
             }
             return;
         }
+        if matches!(action, PendingSceneAction::Exit(_))
+            && choice == Some(ConfirmChoice::Confirm)
+            && self.editor.in_play_session()
+        {
+            // The user needs access to Stop, which restores the authored world
+            // and lets them settle any paused edits before attempting the save.
+            self.scene_confirm.pending_action = None;
+            self.editor.status_bar.show_error("Stop Play before saving and exiting");
+            return;
+        }
         if action.document() == Document::Song {
-            if let Some(choice) = choice {
-                self.resolve_song_choice(action, choice);
+            if choice.is_some_and(|choice| self.resolve_song_choice(action, choice)) {
+                self.finish_editor_exit(ctx);
             }
             return;
         }
@@ -222,7 +273,7 @@ impl<G: Game> EditorGame<G> {
                     }
                     Err(e) => {
                         self.editor.status_bar.show_error(format!("Save failed: {e}"));
-                        log::error!("Save before scene replace failed: {e}");
+                        log::error!("Scene save before {} failed: {e}", action.phrase());
                     }
                 }
             }
@@ -243,34 +294,45 @@ impl<G: Game> EditorGame<G> {
     /// on Play, "Play saved" — proceeds keeping nothing but the saved file;
     /// Cancel leaves everything as it was. The overwrite prompt's Overwrite is
     /// the save it parked, completed in one click past the check that parked
-    /// it. World-only, so the headless suite drives it.
+    /// it. Returns whether the editor is ready to exit.
     pub(super) fn resolve_song_choice(
         &mut self,
         action: PendingSceneAction,
         choice: ConfirmChoice,
-    ) {
+    ) -> bool {
         if let PendingSceneAction::ReloadSongMap(path) = &action {
-            return self.resolve_song_map_reload_choice(path, choice);
+            self.resolve_song_map_reload_choice(path, choice);
+            return false;
         }
-        if let (PendingSceneAction::OverwriteSong(path, _), ConfirmChoice::Confirm) = (&action, choice) {
+        if let (PendingSceneAction::OverwriteSong(path, cause), ConfirmChoice::Confirm) = (&action, choice) {
             match self.save_song_to(path.clone(), SaveIntent::OVERWRITE) {
-                Ok(_) => self.scene_confirm.pending_action = None,
+                Ok(Some(_)) => {
+                    self.scene_confirm.pending_action = None;
+                    return *cause == OverwriteCause::MapChangedOnExit;
+                }
+                Ok(None) => {},
                 Err(error) => self.editor.status_bar.show_error(format!("Song save failed: {error}")),
             }
-            return;
+            return false;
         }
+        let exiting = action == PendingSceneAction::Exit(Document::Song);
         match choice {
             ConfirmChoice::Confirm => match self.save_song(None) {
                 Ok(Some(_)) => {
                     self.scene_confirm.pending_action = None;
+                    if exiting {
+                        return true;
+                    }
                     self.perform_song_action(action);
                 }
                 // The save parked the sidecar's Overwrite / Cancel prompt in its place:
                 // nothing was written, so the action it was to clear the way for waits.
-                Ok(None) => self
-                    .editor
-                    .status_bar
-                    .show_notice(format!("The map changed on disk; answer the prompt, then {} again", action.phrase())),
+                Ok(None) if exiting => {
+                    if let Some(PendingSceneAction::OverwriteSong(_, cause)) = &mut self.scene_confirm.pending_action {
+                        *cause = OverwriteCause::MapChangedOnExit;
+                    }
+                }
+                Ok(None) => self.editor.status_bar.show_notice(format!("The map changed on disk; answer the prompt, then {} again", action.phrase())),
                 Err(error) => {
                     self.editor.status_bar.show_error(format!("Song save failed: {error}"));
                     log::error!("Song save before {} failed: {error}", action.phrase());
@@ -287,9 +349,12 @@ impl<G: Game> EditorGame<G> {
                 let no_such_arm = matches!(action, PendingSceneAction::OverwriteSong(..))
                     || (action == PendingSceneAction::StartPlay && !self.song_saved_exists());
                 if no_such_arm {
-                    return;
+                    return false;
                 }
                 self.scene_confirm.pending_action = None;
+                if exiting {
+                    return true;
+                }
                 self.perform_song_action(action);
             }
             ConfirmChoice::Cancel => {
@@ -297,6 +362,7 @@ impl<G: Game> EditorGame<G> {
                 self.editor.status_bar.show_message("Cancelled");
             }
         }
+        false
     }
 
     /// Route the choice on the changed-on-disk prompt: Reload replaces the edited scene with
@@ -348,6 +414,7 @@ impl<G: Game> EditorGame<G> {
             }
             PendingSceneAction::ReloadSongMap(path) => self.reload_song_map(&path),
             PendingSceneAction::NewScene | PendingSceneAction::OpenScene(_) | PendingSceneAction::ReloadFromDisk(_)
+            | PendingSceneAction::Exit(_)
             | PendingSceneAction::DeleteAsset(_) | PendingSceneAction::RenameAsset(..) | PendingSceneAction::SaveAndRenameAsset(..) => {
                 log::error!("{action:?} is a scene action, routed by the scene's Save branch");
             }
@@ -357,6 +424,11 @@ impl<G: Game> EditorGame<G> {
     /// Execute a (now confirmed) scene-replacing action.
     pub(super) fn perform_scene_action(&mut self, ctx: &mut GameContext, action: PendingSceneAction) {
         match action {
+            PendingSceneAction::Exit(Document::Scene) => {
+                if self.confirm_exit_for(&[Document::Song]) {
+                    self.finish_editor_exit(ctx);
+                }
+            }
             PendingSceneAction::NewScene => self.new_scene(ctx.world),
             PendingSceneAction::OpenScene(path) => {
                 self.load_scene_with_feedback(ctx.world, ctx.assets, &path);

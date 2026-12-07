@@ -104,6 +104,12 @@ pub trait Game: Sized + 'static {
     /// Called when the window is resized.
     fn on_resize(&mut self, _width: u32, _height: u32) {}
 
+    /// Return whether the OS window may close now. A game that needs confirmation
+    /// can return false, then call [`GameContext::request_exit`] after the user agrees.
+    fn on_close_requested(&mut self) -> bool {
+        true
+    }
+
     /// Called when the game is about to exit. Clean up resources here.
     fn on_exit(&mut self) {}
 
