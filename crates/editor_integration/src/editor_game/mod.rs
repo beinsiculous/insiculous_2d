@@ -241,6 +241,10 @@ impl<G: Game> EditorGame<G> {
         if self.editor.is_playing() {
             return self.frozen_time_scale.take().unwrap_or(game_time_scale);
         }
+        self.hold_editor_time(game_time_scale)
+    }
+
+    fn hold_editor_time(&mut self, game_time_scale: f32) -> f32 {
         self.frozen_time_scale.get_or_insert(game_time_scale);
         0.0
     }

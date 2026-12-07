@@ -371,7 +371,7 @@ impl<G: Game> EditorGame<G> {
             A::OpenSong | A::SaveSong | A::SaveSongAs | A::CloseSong => {
                 self.dispatch_song_action(action);
             }
-            A::Exit => ctx.request_exit(),
+            A::Exit => self.exit_from_menu(ctx),
             other => log::error!("{other:?} is not a file action"),
         }
     }
