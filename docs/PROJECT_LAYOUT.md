@@ -19,6 +19,7 @@ name.
 | `scenes/` | `.scene.ron` | `<name>.scene.ron` | `snake_case`; a two-player variant `<name>_2p` |
 | `scripts/` | `.rhai` | `<name>.rhai` | the entity or role it drives: `paddle.rhai`, `goal.rhai` |
 | `sprites/` | `.png` | `<name>.png` + `<name>.sheet.ron`, always the pair (a `.jpg`, `.jpeg` or `.bmp` image sits here too, with no sidecar) | `DEION_STYLE.md` §6: `snake_case`, a size suffix names the cell or the sheet (`_32x32`, `_480x288`), `ai_` prefix on an AI first cut |
+| `sprites/` | `.aseprite` | An Aseprite master (`.aseprite` or `.ase`) with its frames and tags | Same sprite naming rules as the PNG pair |
 | `sounds/` | `.wav` | recorded one-shots and loops (`.wav`, `.ogg`, `.mp3`, `.flac`) + `LICENSE` | `snake_case`, for the action: `jump.wav`, not `snd_jump.wav` |
 | `music/` | `.mid` | `<stem>.mid` + `<stem>.mid.ron` + `LICENSE`; `samples/` per `SONG_FORMAT.md` | `SONG_FORMAT.md` |
 | `soundfonts/` | `.sf2` | `<name>.sf2` + `LICENSE` | the game's or the bank's name |

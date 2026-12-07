@@ -2,7 +2,7 @@ use glam::Vec2;
 
 use ecs::{GlobalTransform2D, Sprite, UiButton, UiLabel, UiPanel, World};
 use editor::PickableEntity;
-use engine_core::Game;
+use engine_core::{AssetManager, Game};
 use input::InputHandler;
 use ui::UIContext;
 
@@ -17,6 +17,7 @@ impl<G: Game> EditorGame<G> {
         ui: &mut UIContext,
         input: &InputHandler,
         world: &mut World,
+        assets: &AssetManager,
         pickables: &[PickableEntity],
     ) {
         if self.editor.is_playing() {
@@ -31,12 +32,13 @@ impl<G: Game> EditorGame<G> {
         // Asset drops land before the input-blocked check (there is no ghost
         // overlay on the release frame) and before click handling.
         if let Some(scene_bounds) = self.editor.scene_view_bounds() {
-            if let Some((editor::DragPayload::Texture { handle, path }, drop_pos)) =
+            if let Some((editor::DragPayload::Texture { texture, path }, drop_pos)) =
                 self.editor.drag_drop.take_drop_in(scene_bounds)
             {
-                self.handle_viewport_texture_drop(
-                    world, pickables, handle, &path, drop_pos, ui.pixels_per_point(),
+                let hit = self.editor.picker.sprite_at_screen_pos(
+                    &self.editor.viewport, drop_pos, ui.pixels_per_point(), pickables,
                 );
+                self.handle_viewport_texture_drop(world, assets, hit, texture, &path, drop_pos);
                 return;
             }
         }
@@ -289,20 +291,17 @@ impl<G: Game> EditorGame<G> {
     fn handle_viewport_texture_drop(
         &mut self,
         world: &mut World,
-        pickables: &[PickableEntity],
-        handle: u32,
+        assets: &AssetManager,
+        hit: Option<ecs::EntityId>,
+        texture: editor::SpriteTexture,
         path: &str,
         drop_pos: Vec2,
-        pixels_per_point: f32,
     ) {
-        let hit = self
-            .editor
-            .picker
-            .sprite_at_screen_pos(&self.editor.viewport, drop_pos, pixels_per_point, pickables);
-
         match hit {
             Some(entity) => {
-                if entity_ops::assign_sprite_texture(world, entity, handle, &mut self.command_history) {
+                if entity_ops::assign_sprite_texture(
+                    world, entity, texture, |handle| assets.texture_path(handle), &mut self.command_history,
+                ) {
                     self.editor.selection.select(entity);
                     self.editor.status_bar.show_message(format!("Assigned {path}"));
                 }
@@ -317,7 +316,7 @@ impl<G: Game> EditorGame<G> {
                     world,
                     &mut self.editor.selection,
                     world_pos,
-                    handle,
+                    texture,
                     stem,
                     &mut self.entity_counter,
                     &mut self.command_history,

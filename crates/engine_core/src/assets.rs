@@ -45,7 +45,7 @@ pub mod sprite_sheet;
 pub use sound_library::SoundReload;
 
 /// Asset loading errors
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum AssetError {
     #[error("Texture error: {0}")]
     Texture(#[from] TextureError),
@@ -444,7 +444,13 @@ impl AssetManager {
 
     /// Unload a texture, freeing GPU resources
     pub fn unload_texture(&mut self, handle: TextureHandle) -> bool {
-        self.loaded_by_path.retain(|_, &mut h| h != handle);
+        self.loaded_by_path.retain(|(path, _), loaded| {
+            if *loaded != handle {
+                return true;
+            }
+            self.sidecar_cache.remove_master(path);
+            false
+        });
         self.texture_manager.remove_texture(handle)
     }
 
@@ -473,6 +479,7 @@ impl AssetManager {
     pub fn set_base_path(&mut self, path: impl Into<String>) {
         self.config.base_path = path.into();
         self.loaded_by_path.clear();
+        self.sidecar_cache = sprite_sheet::SidecarCache::default();
         self.sound_library.clear();
     }
 

@@ -9,7 +9,7 @@ const BUTTON_HEIGHT: f32 = 20.0;
 const HEADER_GAP: f32 = 8.0;
 
 pub(super) fn render_header(
-    editor: &mut EditorContext, ui: &mut ui::UIContext, assets: &AssetManager,
+    editor: &mut EditorContext, ui: &mut ui::UIContext, assets: &mut AssetManager,
     registry: &engine_core::scripting::ScriptRegistry, world: &ecs::World, bounds: common::Rect,
 ) -> bool {
     ensure_scanned(editor, assets, registry);
@@ -51,7 +51,7 @@ pub(super) fn render_header(
 }
 
 pub(super) fn can_assign_selection(editor: &EditorContext, world: &ecs::World) -> bool {
-    editor.asset_browser.selected_entry().is_some_and(|entry| entry.kind == AssetKind::Image && entry.texture_handle.is_some())
+    editor.asset_browser.selected_entry().is_some_and(|entry| entry.kind.is_texture() && entry.texture_handle.is_some())
         && editor.selection.primary().is_some_and(|entity| world.get::<ecs::Sprite>(entity).is_some())
 }
 

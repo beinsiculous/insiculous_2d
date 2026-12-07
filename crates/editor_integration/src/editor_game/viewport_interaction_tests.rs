@@ -123,30 +123,38 @@ fn test_pick_hits_sprite_at_rendered_size_with_offset_panel() {
 }
 
 #[test]
-fn dropping_a_texture_on_an_empty_entitys_handle_creates_a_sprite() {
+fn dropping_a_master_on_an_empty_entitys_handle_creates_a_sprite_on_its_first_cell() {
     let mut game = editor_game();
     game.editor.update_layout(Vec2::new(1280.0, 720.0));
     let mut world = World::new();
     let empty = world.create_entity();
     world.add_component(&empty, GlobalTransform2D::default()).unwrap();
     let position = game.editor.world_to_screen(Vec2::ZERO);
+    let first_cell = [0.0, 0.0, 0.25, 0.5];
     game.editor.drag_drop.arm(
-        editor::DragPayload::Texture { handle: 17, path: "assets/sprites/crate.png".into() },
+        editor::DragPayload::Texture {
+            texture: editor::SpriteTexture { handle: 17, first_cell: Some(first_cell) },
+            path: "sprites/crate.aseprite".into(),
+        },
         position - Vec2::new(20.0, 0.0),
     );
     game.editor.drag_drop.begin_frame(position, true, false);
     game.editor.drag_drop.begin_frame(position, false, true);
     let pickables = build_pickable_entities(&world, 1.0);
 
+    let assets = engine_core::AssetManager::headless(Default::default());
     game.handle_viewport_picking(
-        &mut ui::UIContext::new(), &input::InputHandler::new(), &mut world, &pickables,
+        &mut ui::UIContext::new(), &input::InputHandler::new(), &mut world, &assets, &pickables,
     );
 
     let spawned = game.editor.selection.primary().expect("drop selects the new sprite");
     assert_ne!(spawned, empty);
     assert!(world.get::<ecs::Sprite>(empty).is_none());
     assert_eq!(world.get::<ecs::Sprite>(spawned).unwrap().texture_handle, 17);
+    assert_eq!(world.get::<ecs::Sprite>(spawned).unwrap().tex_region, first_cell);
     assert_eq!(world.get::<common::Transform2D>(spawned).unwrap().position, Vec2::ZERO);
+    assert!(game.command_history.undo(&mut world));
+    assert!(world.get::<ecs::Sprite>(spawned).is_none());
 }
 
 // ---------------------------------------------------------------------------
@@ -249,19 +257,20 @@ fn test_viewport_click_selects_while_editing_and_nothing_while_playing() {
 
     let mut ui = ui::UIContext::new();
     let mut input = input::InputHandler::new();
+    let assets = engine_core::AssetManager::headless(Default::default());
 
     // The list is rebuilt for every frame, as `update` does.
     // 1. While Editing: press frame then release frame selects the entity.
     press_mouse(&mut input, click_position);
     ui_frame(&mut ui, &input, window, |_| {});
     let pickables = build_pickable_entities(&world, 1.0);
-    game.handle_viewport_picking(&mut ui, &input, &mut world, &pickables);
+    game.handle_viewport_picking(&mut ui, &input, &mut world, &assets, &pickables);
     assert!(game.editor.selection.is_empty(), "press alone does not select yet");
 
     release_mouse(&mut input);
     ui_frame(&mut ui, &input, window, |_| {});
     let pickables = build_pickable_entities(&world, 1.0);
-    game.handle_viewport_picking(&mut ui, &input, &mut world, &pickables);
+    game.handle_viewport_picking(&mut ui, &input, &mut world, &assets, &pickables);
     assert_eq!(game.editor.selection.primary(), Some(entity), "release frame completes the click pick");
 
     // 2. While Playing: the same two frames leave selection untouched.
@@ -271,11 +280,11 @@ fn test_viewport_click_selects_while_editing_and_nothing_while_playing() {
     press_mouse(&mut input, click_position);
     ui_frame(&mut ui, &input, window, |_| {});
     let pickables = build_pickable_entities(&world, 1.0);
-    game.handle_viewport_picking(&mut ui, &input, &mut world, &pickables);
+    game.handle_viewport_picking(&mut ui, &input, &mut world, &assets, &pickables);
 
     release_mouse(&mut input);
     ui_frame(&mut ui, &input, window, |_| {});
     let pickables = build_pickable_entities(&world, 1.0);
-    game.handle_viewport_picking(&mut ui, &input, &mut world, &pickables);
+    game.handle_viewport_picking(&mut ui, &input, &mut world, &assets, &pickables);
     assert!(game.editor.selection.is_empty(), "picking is completely disabled while playing");
 }

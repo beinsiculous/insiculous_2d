@@ -24,6 +24,39 @@ pub(super) fn create_test_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 #[test]
+fn an_imported_project_can_load_and_play_a_sprite_master_without_a_png() {
+    let manifest = valid_manifest_ron("master-sprite");
+    let master = include_bytes!("../../../engine_core/fixtures/aseprite/two_layers.aseprite");
+    let scene = br#"SceneData(name: "Master", entities: [EntityData(components: [
+        Sprite(texture: "sprites/hero.aseprite"),
+        SpriteAnimation(sheet: Some("sprites/hero.aseprite"), autoplay: Some("idle")),
+    ])])"#;
+    let archive = create_test_zip(&[
+        ("project.ron", manifest.as_bytes()),
+        ("assets/scenes/master.scene.ron", scene),
+        ("assets/sprites/hero.aseprite", master),
+    ]);
+    let (_, files) = import_project(&archive, "v1").unwrap();
+    let root = tempfile::tempdir().unwrap();
+    for file in files {
+        common::vfs::write(&root.path().join(file.path), &file.bytes).unwrap();
+    }
+    let asset_root = root.path().join("assets");
+    let mut assets = engine_core::AssetManager::headless(engine_core::AssetConfig {
+        base_path: asset_root.to_string_lossy().into_owned(),
+        ..Default::default()
+    });
+    let mut world = ecs::World::new();
+    let instance = engine_core::scene_loader::SceneLoader::load_and_instantiate(
+        asset_root.join("scenes/master.scene.ron"), &mut world, &mut assets,
+    ).unwrap();
+    let animation = world.get_mut::<ecs::SpriteAnimation>(instance.entities[0]).unwrap();
+    let first_frame = animation.current_uv().unwrap();
+    animation.update(0.11);
+    assert_ne!(animation.current_uv(), Some(first_frame));
+}
+
+#[test]
 fn test_an_empty_folder_marker_survives_export_import_and_reappears_in_memory() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();

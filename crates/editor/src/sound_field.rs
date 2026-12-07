@@ -78,7 +78,7 @@ mod tests {
             (sound("sounds/jump.wav"), slot_center, EditResult::Changed("sounds/jump.wav".to_string())),
             (sound("sounds/jump.wav"), Vec2::new(700.0, 500.0), EditResult::Unchanged),
             (sound("sounds/beep.wav"), slot_center, EditResult::Unchanged),
-            (DragPayload::Texture { handle: 3, path: "tex.png".into() }, slot_center, EditResult::Unchanged),
+            (DragPayload::Texture { texture: crate::SpriteTexture { handle: 3, first_cell: None }, path: "tex.png".into() }, slot_center, EditResult::Unchanged),
         ];
         for (payload, at, expected) in cases {
             let mut ui = UIContext::new();

@@ -107,6 +107,9 @@ impl FileType {
         if is_midi_path(path) {
             return Some(FileType::Midi);
         }
+        if common::asset_path::is_aseprite_path(path) {
+            return Some(FileType::Image);
+        }
         let extension = path.extension()?.to_str()?.to_ascii_lowercase();
         let file_type = match extension.as_str() {
             "rs" => FileType::RustSource,
@@ -234,6 +237,8 @@ mod tests {
             ("art/ship.png", FileType::Image, ToolCategory::Art),
             ("art/ship.jpeg", FileType::Image, ToolCategory::Art),
             ("art/ship.gif", FileType::Image, ToolCategory::Art),
+            ("art/ship.ASE", FileType::Image, ToolCategory::Art),
+            ("art/ship.aseprite", FileType::Image, ToolCategory::Art),
         ];
         for (path, file_type, category) in rows {
             assert_eq!(FileType::of(Path::new(path), &daw), Some(file_type), "{path}");

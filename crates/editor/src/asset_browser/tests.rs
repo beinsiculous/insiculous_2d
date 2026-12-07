@@ -15,7 +15,7 @@
             kind: AssetKind::Image,
             texture_handle: None,
             load_failed: false,
-            has_sidecar: false, image_size: None,
+            has_sidecar: false, image_size: None, first_cell: None,
         }
     }
 
@@ -70,6 +70,8 @@
         assert_eq!(kind("a.rhai"), Some(AssetKind::Script));
         assert_eq!(kind("a.RS"), Some(AssetKind::Script));
         assert_eq!(kind("a.png"), Some(AssetKind::Image));
+        assert_eq!(kind("a.aseprite"), Some(AssetKind::Aseprite));
+        assert_eq!(kind("a.ASE"), Some(AssetKind::Aseprite));
         assert_eq!(kind("a.ron"), Some(AssetKind::Scene));
         assert_eq!(kind("a.FLAC"), Some(AssetKind::Sound));
         assert_eq!(kind("a.mid"), Some(AssetKind::Song), "a song is listed as a song, not a recorded sound");

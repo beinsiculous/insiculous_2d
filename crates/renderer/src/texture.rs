@@ -13,7 +13,7 @@ use image::GenericImageView;
 use crate::sprite_data::TextureResource;
 
 /// Texture loading errors
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Error)]
 pub enum TextureError {
     #[error("Failed to load image: {0}")]
     ImageLoadError(String),
@@ -267,6 +267,11 @@ fn checked_rgba_byte_count(width: u32, height: u32) -> Result<usize, TextureErro
 }
 
 impl TextureManager {
+    /// The largest width or height this manager can upload.
+    pub fn max_texture_dimension(&self) -> u32 {
+        self.max_texture_dimension
+    }
+
     /// Load a texture from raw RGBA data
     pub fn load_texture_from_rgba(
         &mut self,

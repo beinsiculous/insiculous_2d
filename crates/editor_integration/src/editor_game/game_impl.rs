@@ -133,7 +133,7 @@ impl<G: Game> Game for EditorGame<G> {
             ctx.ui.cancel_active_scrubs();
         }
         self.render_panels(ctx, &pickables);
-        self.handle_viewport_picking(ctx.ui, ctx.input, ctx.world, &pickables);
+        self.handle_viewport_picking(ctx.ui, ctx.input, ctx.world, ctx.assets, &pickables);
         self.handle_gizmo(ctx);
         self.update_inner_game(ctx);
         self.finish_frame(ctx);

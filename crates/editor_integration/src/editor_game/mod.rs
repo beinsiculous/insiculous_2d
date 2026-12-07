@@ -145,6 +145,7 @@ struct EditorGame<G: Game> {
     pub(super) open_song_mirror: Option<std::sync::Arc<std::sync::Mutex<Option<std::path::PathBuf>>>>,
     /// The import of the open song's `.mid` a wasm host filed, drained once a frame.
     pub(super) song_import: Option<std::sync::Arc<std::sync::Mutex<Option<SongImport>>>>,
+    asset_imported: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// The status bar's shown text for a host's accessibility surface.
     pub(super) status_text_mirror: Option<std::sync::Arc<std::sync::Mutex<editor::status_bar::StatusMirror>>>,
     /// The host's text clipboard, distinct from the entity clipboard above.
@@ -204,6 +205,7 @@ impl<G: Game> EditorGame<G> {
             preview_open: None,
             open_song_mirror: None,
             song_import: None,
+            asset_imported: None,
             status_text_mirror: None,
             system_clipboard: None,
             launcher: external_tools::Launcher::new(),

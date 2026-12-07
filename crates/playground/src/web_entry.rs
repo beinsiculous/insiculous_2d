@@ -302,6 +302,7 @@ async fn run_playground() -> Result<(), String> {
     let preview_open = Arc::new(AtomicBool::new(false));
     let open_song = Arc::new(Mutex::new(None));
     let song_import = Arc::new(Mutex::new(None));
+    let asset_imported = Arc::new(AtomicBool::new(false));
     let status_text = Arc::new(Mutex::new(editor::status_bar::StatusMirror::default()));
     let hooks = crate::bridge::Hooks {
         source_check: Some(|source: &str| {
@@ -317,6 +318,7 @@ async fn run_playground() -> Result<(), String> {
         preview_open: Some(Arc::clone(&preview_open)),
         open_song: Some(Arc::clone(&open_song)),
         song_import: Some(Arc::clone(&song_import)),
+        asset_imported: Some(Arc::clone(&asset_imported)),
         status_text: Some(Arc::clone(&status_text)),
     };
     crate::bridge::set_hooks(hooks);
@@ -350,6 +352,7 @@ async fn run_playground() -> Result<(), String> {
         preview_open: Some(preview_open),
         open_song: Some(open_song),
         song_import: Some(song_import),
+        asset_imported: Some(asset_imported),
         status_text: Some(status_text),
         system_clipboard: None,
         file_mutation_guard: Some(crate::bridge::files::guard_file_mutation),

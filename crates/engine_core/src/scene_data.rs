@@ -174,10 +174,9 @@ pub enum ComponentData {
         #[serde(default)]
         alpha_cutoff: f32,
         /// Texture sub-region (x, y, w, h) in normalized [0, 1] coordinates.
-        /// Omitted means the full texture — a plain serde default would be
-        /// the empty region (0,0,0,0) and render nothing. For an entity with
-        /// a playing `SpriteAnimation` this is a frame snapshot the
-        /// animation overwrites on load; it matters for static sheet props.
+        /// Defaults to the full texture. For an Aseprite master, that value
+        /// starts on the first cell. A selected animation clip supplies its
+        /// own frame region once resolved.
         #[serde(default = "default_tex_region")]
         tex_region: (f32, f32, f32, f32),
         /// Omitted means visible: a plain serde default would silently hide
@@ -448,7 +447,7 @@ fn default_color() -> (f32, f32, f32, f32) {
     (1.0, 1.0, 1.0, 1.0)
 }
 
-fn default_tex_region() -> (f32, f32, f32, f32) {
+pub(crate) fn default_tex_region() -> (f32, f32, f32, f32) {
     (0.0, 0.0, 1.0, 1.0)
 }
 

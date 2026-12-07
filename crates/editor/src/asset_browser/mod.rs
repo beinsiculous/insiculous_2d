@@ -29,6 +29,8 @@ use tree::kind_for_path;
 pub enum AssetKind {
     /// An image usable as a sprite texture (png/jpg/jpeg/bmp)
     Image,
+    /// An Aseprite master with its own frames and clips.
+    Aseprite,
     /// A scene file (.ron)
     Scene,
     /// A script file (.rhai or .rs)
@@ -52,6 +54,13 @@ pub enum AssetKind {
     Locale,
 }
 
+impl AssetKind {
+    /// Whether tiles of this kind can be assigned to sprites.
+    pub fn is_texture(self) -> bool {
+        matches!(self, Self::Image | Self::Aseprite)
+    }
+}
+
 /// One file found under the asset root.
 #[derive(Debug, Clone)]
 pub struct AssetEntry {
@@ -71,6 +80,18 @@ pub struct AssetEntry {
     pub has_sidecar: bool,
     /// Image dimensions read from the loaded thumbnail by the host.
     pub image_size: Option<(u32, u32)>,
+    /// The first frame's normalized region when the texture is a master.
+    pub first_cell: Option<[f32; 4]>,
+}
+
+impl AssetEntry {
+    /// Loaded texture with the default region to use for a sprite.
+    pub fn sprite_texture(&self) -> Option<crate::SpriteTexture> {
+        self.texture_handle.map(|handle| crate::SpriteTexture {
+            handle,
+            first_cell: self.first_cell,
+        })
+    }
 }
 
 /// Whether an identity denotes a directory or a primary file.
@@ -133,16 +154,16 @@ pub enum TileStep {
 }
 
 impl AssetBrowserState {
-    /// Replace the entries with a fresh scan, carrying over loaded texture
-    /// handles and failure flags by relative path (rescans must not re-load
-    /// textures — the texture manager does not dedupe by path).
+    /// Replace the entries with a fresh scan, keeping loaded thumbnails by
+    /// path and letting a repaired master retry on Rescan.
     pub fn apply_scan(&mut self, scan: AssetScan) {
         let previous = std::mem::take(&mut self.entries);
         self.entries = scan.files.into_iter().map(|mut entry| {
             if let Some(old) = previous.iter().find(|old| old.relative_path == entry.relative_path) {
                 entry.texture_handle = old.texture_handle;
-                entry.load_failed = old.load_failed;
+                entry.load_failed = old.load_failed && entry.kind != AssetKind::Aseprite;
                 entry.image_size = old.image_size;
+                entry.first_cell = old.first_cell;
             }
             entry
         }).collect();

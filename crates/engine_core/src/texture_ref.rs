@@ -14,8 +14,7 @@ use crate::scene_data::SceneLoadError;
 
 pub(crate) const RUNTIME_RGBA_TEXTURE_REF: &str = "#rgba";
 
-/// What a `.sheet.ron` sidecar contributes to a `SpriteAnimation`: how the
-/// sheet is cut up, and the clips authored over it.
+/// A sheet's grid and clips, from a PNG sidecar or an Aseprite master.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SheetData {
     pub grid: SheetGrid,
@@ -34,7 +33,7 @@ pub trait TextureResolver {
     /// Resolve a texture reference string to a handle.
     fn resolve_texture(&mut self, texture_ref: &str) -> Result<TextureHandle, SceneLoadError>;
 
-    /// Read the sidecar belonging to a sheet PNG, if there is a usable one.
+    /// Read a sheet's metadata from its source, if usable.
     ///
     /// `texture_ref` is the PNG path; the sidecar is its same-stem
     /// `.sheet.ron` neighbour. `None` covers every "carry on without it"
@@ -90,6 +89,11 @@ pub(crate) fn resolve_texture(
         );
         Ok(TextureHandle::WHITE)
     } else {
+        if common::asset_path::is_aseprite_path(std::path::Path::new(texture_ref)) {
+            return assets.load_master(texture_ref)
+                .map(|(texture, _)| texture)
+                .map_err(|error| SceneLoadError::TextureLoadError(error.to_string()));
+        }
         // Load as file path. A sheet declares its own sampling in its
         // `.sheet.ron` sidecar, so scene-referenced pixel-art sheets get
         // Nearest without every game repeating itself; anything without a

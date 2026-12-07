@@ -334,3 +334,8 @@ pub fn decode_aseprite(
     let animation_clips = clips::build_clips(label, &document)?;
     composite::compose_sheet(&document, animation_clips)
 }
+
+/// Validate an import before writing it, using the engine's default device limit.
+pub fn validate_aseprite_import(label: &str, bytes: &[u8]) -> Result<(), AsepriteError> {
+    decode_aseprite(label, bytes, renderer::wgpu::Limits::default().max_texture_dimension_2d).map(drop)
+}

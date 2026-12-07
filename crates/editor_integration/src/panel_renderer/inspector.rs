@@ -180,6 +180,7 @@ fn build_inspector_extras<'a>(
         animation_sidecar_display: world
             .get::<ecs::SpriteAnimation>(entity_id)
             .and_then(|animation| animation.sheet.as_deref())
+            .filter(|sheet| !common::asset_path::is_aseprite_path(std::path::Path::new(sheet)))
             .map(|sheet| engine_core::sheet_file::sidecar_path_for(sheet).display().to_string()),
         animation_driven_by_state_machine: world.get::<ecs::ClipStateMachine>(entity_id).is_some(),
         warnings: Vec::new(),

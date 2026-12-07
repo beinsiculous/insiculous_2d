@@ -97,7 +97,7 @@ mod tests {
             kind: AssetKind::Image,
             texture_handle: None,
             load_failed: false,
-            has_sidecar: false, image_size: None,
+            has_sidecar: false, image_size: None, first_cell: None,
         }], folders: vec![editor::AssetFolder { name: "sprites".into(), relative_path: "sprites".into() }] });
         editor.asset_browser.selected = Some(editor::TileId::file("sprites/hero.png"));
         assert!(rings_drawn(&mut editor).is_empty(), "a selected tile without the keyboard has no ring");
@@ -118,7 +118,7 @@ mod tests {
             kind: AssetKind::Image,
             texture_handle: None,
             load_failed: false,
-            has_sidecar: false, image_size: None,
+            has_sidecar: false, image_size: None, first_cell: None,
         };
         editor.asset_browser.current_folder = "sprites".into();
         editor.asset_browser.apply_scan(editor::AssetScan { files: vec![tile("hero.png"), tile("enemy.png")], folders: vec![editor::AssetFolder { name: "sprites".into(), relative_path: "sprites".into() }] });

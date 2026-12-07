@@ -39,6 +39,7 @@ pub struct Hooks {
     pub preview_open: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub open_song: Option<std::sync::Arc<std::sync::Mutex<Option<PathBuf>>>>,
     pub song_import: Option<std::sync::Arc<std::sync::Mutex<Option<editor_integration::SongImport>>>>,
+    pub asset_imported: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub status_text: Option<std::sync::Arc<std::sync::Mutex<editor::status_bar::StatusMirror>>>,
 }
 
@@ -231,27 +232,6 @@ pub fn playground_write_file(path: String, text: String) -> Result<(), JsValue> 
         .map_err(|error| JsValue::from_str(&format!("failed to write file: {error}")))?;
 
     Ok(())
-}
-
-/// Import a song, a sample or a SoundFont the page read from disk (`crate::upload`), as
-/// the JSON of an `UploadOutcome`: a taken name answers unwritten unless `replace`. A `.mid`
-/// written over the open song's goes to the editor's mailbox, so its document follows it.
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen]
-pub fn playground_write_file_bytes(name: String, bytes: Vec<u8>, replace: bool) -> Result<String, JsValue> {
-    let project_root = CURRENT_PROJECT_ROOT.with(|root_cell| root_cell.borrow().clone())
-        .ok_or_else(|| JsValue::from_str("no active project root"))?;
-    let open_song = HOOKS.with(|hooks_cell| hooks_cell.borrow().open_song.clone())
-        .and_then(|mirror| mirror.lock().ok().and_then(|open_song| open_song.clone()));
-    let outcome = crate::upload::import_file(&project_root, &name, &bytes, open_song.as_deref(), replace)
-        .map_err(|error| JsValue::from_str(&error))?;
-    let mailbox = HOOKS.with(|hooks_cell| hooks_cell.borrow().song_import.clone());
-    if let (true, Some(path), Some(mailbox)) = (outcome.open_song_replaced, open_song, mailbox) {
-        if let Ok(mut slot) = mailbox.lock() {
-            *slot = Some(editor_integration::SongImport { path, bytes });
-        }
-    }
-    serde_json::to_string(&outcome).map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
 /// Every song whose sidecar names the file at `path` (project-relative), by its `.mid`.

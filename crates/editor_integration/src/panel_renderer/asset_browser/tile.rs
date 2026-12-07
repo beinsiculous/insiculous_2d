@@ -7,8 +7,6 @@ use glam::Vec2;
 
 use editor::{AssetKind, DragDropState, DragPayload, EditorContext, EditorTheme, TileId, Tile};
 use editor::fit_rect;
-use engine_core::AssetManager;
-use renderer::texture::TextureHandle;
 use super::{TILE_SIZE, TILE_LABEL_HEIGHT};
 
 /// What one tile did this frame.
@@ -91,10 +89,10 @@ pub(super) fn tile_interaction(
     // on it is how the full relative path is read.
     ui.tooltip(slot_ui, &entry.relative_path);
 
-    if let (AssetKind::Image, Some(handle)) = (entry.kind, entry.texture_handle) {
+    if let Some(texture) = entry.sprite_texture() {
         if result.state == ui::WidgetState::Active && ui.mouse_just_pressed() {
             drag_drop.arm(
-                DragPayload::Texture { handle, path: entry.relative_path.clone() },
+                DragPayload::Texture { texture, path: entry.relative_path.clone() },
                 mouse_pos,
             );
         }
@@ -137,7 +135,6 @@ pub(super) fn tile_interaction(
 pub(super) fn render_tile(
     ui: &mut ui::UIContext,
     theme: &editor::EditorTheme,
-    assets: &AssetManager,
     entry: &editor::AssetEntry,
     slot: common::Rect,
     selected: bool,
@@ -148,19 +145,17 @@ pub(super) fn render_tile(
     let background = if selected { theme.selection_fill } else { theme.surface_3 };
     ui.rect_rounded(slot_ui, background, 4.0);
     match (entry.kind, entry.texture_handle) {
-        (AssetKind::Image, Some(handle)) => {
-            let (width, height) = assets
-                .get_texture(TextureHandle { id: handle })
-                .map(|t| (t.width, t.height))
-                .unwrap_or((1, 1));
+        (AssetKind::Image | AssetKind::Aseprite, Some(handle)) => {
+            let (width, height) = entry.image_size.unwrap_or((1, 1));
             let img = fit_rect(width, height, common::Rect::new(slot.x + 3.0, slot.y + 3.0, slot.width - 6.0, slot.height - 6.0));
-            ui.image(
+            ui.image_region(
                 ui::Rect::new(img.x, img.y, img.width, img.height),
                 handle,
                 ui::Color::WHITE,
+                entry.first_cell.unwrap_or([0.0, 0.0, 1.0, 1.0]),
             );
         }
-        (AssetKind::Image, None) => {
+        (AssetKind::Image | AssetKind::Aseprite, None) => {
             let color = if entry.load_failed { theme.error_red } else { theme.text_muted };
             ui.label_in_bounds_styled(
                 if entry.load_failed { "!" } else { "…" },
@@ -258,6 +253,28 @@ mod tests {
 
     const SLOT: common::Rect = common::Rect::new(40.0, 40.0, 72.0, 72.0);
 
+    #[test]
+    fn the_master_thumbnail_uses_the_first_cells_region_and_aspect_ratio() {
+        let mut ui = ui::UIContext::new();
+        let first_cell = [0.0, 0.0, 0.25, 0.5];
+        let entry = AssetEntry {
+            name: "hero.aseprite".into(),
+            relative_path: "sprites/hero.aseprite".into(),
+            kind: AssetKind::Aseprite,
+            texture_handle: Some(7),
+            load_failed: false,
+            has_sidecar: false,
+            image_size: Some((32, 16)),
+            first_cell: Some(first_cell),
+        };
+        render_tile(&mut ui, &EditorTheme::default(), &entry, SLOT, false);
+        let draws = ui.draw_list().commands();
+        assert!(draws.iter().any(|command| {
+            matches!(command, ui::DrawCommand::Image { texture_id: 7, texture_region, bounds, .. }
+                if *texture_region == first_cell && bounds.width == 2.0 * bounds.height)
+        }));
+    }
+
     fn editor_with_a_song_tile() -> EditorContext {
         let mut editor = EditorContext::new();
         editor.asset_browser.current_folder = "music".into();
@@ -267,7 +284,7 @@ mod tests {
             kind: AssetKind::Song,
             texture_handle: None,
             load_failed: false,
-            has_sidecar: false, image_size: None,
+            has_sidecar: false, image_size: None, first_cell: None,
         }], folders: vec![editor::AssetFolder { name: "music".into(), relative_path: "music".into() }] });
         editor
     }

@@ -1,4 +1,4 @@
-//! Loading a sprite sheet: PNG + its `.sheet.ron` sidecar, in one call.
+//! Loading sprite sheets from Aseprite masters or PNGs with `.sheet.ron` sidecars.
 //!
 //! Two paths reach a sidecar, and they fail differently on purpose:
 //!
@@ -17,9 +17,11 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use common::asset_path::is_aseprite_path;
 use ecs::sprite_components::{Sprite, SpriteAnimation};
-use renderer::{TextureFilter, TextureHandle};
+use renderer::{TextureFilter, TextureHandle, TextureLoadConfig};
 
+use crate::aseprite::{decode_aseprite, AsepriteSheet, MAX_ENCODED_BYTES};
 use crate::sheet_file::{parse_sheet_file, sidecar_path_for};
 use crate::texture_ref::SheetData;
 
@@ -31,16 +33,16 @@ use super::{AssetError, AssetManager};
 /// [`sprite`](Self::sprite) — sheet to entity in two lines.
 #[derive(Debug, Clone)]
 pub struct SpriteSheet {
-    /// Handle of the loaded PNG, sampled with the sidecar's filter.
+    /// Handle of the composed sheet or PNG.
     pub texture: TextureHandle,
-    /// How the sheet is cut into cells (PNG size ÷ the sidecar's cell size).
+    /// How the sheet is cut into cells.
     pub grid: common::SheetGrid,
-    /// Named clips over those cells, in the sidecar's order.
+    /// Named clips over those cells, in source order.
     pub clips: Vec<(String, ecs::sprite_components::AnimationClip)>,
-    /// The PNG path exactly as it was passed to
+    /// The source path exactly as it was passed to
     /// [`AssetManager::load_sprite_sheet`]. Stamped onto every
     /// [`SpriteAnimation`] this sheet builds so a scene reload can find the
-    /// sidecar again.
+    /// sheet again.
     pub path: String,
 }
 
@@ -77,24 +79,33 @@ impl SpriteSheet {
     }
 }
 
-/// A sidecar resolved against its PNG — everything a sheet contributes
-/// except the texture itself.
+/// Validated sheet data, including composed pixels for a master awaiting upload.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreparedSheet {
     /// Grid and clips, in the shape the scene loader consumes.
     pub sheet: SheetData,
-    /// How the PNG should be sampled.
+    /// How the texture should be sampled.
     pub filter: TextureFilter,
+    pixels: Option<ComposedPixels>,
 }
 
-/// Read and validate the sidecar belonging to `texture_ref`, resolving both
-/// paths against `base_path`.
+#[derive(Debug, Clone, PartialEq)]
+struct ComposedPixels {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+/// Read and validate a sheet, resolving its source against `base_path`.
 ///
 /// This is everything [`AssetManager::load_sprite_sheet`] does before it
 /// touches the GPU, split out so the whole validation chain is testable
 /// without a device — and so a failure provably happens before any texture
 /// handle is allocated.
 pub fn prepare_sheet(base_path: &Path, texture_ref: &str) -> Result<PreparedSheet, AssetError> {
+    if is_aseprite_path(Path::new(texture_ref)) {
+        return prepare_master(base_path, texture_ref, renderer::wgpu::Limits::default().max_texture_dimension_2d);
+    }
     let sidecar_rel = sidecar_path_for(texture_ref);
     let label = sidecar_rel.to_string_lossy().to_string();
     let full_sidecar = resolve_against(base_path, &sidecar_rel);
@@ -118,7 +129,44 @@ pub fn prepare_sheet(base_path: &Path, texture_ref: &str) -> Result<PreparedShee
     Ok(PreparedSheet {
         sheet: SheetData { grid, clips },
         filter,
+        pixels: None,
     })
+}
+
+fn prepare_master(base_path: &Path, texture_ref: &str, max_dimension: u32) -> Result<PreparedSheet, AssetError> {
+    let path = resolve_against(base_path, Path::new(texture_ref));
+    let unreadable = |error| AssetError::NotFound(format!("{}: {error}", path.display()));
+    let length = common::vfs::file_size(&path).map_err(unreadable)?;
+    if length > MAX_ENCODED_BYTES as u64 {
+        return Err(AssetError::InvalidData(format!(
+            "{texture_ref}: encoded file is {length} bytes, which exceeds the {MAX_ENCODED_BYTES}-byte limit"
+        )));
+    }
+    let bytes = read_master_bytes(&path, length).map_err(unreadable)?;
+    let AsepriteSheet { width, height, rgba, grid, clips } =
+        decode_aseprite(texture_ref, &bytes, max_dimension)
+            .map_err(|error| AssetError::InvalidData(error.to_string()))?;
+    Ok(PreparedSheet {
+        sheet: SheetData { grid, clips },
+        filter: TextureFilter::Nearest,
+        pixels: Some(ComposedPixels { width, height, rgba }),
+    })
+}
+
+fn read_master_bytes(path: &Path, length: u64) -> std::io::Result<Vec<u8>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::io::Read;
+        // A native save can replace the file between the size check and open.
+        let mut bytes = Vec::with_capacity(length as usize);
+        std::fs::File::open(path)?.take(MAX_ENCODED_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = length;
+        common::vfs::read(path)
+    }
 }
 
 /// Read an image's pixel size through the VFS seam, decoding only its header.
@@ -142,7 +190,7 @@ fn resolve_against(base_path: &Path, path: &Path) -> std::path::PathBuf {
     }
 }
 
-/// Per-path sidecar reads, held for the duration of one scene load.
+/// Per-path sheet reads. PNG sidecars are refreshed on each scene load.
 ///
 /// Without it, every `Sprite` referencing a sheet would re-read and re-parse
 /// the same sidecar. [`clear`](Self::clear) runs at the top of each scene
@@ -153,22 +201,45 @@ fn resolve_against(base_path: &Path, path: &Path) -> std::path::PathBuf {
 /// emitted once and the default filter applies.
 #[derive(Debug, Default)]
 pub struct SidecarCache {
-    entries: HashMap<String, Option<PreparedSheet>>,
+    entries: HashMap<String, Result<Option<PreparedSheet>, AssetError>>,
 }
 
 impl SidecarCache {
     /// The sidecar for `texture_ref`, reading it on first ask.
     pub fn get(&mut self, base_path: &Path, texture_ref: &str) -> Option<&PreparedSheet> {
-        if !self.entries.contains_key(texture_ref) {
-            let entry = Self::read(base_path, texture_ref);
-            self.entries.insert(texture_ref.to_string(), entry);
-        }
-        self.entries.get(texture_ref).and_then(Option::as_ref)
+        self.entry(base_path, texture_ref, renderer::wgpu::Limits::default().max_texture_dimension_2d)
+            .as_ref().ok().and_then(Option::as_ref)
     }
 
-    /// Forget every cached read.
+    fn entry(
+        &mut self,
+        base_path: &Path,
+        texture_ref: &str,
+        max_dimension: u32,
+    ) -> &mut Result<Option<PreparedSheet>, AssetError> {
+        self.entries.entry(texture_ref.to_string()).or_insert_with(|| {
+            if is_aseprite_path(Path::new(texture_ref)) {
+                prepare_master(base_path, texture_ref, max_dimension)
+                    .inspect_err(|error| log::warn!("Cannot read Aseprite master '{texture_ref}': {error}"))
+                    .map(Some)
+            } else {
+                Ok(Self::read(base_path, texture_ref))
+            }
+        })
+    }
+
+    /// Forget sidecars and failed reads. A loaded master's metadata stays with its texture.
     pub fn clear(&mut self) {
-        self.entries.clear();
+        self.entries.retain(|path, prepared| {
+            is_aseprite_path(Path::new(path))
+                && matches!(prepared, Ok(Some(sheet)) if sheet.pixels.is_none())
+        });
+    }
+
+    pub(super) fn remove_master(&mut self, path: &str) {
+        if is_aseprite_path(Path::new(path)) {
+            self.entries.remove(path);
+        }
     }
 
     fn read(base_path: &Path, texture_ref: &str) -> Option<PreparedSheet> {
@@ -208,12 +279,10 @@ impl SidecarCache {
 }
 
 impl AssetManager {
-    /// Load a sprite sheet: its PNG plus the `.sheet.ron` sidecar sitting
-    /// next to it under the same stem.
+    /// Load a sprite sheet from an Aseprite master or a PNG with a sidecar.
     ///
-    /// `path` names the **PNG**, relative to the asset base path; the sidecar
-    /// path is derived from it, so `load_sprite_sheet("sprites/deion_16.png")`
-    /// reads `sprites/deion_16.sheet.ron`.
+    /// `path` is relative to the asset base path. A master supplies its clips
+    /// from frame tags. A PNG reads its same-stem `.sheet.ron` file.
     ///
     /// The sidecar is read, parsed and validated against the PNG's dimensions
     /// *before* the texture is loaded, so a sheet that fails validation leaves
@@ -240,6 +309,15 @@ impl AssetManager {
         let path = path.as_ref();
         let texture_ref = path.to_string_lossy().to_string();
 
+        if is_aseprite_path(path) {
+            let (texture, sheet) = self.load_master(&texture_ref)?;
+            return Ok(SpriteSheet {
+                texture,
+                grid: sheet.grid,
+                clips: sheet.clips.clone(),
+                path: texture_ref,
+            });
+        }
         let prepared = prepare_sheet(Path::new(&self.config.base_path), &texture_ref)?;
         // Only now, with everything validated, is a texture handle allocated.
         let texture = self.load_texture_filtered(path, prepared.filter)?;
@@ -252,7 +330,50 @@ impl AssetManager {
         })
     }
 
-    /// Drop every cached sidecar read. Called at the top of each scene load.
+    /// Upload validated RGBA8 under a file path, with the same cache and
+    /// serialization identity as an image loaded from disk.
+    fn load_texture_rgba_at_path(
+        &mut self,
+        path: &str,
+        filter: TextureFilter,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<TextureHandle, AssetError> {
+        let key = (path.to_string(), filter);
+        if let Some(&handle) = self.loaded_by_path.get(&key) {
+            return Ok(handle);
+        }
+        let config = TextureLoadConfig {
+            sampler_config: filter.into(),
+            ..TextureLoadConfig::default()
+        };
+        let handle = self.texture_manager.load_texture_from_rgba(width, height, rgba, config)?;
+        self.handle_to_path.insert(handle.id, path.to_string());
+        self.loaded_by_path.insert(key, handle);
+        Ok(handle)
+    }
+
+    pub(crate) fn load_master(&mut self, path: &str) -> Result<(TextureHandle, &SheetData), AssetError> {
+        let max_dimension = self.texture_manager.max_texture_dimension();
+        let cache_entry = self.sidecar_cache.entry(Path::new(&self.config.base_path), path, max_dimension);
+        let prepared = cached_master(cache_entry, path)?;
+        let filter = prepared.filter;
+        let handle = if let Some(pixels) = prepared.pixels.take() {
+            let result = self.load_texture_rgba_at_path(path, filter, pixels.width, pixels.height, &pixels.rgba);
+            if result.is_err() {
+                self.sidecar_cache.remove_master(path);
+            }
+            result?
+        } else {
+            self.loaded_by_path.get(&(path.to_string(), filter)).copied()
+                .ok_or_else(|| AssetError::NotFound(path.to_string()))?
+        };
+        let cache_entry = self.sidecar_cache.entry(Path::new(&self.config.base_path), path, max_dimension);
+        Ok((handle, &cached_master(cache_entry, path)?.sheet))
+    }
+
+    /// Refresh sidecar reads on the next scene load.
     pub fn clear_sidecar_cache(&mut self) {
         self.sidecar_cache.clear();
     }
@@ -269,10 +390,22 @@ impl AssetManager {
     /// The grid and clips a texture's sidecar declares, if it has a usable
     /// one.
     pub(crate) fn sidecar_sheet(&mut self, texture_ref: &str) -> Option<SheetData> {
-        let base = self.config.base_path.clone();
-        self.sidecar_cache
-            .get(Path::new(&base), texture_ref)
-            .map(|prepared| prepared.sheet.clone())
+        let max_dimension = self.texture_manager.max_texture_dimension();
+        match self.sidecar_cache.entry(Path::new(&self.config.base_path), texture_ref, max_dimension) {
+            Ok(prepared) => prepared.as_ref().map(|prepared| prepared.sheet.clone()),
+            Err(_) => None,
+        }
+    }
+}
+
+fn cached_master<'cache>(
+    entry: &'cache mut Result<Option<PreparedSheet>, AssetError>,
+    path: &str,
+) -> Result<&'cache mut PreparedSheet, AssetError> {
+    match entry {
+        Ok(Some(sheet)) => Ok(sheet),
+        Ok(None) => Err(AssetError::NotFound(path.to_string())),
+        Err(error) => Err(error.clone()),
     }
 }
 

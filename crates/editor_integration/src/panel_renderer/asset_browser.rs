@@ -61,7 +61,7 @@ pub(crate) fn tile_rect(index: usize, columns: usize, origin: Vec2, scroll: f32)
 /// Ensure assets have been scanned at least once; if not, refreshes assets and builds script catalog.
 pub(crate) fn ensure_scanned(
     editor: &mut EditorContext,
-    assets: &AssetManager,
+    assets: &mut AssetManager,
     registry: &engine_core::scripting::ScriptRegistry,
 ) {
     if !editor.asset_browser.scanned {
@@ -72,9 +72,10 @@ pub(crate) fn ensure_scanned(
 /// Rescan assets from filesystem, update asset browser entries, and rebuild script catalog.
 pub(crate) fn refresh_assets(
     editor: &mut EditorContext,
-    assets: &AssetManager,
+    assets: &mut AssetManager,
     registry: &engine_core::scripting::ScriptRegistry,
 ) {
+    assets.clear_sidecar_cache();
     let entries = scan_assets(Path::new(assets.base_path()), &editor.external_tools.daw_project_extensions);
     editor.asset_browser.apply_scan(entries);
     // The Conductor panel's Songs list is a view of the same folders, so Rescan refreshes it too.
@@ -136,7 +137,7 @@ pub(super) fn render_asset_browser(
                 presses.record(&visible.id, &interaction);
             }
         } else if let Some(entry) = entry {
-            tile::render_tile(ctx.ui, &editor.theme, ctx.assets, entry, slot, selected);
+            tile::render_tile(ctx.ui, &editor.theme, entry, slot, selected);
             if !is_playing {
                 let interaction = tile_interaction(ctx.ui, &mut editor.drag_drop, &editor.theme, entry, &visible.id, slot, mouse_pos);
                 presses.record(&visible.id, &interaction);
@@ -154,7 +155,7 @@ pub(super) fn render_asset_browser(
     keyboard::mark_selected_tile(editor, ctx.ui, |index| tile_rect(index, columns, grid_origin, scroll));
 
     if assign_clicked {
-        assign_selected_texture(editor, ctx.world, command_history);
+        assign_selected_texture(editor, ctx.world, ctx.assets, command_history);
     }
 }
 
@@ -181,11 +182,20 @@ fn load_pending_thumbnails(
         if loads >= MAX_THUMBNAIL_LOADS_PER_FRAME {
             break;
         }
-        if entry.kind == AssetKind::Image && entry.texture_handle.is_none() && !entry.load_failed {
-            match assets.load_texture(&entry.relative_path) {
-                Ok(handle) => {
+        if entry.kind.is_texture() && entry.texture_handle.is_none() && !entry.load_failed {
+            let loaded = if entry.kind == AssetKind::Aseprite {
+                assets.load_sprite_sheet(&entry.relative_path).map(|sheet| {
+                    entry.first_cell = Some(sheet.grid.uv_rect(0));
+                    (sheet.texture, sheet.grid)
+                })
+            } else {
+                assets.load_texture(&entry.relative_path).map(|handle| (handle, common::SheetGrid::new(1, 1)))
+            };
+            match loaded {
+                Ok((handle, grid)) => {
                     entry.texture_handle = Some(handle.id);
-                    entry.image_size = assets.get_texture(handle).map(|texture| (texture.width, texture.height));
+                    entry.image_size = assets.get_texture(handle)
+                        .map(|texture| (texture.width / grid.cols, texture.height / grid.rows));
                 },
                 Err(error) => {
                     entry.load_failed = true;
@@ -203,19 +213,22 @@ fn load_pending_thumbnails(
 fn assign_selected_texture(
     editor: &mut EditorContext,
     world: &mut ecs::World,
+    assets: &AssetManager,
     command_history: &mut CommandHistory,
 ) {
-    let Some((handle, path)) = editor
+    let Some((texture, path)) = editor
         .asset_browser
         .selected_entry()
-        .and_then(|entry| entry.texture_handle.map(|handle| (handle, entry.relative_path.clone())))
+        .and_then(|entry| entry.sprite_texture().map(|texture| (texture, entry.relative_path.clone())))
     else {
         editor.status_bar.show_message("Select a texture in the asset browser first");
         return;
     };
 
     match editor.selection.primary() {
-        Some(entity) if entity_ops::assign_sprite_texture(world, entity, handle, command_history) => {
+        Some(entity) if entity_ops::assign_sprite_texture(
+            world, entity, texture, |handle| assets.texture_path(handle), command_history,
+        ) => {
             editor.status_bar.show_message(format!("Assigned {path}"));
         }
         Some(_) => {
@@ -242,7 +255,7 @@ mod tests {
             kind: AssetKind::Image,
             texture_handle: Some(handle),
             load_failed: false,
-            has_sidecar: false, image_size: None,
+            has_sidecar: false, image_size: None, first_cell: None,
         }
     }
 
@@ -351,7 +364,7 @@ mod tests {
                 kind,
                 texture_handle: None,
                 load_failed: false,
-            has_sidecar: false, image_size: None,
+            has_sidecar: false, image_size: None, first_cell: None,
             };
             let slot = common::Rect::new(40.0, 40.0, TILE_SIZE, TILE_SIZE + TILE_LABEL_HEIGHT);
             let pointer = Vec2::new(slot.x + TILE_SIZE * 0.5, slot.y + TILE_SIZE * 0.5);
@@ -376,7 +389,8 @@ mod tests {
         let mut history = CommandHistory::new();
         select_tile(&mut editor, &editor::TileId::file("sprites/hero.png"));
 
-        assign_selected_texture(&mut editor, &mut world, &mut history);
+        let assets = AssetManager::headless(Default::default());
+        assign_selected_texture(&mut editor, &mut world, &assets, &mut history);
         assert_eq!(
             world.get::<Sprite>(entity).map(|sprite| sprite.texture_handle),
             Some(7)

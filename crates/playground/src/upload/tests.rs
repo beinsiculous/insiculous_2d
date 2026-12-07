@@ -107,9 +107,56 @@ fn every_kind_is_refused_by_its_size_before_any_decode() {
         ("theme.mid", music_midi::MIDI_BYTE_LIMIT),
         ("blip.wav", audio::SAMPLE_BYTE_LIMIT),
         ("cast.sf2", audio::SOUND_FONT_BYTE_LIMIT),
+        ("hero.aseprite", engine_core::aseprite::MAX_ENCODED_BYTES),
     ] {
         let error = plan_upload(name, &vec![0; limit + 1]).expect_err(name);
         assert!(error.contains(&format!("{} KiB", limit / 1024)), "named by its limit, not a decode: {error}");
+    }
+}
+
+#[test]
+fn importing_a_master_validates_before_writing_or_replacing_it() {
+    let root = tempfile::tempdir().unwrap();
+    let master = include_bytes!("../../../engine_core/fixtures/aseprite/two_layers.aseprite");
+    let name = "blue hero.ASE";
+    let path = root.path().join("assets/sprites/blue_hero.ase");
+    assert!(import_file(root.path(), name, b"malformed", None, false).is_err());
+    assert!(!path.exists());
+
+    let imported = import_file(root.path(), name, master, None, false).unwrap();
+    assert!(imported.written);
+    assert_eq!(imported.kind, UploadKind::Sprite);
+    assert_eq!(imported.destination, "assets/sprites/blue_hero.ase");
+    let same_name = import_file(root.path(), "blue_hero.ase", master, None, false).unwrap();
+    assert!(!same_name.written);
+    assert_eq!(same_name.destination, imported.destination);
+    let long_extension = plan_upload("blue_hero.AsEpRiTe", master).unwrap();
+    assert_eq!(long_extension.destination, "assets/sprites/blue_hero.aseprite");
+    assert!(import_file(root.path(), name, &master[..32], None, true).is_err());
+    assert_eq!(std::fs::read(path).unwrap(), master);
+}
+
+#[test]
+fn replacing_an_existing_master_respects_its_exact_mixed_case_path() {
+    let root = tempfile::tempdir().unwrap();
+    let master = include_bytes!("../../../engine_core/fixtures/aseprite/two_layers.aseprite");
+    let original = "assets/sprites/hero.ASE";
+    let canonical = "assets/sprites/hero.ase";
+    common::vfs::write(&root.path().join(original), b"old uppercase master").unwrap();
+
+    let asked = import_file(root.path(), "hero.ASE", master, None, false).unwrap();
+    assert!(!asked.written);
+    assert_eq!(asked.destination, original);
+    let case_sensitive = !root.path().join(canonical).exists();
+    if case_sensitive {
+        common::vfs::write(&root.path().join(canonical), b"separate lowercase master").unwrap();
+    }
+    let replaced = import_file(root.path(), "hero.ASE", master, None, true).unwrap();
+    assert!(replaced.written);
+    assert_eq!(replaced.destination, original);
+    assert_eq!(std::fs::read(root.path().join(original)).unwrap(), master);
+    if case_sensitive {
+        assert_eq!(std::fs::read(root.path().join(canonical)).unwrap(), b"separate lowercase master");
     }
 }
 

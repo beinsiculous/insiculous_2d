@@ -89,6 +89,60 @@ fn test_registry_and_world_type_enumeration_agree_over_every_registry_line() {
 }
 
 #[test]
+fn assigning_a_master_in_the_inspector_undoes_and_redoes_the_handle_and_cell_together() {
+    let mut world = World::new();
+    let entity = world.create_entity();
+    let original = Sprite::new(1).with_tex_region(0.25, 0.25, 0.5, 0.5);
+    world.add_component(&entity, original.clone()).unwrap();
+    let mut history = CommandHistory::new();
+    let mut drag_drop = crate::DragDropState::new();
+    let mut inspector_state = crate::InspectorState::default();
+    let mut ui = UIContext::new();
+    let input = input::InputHandler::new();
+    let inspect_style = InspectorStyle::default();
+    let field_style = EditableFieldStyle::default();
+    let mut edit = |ui: &mut UIContext, drag_drop: &mut crate::DragDropState| {
+        let mut frame = InspectorFrame {
+            ui,
+            inspect_style: &inspect_style,
+            field_style: &field_style,
+            x: 10.0,
+            width: 400.0,
+            section_gap: 10.0,
+            read_only: false,
+        };
+        let mut extras = extras(drag_drop, &mut inspector_state);
+        edit_all_components(&mut frame, &mut world, entity, &mut history, 40.0, &mut extras);
+    };
+    crate::test_support::frame(&mut ui, &input, |ui| edit(ui, &mut drag_drop));
+    let slot = ui.draw_list().commands().iter().find_map(|command| match command {
+        ui::DrawCommand::Rect { bounds, color, .. }
+            if *color == field_style.slot_bg && bounds.width == field_style.input_width + 40.0 =>
+        {
+            Some(bounds.center())
+        }
+        _ => None,
+    }).expect("the sprite has a texture slot");
+    let first_cell = [0.0, 0.0, 0.25, 0.5];
+    drag_drop.arm(crate::DragPayload::Texture {
+        texture: crate::SpriteTexture { handle: 2, first_cell: Some(first_cell) },
+        path: "sprites/hero.aseprite".into(),
+    }, Vec2::ZERO);
+    drag_drop.begin_frame(slot, true, false);
+    drag_drop.begin_frame(slot, false, true);
+    crate::test_support::frame(&mut ui, &input, |ui| edit(ui, &mut drag_drop));
+
+    let assigned = world.get::<Sprite>(entity).unwrap();
+    assert_eq!((assigned.texture_handle, assigned.tex_region), (2, first_cell));
+    assert!(history.undo(&mut world));
+    let restored = world.get::<Sprite>(entity).unwrap();
+    assert_eq!((restored.texture_handle, restored.tex_region), (1, original.tex_region));
+    assert!(history.redo(&mut world));
+    let reapplied = world.get::<Sprite>(entity).unwrap();
+    assert_eq!((reapplied.texture_handle, reapplied.tex_region), (2, first_cell));
+}
+
+#[test]
 fn test_inspector_renders_one_block_per_present_component_and_records_no_edit() {
     let mut world = World::new();
     let entity = world.create_entity();

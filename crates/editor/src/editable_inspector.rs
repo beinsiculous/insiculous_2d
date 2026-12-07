@@ -314,14 +314,14 @@ impl<'a> EditableInspector<'a> {
     pub fn texture(
         &mut self,
         label: &str,
-        handle: u32,
+        sprite: &ecs::Sprite,
         extras: &mut crate::InspectorExtras<'_>,
-    ) -> EditResult<u32> {
+    ) -> EditResult<crate::SpriteTexture> {
         if self.is_quiet() {
             let shown = extras
                 .texture_display
                 .clone()
-                .unwrap_or_else(|| format!("#{handle}"));
+                .unwrap_or_else(|| format!("#{}", sprite.texture_handle));
             self.quiet_row(label, &shown, self.style.row_height);
             return EditResult::Unchanged;
         }
@@ -330,7 +330,7 @@ impl<'a> EditableInspector<'a> {
         let result = crate::edit_texture_field(
             self.ui,
             label,
-            handle,
+            sprite,
             extras.drag_drop,
             display.as_deref(),
             layout,
