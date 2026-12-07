@@ -6,6 +6,7 @@
 
 use glam::Vec2;
 use input::prelude::{InputHandler, MouseButton};
+use input::InputEvent;
 
 use super::tooltip::TOOLTIP_DELAY;
 use crate::context::UIContext;
@@ -81,6 +82,94 @@ fn rest(
 /// pointer is elsewhere and nothing names the tooltip.
 fn ignored(ui: &mut UIContext, input: &mut InputHandler, pointer: Vec2) -> Vec<String> {
     step(ui, input, pointer, |_| {})
+}
+
+fn tooltip_panel(ui: &UIContext) -> Option<Rect> {
+    let band = UiLayer::Tooltip.depth_base()..UiLayer::DragGhost.depth_base();
+    ui.draw_list().commands().iter().find_map(|command| match command {
+        DrawCommand::Rect { bounds, depth, .. } if band.contains(depth) => Some(*bounds),
+        _ => None,
+    })
+}
+
+#[test]
+fn test_a_tooltip_wider_than_the_window_wraps_to_fit() {
+    let mut ui = UIContext::new();
+    let mut input = InputHandler::new();
+    let window = Vec2::new(400.0, 300.0);
+    let pointer = anchor().center();
+    let text = "x".repeat(600);
+    let resting = (TOOLTIP_DELAY / STEP) as usize + 2;
+
+    for _ in 0..resting {
+        next_frame(&mut input);
+        input.mouse_mut().update_position(pointer.x, pointer.y);
+        ui.begin_frame_dt(&input, window, STEP);
+        ui.tooltip(anchor(), &text);
+        ui.end_frame();
+    }
+
+    let panel = tooltip_panel(&ui).expect("a rested anchor draws its panel");
+    assert!(panel.x >= 0.0 && panel.y >= 0.0, "the panel starts inside the window: {panel:?}");
+    assert!(panel.x + panel.width <= window.x, "the panel fits horizontally: {panel:?}");
+    assert!(panel.y + panel.height <= window.y, "the panel fits vertically: {panel:?}");
+    let lines = tooltip_text(&ui);
+    assert!(lines.len() > 1, "the long path wraps: {lines:?}");
+    assert_eq!(lines.concat(), text, "wrapping loses no text");
+}
+
+#[test]
+fn test_cursor_leaving_the_window_clears_the_tooltip() {
+    let mut ui = UIContext::new();
+    let mut input = InputHandler::new();
+    let anchor = anchor();
+    let pointer = anchor.center();
+    let resting = (TOOLTIP_DELAY / STEP) as usize + 2;
+    rest(&mut ui, &mut input, pointer, anchor, "Select", resting);
+    assert!(ui.is_pointer_over(anchor));
+
+    next_frame(&mut input);
+    input.queue_event(InputEvent::CursorLeft);
+    input.process_queued_events();
+    ui.begin_frame_dt(&input, WINDOW, STEP);
+    ui.tooltip(anchor, "Select");
+    ui.end_frame();
+    assert!(tooltip_text(&ui).is_empty(), "an absent pointer is outside every anchor");
+    assert!(!ui.is_pointer_over(anchor));
+
+    let band = rest(&mut ui, &mut input, pointer, anchor, "Select", 1);
+    assert!(band.is_empty(), "returning to the anchor starts the rest over");
+}
+
+#[test]
+fn test_cursor_exit_and_reentry_do_not_drop_a_click_at_the_last_position() {
+    let scenarios = [
+        vec![
+            InputEvent::MouseButtonPressed(MouseButton::Left),
+            InputEvent::MouseButtonReleased(MouseButton::Left),
+            InputEvent::CursorLeft,
+        ],
+        vec![
+            InputEvent::CursorLeft,
+            InputEvent::CursorEntered,
+            InputEvent::MouseButtonPressed(MouseButton::Left),
+            InputEvent::MouseButtonReleased(MouseButton::Left),
+        ],
+    ];
+
+    for events in scenarios {
+        let mut ui = UIContext::new();
+        let mut input = InputHandler::new();
+        let pointer = anchor().center();
+        input.mouse_mut().update_position(pointer.x, pointer.y);
+        for event in events {
+            input.queue_event(event);
+        }
+        input.process_queued_events();
+        ui.begin_frame_dt(&input, WINDOW, STEP);
+        assert!(ui.button("button", "Select", anchor()), "events: click should land");
+        ui.end_frame();
+    }
 }
 
 #[test]

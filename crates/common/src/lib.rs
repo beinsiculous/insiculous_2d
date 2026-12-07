@@ -3,6 +3,7 @@
 //! This crate provides shared types used across multiple engine crates,
 //! eliminating duplication and ensuring consistency.
 
+pub mod asset_path;
 pub mod clock;
 pub mod color;
 pub mod hash;

@@ -141,22 +141,28 @@ fn extract_sprite(
     entity: EntityId,
     texture_path_fn: &dyn Fn(u32) -> String,
 ) -> Option<ComponentData> {
-    world.get::<Sprite>(entity).map(|sprite| ComponentData::Sprite {
-        texture: texture_path_fn(sprite.texture_handle),
-        offset: (sprite.offset.x, sprite.offset.y),
-        rotation: sprite.rotation,
-        scale: (sprite.scale.x, sprite.scale.y),
-        color: sprite.color.into(),
-        depth: sprite.depth,
-        emissive: sprite.emissive,
-        alpha_cutoff: sprite.alpha_cutoff,
-        tex_region: (
-            sprite.tex_region[0],
-            sprite.tex_region[1],
-            sprite.tex_region[2],
-            sprite.tex_region[3],
-        ),
-        visible: sprite.visible,
+    world.get::<Sprite>(entity).map(|sprite| {
+        let texture = texture_path_fn(sprite.texture_handle);
+        let tex_region = if sprite.master_first_cell == Some(sprite.tex_region)
+            && common::asset_path::is_aseprite_path(std::path::Path::new(&texture))
+        {
+            crate::scene_data::default_tex_region()
+        } else {
+            let [left, top, width, height] = sprite.tex_region;
+            (left, top, width, height)
+        };
+        ComponentData::Sprite {
+            texture,
+            offset: (sprite.offset.x, sprite.offset.y),
+            rotation: sprite.rotation,
+            scale: (sprite.scale.x, sprite.scale.y),
+            color: sprite.color.into(),
+            depth: sprite.depth,
+            emissive: sprite.emissive,
+            alpha_cutoff: sprite.alpha_cutoff,
+            tex_region,
+            visible: sprite.visible,
+        }
     })
 }
 
@@ -250,6 +256,10 @@ fn extract_sprite_animation(
     _texture_path_fn: &dyn Fn(u32) -> String,
 ) -> Option<ComponentData> {
     world.get::<SpriteAnimation>(entity).map(|animation| {
+        let missing_master_clip = animation.sheet.as_deref()
+            .filter(|path| common::asset_path::is_aseprite_path(std::path::Path::new(path)))
+            .and(animation.current_clip.as_deref())
+            .filter(|name| !animation.has_clip(name));
         ComponentData::SpriteAnimation {
             sheet: animation.sheet.clone(),
             grid: animation.grid.into(),
@@ -261,7 +271,7 @@ fn extract_sprite_animation(
             // Only a running animation names an autoplay clip: a paused one
             // must not come back playing. Frame position is runtime state and
             // is never written, so playback always restarts from the top.
-            autoplay: animation.autoplay_clip().map(str::to_owned),
+            autoplay: animation.autoplay_clip().or(missing_master_clip).map(str::to_owned),
         }
     })
 }

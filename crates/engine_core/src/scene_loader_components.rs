@@ -86,7 +86,7 @@ impl SceneLoader {
                 visible,
             } => {
                 let texture_handle = assets.resolve_texture(texture)?;
-                let sprite = Sprite {
+                let mut sprite = Sprite {
                     texture_handle: texture_handle.id,
                     offset: Vec2::new(offset.0, offset.1),
                     rotation: *rotation,
@@ -97,7 +97,15 @@ impl SceneLoader {
                     emissive: *emissive,
                     alpha_cutoff: *alpha_cutoff,
                     tex_region: [tex_region.0, tex_region.1, tex_region.2, tex_region.3],
+                    master_first_cell: None,
                 };
+                if *tex_region == crate::scene_data::default_tex_region()
+                    && common::asset_path::is_aseprite_path(std::path::Path::new(texture))
+                {
+                    if let Some(sheet) = assets.sheet_for(texture) {
+                        sprite.use_master_first_cell(sheet.grid.uv_rect(0));
+                    }
+                }
                 Self::add_component_logged(world, entity_id, sprite);
             }
 
@@ -348,15 +356,8 @@ impl SceneLoader {
         Ok(())
     }
 
-    /// Build a [`SpriteAnimation`] from its scene data, preferring the sheet's
-    /// `.sheet.ron` sidecar over the values baked into the scene.
-    ///
-    /// The sidecar is the source of truth: re-reading it on load means an
-    /// artist re-cutting a sheet or renaming a clip propagates to every scene
-    /// that references it, with no scene re-save. When the sidecar is missing
-    /// or unusable the resolver has already warned, and the baked snapshot —
-    /// which is right there and was correct when the scene was written —
-    /// carries the load.
+    /// Build a [`SpriteAnimation`] using the sheet's grid and clips when available.
+    /// The scene's baked values still play when the metadata cannot be read.
     pub(crate) fn build_sprite_animation(
         sheet: Option<&str>,
         grid: GridData,
@@ -364,8 +365,8 @@ impl SceneLoader {
         autoplay: Option<&str>,
         assets: &mut impl TextureResolver,
     ) -> SpriteAnimation {
-        let sidecar = sheet.and_then(|path| assets.sheet_for(path));
-        let (grid, clips) = match sidecar {
+        let prepared = sheet.and_then(|path| assets.sheet_for(path));
+        let (grid, clips) = match prepared {
             Some(data) => (data.grid, data.clips),
             None => (
                 grid.into(),
@@ -387,9 +388,11 @@ impl SceneLoader {
             if animation.has_clip(name) {
                 let _ = animation.play(name);
             } else {
+                if sheet.is_some_and(|path| common::asset_path::is_aseprite_path(std::path::Path::new(path))) {
+                    animation.current_clip = Some(name.to_string());
+                }
                 log::warn!(
-                    "Scene load: autoplay clip '{}' does not exist for sheet {:?} \
-                     (check its .sheet.ron sidecar); leaving the animation stopped",
+                    "Scene load: autoplay clip '{}' does not exist for sheet {:?}; leaving the animation stopped",
                     name,
                     sheet.unwrap_or("<none>")
                 );

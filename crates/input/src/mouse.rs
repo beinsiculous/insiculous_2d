@@ -21,6 +21,8 @@ pub struct MouseState {
     /// `update_position`, `position` is the default `(0, 0)`; suppressing the
     /// delta on that first update avoids reporting a spurious startup warp.
     has_position: bool,
+    /// Whether the cursor is currently inside the window.
+    cursor_inside: bool,
     /// Movement accumulated over the current frame (sum of all move events)
     frame_delta: (f32, f32),
     /// Button press state
@@ -50,6 +52,23 @@ impl MouseState {
         }
         self.position = MousePosition { x, y };
         self.has_position = true;
+        self.cursor_inside = true;
+    }
+
+    /// Whether an entry or move has followed the cursor's latest exit. Captured
+    /// drag moves can still arrive after that exit, with coordinates outside it.
+    pub fn is_inside_window(&self) -> bool {
+        self.cursor_inside
+    }
+
+    /// Restore cursor presence without requiring a coordinate change.
+    pub(crate) fn handle_cursor_entered(&mut self) {
+        self.cursor_inside = true;
+    }
+
+    /// Mark the cursor as outside without forgetting its last position.
+    pub(crate) fn handle_cursor_left(&mut self) {
+        self.cursor_inside = false;
     }
 
     /// Forget the recorded position, so the next update records only, as the
@@ -125,11 +144,12 @@ impl MouseState {
         self.buttons.any_just_pressed()
     }
 
-    /// Copy pointer position and motion while clearing all button and wheel state.
+    /// Copy pointer position, presence and motion while clearing button and wheel state.
     pub fn without_buttons(&self) -> Self {
         Self {
             position: self.position,
             has_position: self.has_position,
+            cursor_inside: self.cursor_inside,
             frame_delta: self.frame_delta,
             buttons: ButtonTracker::new(),
             wheel_delta: 0.0,

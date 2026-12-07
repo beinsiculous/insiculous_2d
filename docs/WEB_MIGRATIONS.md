@@ -52,6 +52,12 @@ the Classic's picker entry. Later source writes are never merged: they announce 
 **Recover as a copy** creates `pong-recovered`, then `pong-recovered-2`, and so on. Ordinary
 migration, recovery and reset never write the source's records.
 
+**v9 carries this relationship live.** Pong Classic is the preserved project, not a rollback
+target: v9 is forward-fix-only for project data, and the site keeps the v8 bundle deployed only
+for pages opened before the cutover. Only the `pong` source's records can be recovered as a copy;
+no earlier state of Pong Classic and no unrelated project has a recovery path. The migration,
+recovery and reset rules below leave that source's records in place.
+
 ## Boot decisions
 
 `migrations.json` is parsed after `preload_assets` succeeds. A boot builds migration state

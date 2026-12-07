@@ -51,6 +51,7 @@ fn world_round_trips_through_ron_field_for_field() {
                 emissive: 0.0,
                 alpha_cutoff: 0.65,
                 tex_region: [0.0, 0.0, 1.0, 1.0],
+                master_first_cell: None,
             },
         )
         .ok();
@@ -281,6 +282,7 @@ fn sprite_extraction_writes_all_fields() {
                 emissive: 0.9,
                 alpha_cutoff: 0.75,
                 tex_region: [0.25, 0.5, 0.25, 0.5],
+                master_first_cell: None,
             },
         )
         .ok();

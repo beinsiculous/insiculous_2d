@@ -55,6 +55,8 @@ pub(super) enum WatchOwner {
     Script(String),
     /// A sheet's PNG path, as a `SpriteAnimation` names it; the watched path is its sidecar.
     Sheet(String),
+    /// A loaded or failed texture, named by its asset path.
+    Texture(String),
     /// A recorded sound's path, as a `SoundEmitter` or the sound tier names it.
     Sound(String),
     /// A file of a song: the open document's or the play session's.
@@ -83,7 +85,7 @@ pub(super) struct HotReload {
     /// the scene's change waits.
     pub(super) waiting_song_map: Option<PathBuf>,
     /// Each sheet the play session reloaded, by PNG path, for Stop to apply again.
-    session_sheets: BTreeMap<String, ReloadedSheet>,
+    session_sheets: Vec<(String, ReloadedSheet)>,
     /// The stamp each open document's file had when the editor last read or wrote it: a
     /// rename of the document compares against it, since the rename's own removal note
     /// would otherwise swallow an external change the watcher had not yet reported.
@@ -121,7 +123,26 @@ impl<G: Game> EditorGame<G> {
             audio: ctx.audio,
             edit_field_focused: ctx.ui.wants_keyboard(),
         };
+        for (path, refresh) in targets.assets.take_sheet_refreshes() {
+            self.apply_texture_reload(targets.world, &path, refresh);
+        }
         self.dispatch_file_changes(&mut targets);
+        if std::mem::take(&mut self.editor.asset_browser.rescan_requested) {
+            for path in targets.assets.changed_texture_paths() {
+                self.reload_texture_source(targets.world, targets.assets, &path, false);
+            }
+        }
+        let imported = self.asset_imported.as_ref()
+            .and_then(|mailbox| mailbox.lock().ok().map(|mut paths| std::mem::take(&mut *paths)))
+            .unwrap_or_default();
+        if !imported.is_empty() {
+            self.editor.asset_browser.scanned = false;
+        }
+        for path in imported {
+            if targets.assets.texture_paths().any(|tracked| tracked == path) {
+                self.reload_texture_source(targets.world, targets.assets, &path, false);
+            }
+        }
     }
 
     fn tick_file_watch(&mut self, world: &World, assets: &AssetManager, audio: &AudioManager, delta_time: f32) {
@@ -138,13 +159,20 @@ impl<G: Game> EditorGame<G> {
         let mut expected_absent = self.expected_absent_paths(assets);
         expected_absent.extend(self.absent_song_paths(audio));
         self.watch_songs(&mut watched, audio);
+        let registration_changed = self.hot_reload.worker.is_none()
+            || !watched.keys().eq(self.hot_reload.watched.keys())
+            || expected_absent != self.hot_reload.expected_absent;
+        let loaded = if registration_changed {
+            assets.texture_watch_stamps().map(|(path, stamp)| (self.resolve_asset_path(&path), stamp)).collect()
+        } else {
+            Vec::new()
+        };
         let watch = &mut self.hot_reload;
-        let started = watch.worker.is_none();
         let worker = watch.worker.get_or_insert_with(|| worker::WatchWorker::spawn(POLL_INTERVAL));
         // A path can fail to load after it was registered (a scene's emitter names a file
         // that is not there yet), so the marks decide with the keys.
-        if started || !watched.keys().eq(watch.watched.keys()) || expected_absent != watch.expected_absent {
-            worker.register(watched.keys().cloned().collect(), expected_absent.clone());
+        if registration_changed {
+            worker.register(watched.keys().cloned().collect(), expected_absent.clone(), loaded);
         }
         watch.watched = watched;
         watch.expected_absent = expected_absent;
@@ -166,9 +194,8 @@ impl<G: Game> EditorGame<G> {
                 }
             }
             let sheet = world.get::<SpriteAnimation>(entity).and_then(|animation| animation.sheet.as_deref());
-            if let Some(png) = sheet.filter(|png| !png.is_empty()) {
-                let path = self.resolve_asset_path(&engine_core::sidecar_path_for(png));
-                watched.entry(path).or_default().insert(WatchOwner::Sheet(png.to_string()));
+            if let Some(source) = sheet.filter(|source| !source.is_empty()) {
+                watch_sheet(self, &mut watched, source);
             }
             if let Some(SoundEmitter { sound: SoundRef::Path(sound), .. }) = world.get::<SoundEmitter>(entity) {
                 if !sound.is_empty() {
@@ -180,13 +207,21 @@ impl<G: Game> EditorGame<G> {
             let path = self.resolve_asset_path(Path::new(sound));
             watched.entry(path).or_default().insert(WatchOwner::Sound(sound.to_string()));
         }
+        for source in assets.texture_paths() {
+            let path = self.resolve_asset_path(Path::new(source));
+            watched.entry(path).or_default().insert(WatchOwner::Texture(source.to_string()));
+            if assets.texture_is_sheet(source) {
+                watch_sheet(self, &mut watched, source);
+            }
+        }
         watched
     }
 
     /// The watched sounds the sound tier failed to load: missing files, as far as it knows;
     /// the tick adds the song closure's (`absent_song_paths`).
     pub(super) fn expected_absent_paths(&self, assets: &AssetManager) -> BTreeSet<PathBuf> {
-        assets.failed_sound_paths().map(|sound| self.resolve_asset_path(Path::new(sound))).collect()
+        assets.failed_sound_paths().chain(assets.failed_texture_paths())
+            .map(|path| self.resolve_asset_path(Path::new(path))).collect()
     }
 
     /// After a successful scene save: the file holds the editor's own bytes, so a change for
@@ -320,11 +355,17 @@ impl<G: Game> EditorGame<G> {
                 }
                 self.hot_reload.waiting_scene = Some(path);
             }
-            ReloadPolicy::ReloadSheet => {
+            ReloadPolicy::ReloadSheet | ReloadPolicy::ReloadTexture => {
+                let mut sources = BTreeMap::new();
                 for owner in &owners {
-                    if let WatchOwner::Sheet(png) = owner {
-                        self.reload_sheet(targets.world, targets.assets, png);
+                    match owner {
+                        WatchOwner::Texture(source) => { sources.entry(source).or_insert(false); }
+                        WatchOwner::Sheet(source) => { sources.insert(source, true); }
+                        _ => {}
                     }
+                }
+                for (source, as_sheet) in sources {
+                    self.reload_texture_source(targets.world, targets.assets, source, as_sheet);
                 }
             }
             ReloadPolicy::ReloadSample => {
@@ -345,7 +386,8 @@ impl<G: Game> EditorGame<G> {
     fn shown_path(&self, path: &Path, owners: &BTreeSet<WatchOwner>) -> String {
         match owners.iter().next() {
             Some(WatchOwner::Script(source_path)) => source_path.clone(),
-            Some(WatchOwner::Sheet(png)) => engine_core::sidecar_path_for(png).display().to_string(),
+            Some(WatchOwner::Sheet(source)) => sheet_watch_path(source).display().to_string(),
+            Some(WatchOwner::Texture(source)) => source.clone(),
             Some(WatchOwner::Sound(sound)) => sound.clone(),
             Some(WatchOwner::Scene) => self.editor.scene_path().unwrap_or(path).display().to_string(),
             Some(WatchOwner::Song(_)) => self.asset_relative(path),
@@ -412,8 +454,24 @@ fn policy_label(policy: ReloadPolicy) -> &'static str {
         ReloadPolicy::None => "nothing to reload",
         ReloadPolicy::RecompileScript => "recompile script",
         ReloadPolicy::ReloadDocument => "reload scene",
+        ReloadPolicy::ReloadTexture => "reload texture",
         ReloadPolicy::ReloadSheet => "reload sheet",
         ReloadPolicy::ReloadSong => "reload song",
         ReloadPolicy::ReloadSample => "reload sample",
     }
+}
+
+fn sheet_watch_path(source: &str) -> PathBuf {
+    if common::asset_path::is_aseprite_path(Path::new(source)) {
+        PathBuf::from(source)
+    } else {
+        engine_core::sidecar_path_for(source)
+    }
+}
+
+fn watch_sheet<G: Game>(
+    editor: &EditorGame<G>, watched: &mut BTreeMap<PathBuf, BTreeSet<WatchOwner>>, source: &str,
+) {
+    let path = editor.resolve_asset_path(&sheet_watch_path(source));
+    watched.entry(path).or_default().insert(WatchOwner::Sheet(source.to_string()));
 }

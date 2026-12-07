@@ -118,21 +118,22 @@ impl UIContext {
     /// two the same size, the one offered last, which is the inner one. The
     /// panel appears once the pointer has rested on the anchor for
     /// [`TOOLTIP_DELAY`] without moving, stays up for as long as the pointer
-    /// remains inside it, and goes the frame the pointer leaves, no call
-    /// names an anchor, or a mouse button goes down — a click that begins
+    /// remains inside it, and goes the frame the pointer leaves it or the
+    /// cursor leaves the window, no call names an anchor, or a mouse button
+    /// goes down — a click that begins
     /// and ends inside one frame included — and stays down for as long as
     /// the button is held: a gesture is not a rest.
     pub fn tooltip(&mut self, anchor: Rect, text: &str) {
         let anchor = self.to_physical(anchor);
         let pointer = self.interaction.mouse_pos();
+        let input = self.interaction.input();
         // An anchor the pointer is not on says nothing about the tooltip:
         // every other widget on screen calls this too, and the ones under
         // the pointer are the only ones that may claim the frame. An anchor
         // that stops being claimed is dropped at the end of the frame.
-        if !anchor.contains(pointer) {
+        if !input.mouse_inside_window || !anchor.contains(pointer) {
             return;
         }
-        let input = self.interaction.input();
         if input.mouse_down || input.mouse_just_pressed {
             self.tooltip_state.drop_all();
             return;
@@ -200,7 +201,7 @@ impl UIContext {
         }
     }
 
-    /// One line of text in a bordered panel, below-right of the pointer and
+    /// Text wrapped into a bordered panel, below-right of the pointer and
     /// clamped into the window.
     fn draw_tooltip(&mut self, pointer: Vec2) {
         let tooltip: TooltipStyle = self.theme.tooltip;

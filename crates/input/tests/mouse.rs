@@ -103,3 +103,32 @@ fn test_pointer_scale_maps_the_shown_box_pixels_onto_the_surface() {
     let (delta_x, delta_y) = input.mouse_movement_delta();
     assert!((delta_x - 800.0 / 324.0).abs() < 1e-3 && delta_y.abs() < 1e-3, "got ({delta_x}, {delta_y})");
 }
+
+#[test]
+fn test_cursor_entry_and_exit_are_processed_at_the_window_boundary() {
+    let mut input = InputHandler::new();
+    let device_id = DeviceId::dummy();
+    assert!(!input.mouse().is_inside_window(), "no cursor is present before its first event");
+
+    input.handle_window_event(&WindowEvent::CursorMoved {
+        device_id,
+        position: PhysicalPosition::new(10.0, 20.0),
+    });
+    input.process_queued_events();
+    assert!(input.mouse().is_inside_window());
+
+    input.handle_window_event(&WindowEvent::CursorLeft { device_id });
+    assert!(input.mouse().is_inside_window(), "the exit waits in the event queue");
+    input.process_queued_events();
+    assert!(!input.mouse().is_inside_window());
+
+    input.handle_window_event(&WindowEvent::CursorEntered { device_id });
+    input.process_queued_events();
+    assert!(input.mouse().is_inside_window(), "entry needs no coordinate change");
+    input.handle_window_event(&WindowEvent::CursorLeft { device_id });
+    input.process_queued_events();
+    assert!(!input.mouse().is_inside_window());
+
+    input.end_frame();
+    assert!(!input.mouse().is_inside_window(), "leaving is not a one-frame edge");
+}

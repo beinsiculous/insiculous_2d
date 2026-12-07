@@ -31,7 +31,7 @@ pub fn edit_sound_field(
     );
 
     let dragging_sound = matches!(drag_drop.dragging_payload(), Some(DragPayload::Sound { .. }));
-    let hovered = slot_bounds.contains(ui.mouse_pos());
+    let hovered = ui.is_pointer_over(slot_bounds);
     ui.rect_rounded(slot_bounds, style.slot_bg, 2.0);
     if dragging_sound && hovered {
         ui.rect_border(slot_bounds, style.drop_highlight, 2.0, 2.0);
@@ -78,7 +78,7 @@ mod tests {
             (sound("sounds/jump.wav"), slot_center, EditResult::Changed("sounds/jump.wav".to_string())),
             (sound("sounds/jump.wav"), Vec2::new(700.0, 500.0), EditResult::Unchanged),
             (sound("sounds/beep.wav"), slot_center, EditResult::Unchanged),
-            (DragPayload::Texture { handle: 3, path: "tex.png".into() }, slot_center, EditResult::Unchanged),
+            (DragPayload::Texture { texture: crate::SpriteTexture { handle: 3, first_cell: None }, path: "tex.png".into() }, slot_center, EditResult::Unchanged),
         ];
         for (payload, at, expected) in cases {
             let mut ui = UIContext::new();

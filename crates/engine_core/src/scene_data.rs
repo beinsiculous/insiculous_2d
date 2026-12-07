@@ -174,10 +174,9 @@ pub enum ComponentData {
         #[serde(default)]
         alpha_cutoff: f32,
         /// Texture sub-region (x, y, w, h) in normalized [0, 1] coordinates.
-        /// Omitted means the full texture — a plain serde default would be
-        /// the empty region (0,0,0,0) and render nothing. For an entity with
-        /// a playing `SpriteAnimation` this is a frame snapshot the
-        /// animation overwrites on load; it matters for static sheet props.
+        /// Defaults to the full texture. For an Aseprite master, that value
+        /// starts on the first cell. A selected animation clip supplies its
+        /// own frame region once resolved.
         #[serde(default = "default_tex_region")]
         tex_region: (f32, f32, f32, f32),
         /// Omitted means visible: a plain serde default would silently hide
@@ -200,16 +199,14 @@ pub enum ComponentData {
     },
     /// Named-clip sprite animation over a sheet.
     ///
-    /// `sheet` names the PNG; its `.sheet.ron` sidecar (same stem) is the
-    /// source of truth and its grid + clips win over the inline values on
-    /// load, so an artist's sidecar edit reaches every scene that references
-    /// it. The inline `grid`/`clips` are the baked snapshot used when the
-    /// sheet is absent or its sidecar cannot be read.
+    /// `sheet` names an Aseprite master or a PNG with a same-stem
+    /// `.sheet.ron` sidecar. A usable sheet supplies the grid and clips.
+    /// The inline values are a baked snapshot used when the source is unavailable.
     ///
     /// Playback position is deliberately not serialized: `current_frame` and
     /// `time_accumulator` are runtime state, and `autoplay` — the clip to
-    /// start on load — is written only for an animation that was actually
-    /// playing, so a paused one does not resurrect running.
+    /// start on load — is written for a playing animation. A master also
+    /// retains an unavailable clip name so the binding can resolve later.
     SpriteAnimation {
         #[serde(default)]
         sheet: Option<String>,
@@ -448,7 +445,7 @@ fn default_color() -> (f32, f32, f32, f32) {
     (1.0, 1.0, 1.0, 1.0)
 }
 
-fn default_tex_region() -> (f32, f32, f32, f32) {
+pub(crate) fn default_tex_region() -> (f32, f32, f32, f32) {
     (0.0, 0.0, 1.0, 1.0)
 }
 

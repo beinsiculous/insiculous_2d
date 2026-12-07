@@ -4,6 +4,40 @@
 use wasm_bindgen::prelude::*;
 
 use super::restore_after_drain_failure;
+use super::{CURRENT_PROJECT_ROOT, HOOKS};
+
+/// The encoded size limit for Aseprite uploads supported by this build.
+#[wasm_bindgen]
+pub fn playground_aseprite_upload_limit() -> usize {
+    engine_core::aseprite::MAX_ENCODED_BYTES
+}
+
+/// Import an asset after validation. A taken name answers unwritten unless `replace`.
+#[wasm_bindgen]
+pub fn playground_write_file_bytes(name: String, bytes: Vec<u8>, replace: bool) -> Result<String, JsValue> {
+    let project_root = CURRENT_PROJECT_ROOT.with(|root| root.borrow().clone())
+        .ok_or_else(|| JsValue::from_str("no active project root"))?;
+    let open_song = HOOKS.with(|hooks| hooks.borrow().open_song.clone())
+        .and_then(|mirror| mirror.lock().ok().and_then(|open_song| open_song.clone()));
+    let outcome = crate::upload::import_file(&project_root, &name, &bytes, open_song.as_deref(), replace)
+        .map_err(|error| JsValue::from_str(&error))?;
+    let mailbox = HOOKS.with(|hooks| hooks.borrow().song_import.clone());
+    if let (true, Some(path), Some(mailbox)) = (outcome.open_song_replaced, open_song, mailbox) {
+        if let Ok(mut slot) = mailbox.lock() {
+            *slot = Some(editor_integration::SongImport { path, bytes });
+        }
+    }
+    if outcome.written && outcome.kind == crate::upload::UploadKind::Sprite {
+        HOOKS.with(|hooks| {
+            if let Some(mailbox) = &hooks.borrow().asset_imported {
+                if let (Ok(mut paths), Some(path)) = (mailbox.lock(), outcome.destination.strip_prefix("assets/")) {
+                    paths.insert(path.to_string());
+                }
+            }
+        });
+    }
+    serde_json::to_string(&outcome).map_err(|error| JsValue::from_str(&error.to_string()))
+}
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]

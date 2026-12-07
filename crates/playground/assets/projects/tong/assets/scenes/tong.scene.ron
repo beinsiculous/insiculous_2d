@@ -1,0 +1,350 @@
+// Tong — the normal core match at the measured 800x600 court.
+//
+// Left tong: W/S (or Up/Down, or either stick's y) to move, A/D (or Left/Right)
+// to work the jaw — toward the court to bite, away to let go — and Space/Enter
+// to serve. The right tong is the medium CPU. First to seven wins; Space/Enter
+// restarts. Every art file under sprites/ is synced from deion_assets by
+// scripts/sync_sprites.py, and every measured number below comes from the art.
+SceneData(
+    name: "Tong",
+
+    physics: Some(PhysicsSettings(
+        gravity: (0.0, 0.0),
+        pixels_per_meter: 100.0,
+        timestep: 0.016666668,
+    )),
+
+    prefabs: {
+        "Wall Strip": PrefabData(components: [
+            Transform2D(scale: (0.8, 0.2)),
+            Sprite(
+                texture: "sprites/ai_tong_court_edge_64x16.png",
+                depth: -1.0,
+            ),
+        ]),
+
+        "Tong": PrefabData(components: [
+            Transform2D(scale: (0.8, 1.2)),
+            Sprite(texture: "sprites/ai_tong_left.png"),
+            SpriteAnimation(sheet: Some("sprites/ai_tong_left.png")),
+            ClipStateMachine(
+                initial: "open_up",
+                states: [
+                    ("open_up", (clip: "open_up", on_finished: Stay)),
+                    ("closing_up", (clip: "closing_up", on_finished: Next("closed_up"))),
+                    ("closed_up", (clip: "closed_up", on_finished: Stay)),
+                    ("opening_up", (clip: "opening_up", on_finished: Next("open_up"))),
+                    ("scored_on_up", (clip: "scored_on_up", on_finished: Next("open_up"))),
+                    ("open_down", (clip: "open_down", on_finished: Stay)),
+                    ("closing_down", (clip: "closing_down", on_finished: Next("closed_down"))),
+                    ("closed_down", (clip: "closed_down", on_finished: Stay)),
+                    ("opening_down", (clip: "opening_down", on_finished: Next("open_down"))),
+                    ("scored_on_down", (clip: "scored_on_down", on_finished: Next("open_down"))),
+                ],
+            ),
+            RigidBody(body_type: Kinematic, can_rotate: false),
+            Collider(
+                shape: Compound([
+                    Capsule(a: (0.0, -33.5), b: (17.5, 27.5), radius: 3.5),
+                    Capsule(a: (17.5, 26.5), b: (17.5, 33.5), radius: 5.5),
+                    Capsule(a: (0.0, -33.5), b: (-17.5, 27.5), radius: 3.5),
+                    Capsule(a: (-17.5, 26.5), b: (-17.5, 33.5), radius: 5.5),
+                ]),
+                friction: 0.0,
+                restitution: 1.0,
+            ),
+            Scripts([(
+                script_id: "tong",
+                source_path: "scripts/tong.rhai",
+                params: {
+                    "side": Str("left"),
+                    "player": I32(0),
+                    "ai": Bool(false),
+                    "merge_seats": Bool(true),
+                    "x": F32(-350.0),
+                },
+            )]),
+        ]),
+
+        "Grill": PrefabData(components: [
+            Transform2D(scale: (1.2, 2.4)),
+            Sprite(
+                texture: "sprites/ai_tong_grill_left_96x192.png",
+                depth: -0.5,
+            ),
+            SpriteTiling(
+                source_size: (96.0, 192.0),
+                borders: (48.0, 80.0, 16.0, 80.0),
+            ),
+            SpriteAnimation(sheet: Some("sprites/ai_tong_grill_left_96x192.png")),
+            ClipStateMachine(
+                initial: "idle",
+                states: [
+                    ("idle", (clip: "idle", on_finished: Stay)),
+                    ("score", (clip: "score", on_finished: Next("idle"))),
+                ],
+            ),
+        ]),
+    },
+
+    entities: [
+        EntityData(
+            name: Some("Camera"),
+            components: [
+                Transform2D(position: (0.0, 0.0)),
+                Camera2D(is_main_camera: true, viewport_size: (800.0, 600.0)),
+            ],
+        ),
+
+        EntityData(
+            name: Some("Court"),
+            components: [
+                Transform2D(position: (-384.0, 288.0)),
+                Tilemap(
+                    tileset: "sprites/ai_tong_court_64x64.png",
+                    width: 13,
+                    height: 10,
+                    tile_size: 64.0,
+                    tiles: [
+                        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                    ],
+                    tile_uv_size: (1.0, 1.0),
+                    depth: -2.0,
+                ),
+            ],
+        ),
+
+        EntityData(
+            name: Some("Top Wall"),
+            components: [
+                Transform2D(position: (0.0, 290.0)),
+                RigidBody(body_type: Static),
+                Collider(
+                    shape: Box(half_extents: (400.0, 10.0)),
+                    friction: 0.0,
+                    restitution: 1.0,
+                ),
+            ],
+        ),
+
+        EntityData(
+            name: Some("Bottom Wall"),
+            components: [
+                Transform2D(position: (0.0, -290.0)),
+                RigidBody(body_type: Static),
+                Collider(
+                    shape: Box(half_extents: (400.0, 10.0)),
+                    friction: 0.0,
+                    restitution: 1.0,
+                ),
+            ],
+        ),
+
+        EntityData(name: Some("Top Wall Strip 0"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (-384.0, 290.0))]),
+        EntityData(name: Some("Top Wall Strip 1"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (-320.0, 290.0))]),
+        EntityData(name: Some("Top Wall Strip 2"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (-256.0, 290.0))]),
+        EntityData(name: Some("Top Wall Strip 3"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (-192.0, 290.0))]),
+        EntityData(name: Some("Top Wall Strip 4"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (-128.0, 290.0))]),
+        EntityData(name: Some("Top Wall Strip 5"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (-64.0, 290.0))]),
+        EntityData(name: Some("Top Wall Strip 6"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (0.0, 290.0))]),
+        EntityData(name: Some("Top Wall Strip 7"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (64.0, 290.0))]),
+        EntityData(name: Some("Top Wall Strip 8"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (128.0, 290.0))]),
+        EntityData(name: Some("Top Wall Strip 9"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (192.0, 290.0))]),
+        EntityData(name: Some("Top Wall Strip 10"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (256.0, 290.0))]),
+        EntityData(name: Some("Top Wall Strip 11"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (320.0, 290.0))]),
+        EntityData(name: Some("Top Wall Strip 12"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (384.0, 290.0))]),
+
+        EntityData(name: Some("Bottom Wall Strip 0"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (-384.0, -290.0))]),
+        EntityData(name: Some("Bottom Wall Strip 1"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (-320.0, -290.0))]),
+        EntityData(name: Some("Bottom Wall Strip 2"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (-256.0, -290.0))]),
+        EntityData(name: Some("Bottom Wall Strip 3"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (-192.0, -290.0))]),
+        EntityData(name: Some("Bottom Wall Strip 4"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (-128.0, -290.0))]),
+        EntityData(name: Some("Bottom Wall Strip 5"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (-64.0, -290.0))]),
+        EntityData(name: Some("Bottom Wall Strip 6"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (0.0, -290.0))]),
+        EntityData(name: Some("Bottom Wall Strip 7"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (64.0, -290.0))]),
+        EntityData(name: Some("Bottom Wall Strip 8"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (128.0, -290.0))]),
+        EntityData(name: Some("Bottom Wall Strip 9"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (192.0, -290.0))]),
+        EntityData(name: Some("Bottom Wall Strip 10"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (256.0, -290.0))]),
+        EntityData(name: Some("Bottom Wall Strip 11"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (320.0, -290.0))]),
+        EntityData(name: Some("Bottom Wall Strip 12"), prefab: Some("Wall Strip"),
+            overrides: [Transform2D(position: (384.0, -290.0))]),
+
+        EntityData(
+            name: Some("Left Goal"),
+            components: [
+                Transform2D(position: (-410.0, 0.0)),
+                RigidBody(body_type: Static),
+                Collider(
+                    shape: Box(half_extents: (10.0, 300.0)),
+                    is_sensor: true,
+                ),
+                Scripts([(
+                    script_id: "goal",
+                    source_path: "scripts/goal.rhai",
+                    params: {},
+                )]),
+            ],
+        ),
+
+        EntityData(
+            name: Some("Right Goal"),
+            components: [
+                Transform2D(position: (410.0, 0.0)),
+                RigidBody(body_type: Static),
+                Collider(
+                    shape: Box(half_extents: (10.0, 300.0)),
+                    is_sensor: true,
+                ),
+                Scripts([(
+                    script_id: "goal",
+                    source_path: "scripts/goal.rhai",
+                    params: {
+                        "side": Str("right"),
+                    },
+                )]),
+            ],
+        ),
+
+        EntityData(
+            name: Some("Left Tong"),
+            prefab: Some("Tong"),
+            overrides: [Transform2D(position: (-350.0, 0.0))],
+        ),
+
+        EntityData(
+            name: Some("Right Tong"),
+            prefab: Some("Tong"),
+            overrides: [
+                Transform2D(position: (350.0, 0.0)),
+                Sprite(texture: "sprites/ai_tong_right.png"),
+                SpriteAnimation(sheet: Some("sprites/ai_tong_right.png")),
+                ClipStateMachine(initial: "open_down"),
+                Collider(shape: Compound([
+                    Capsule(a: (0.0, 33.5), b: (17.5, -27.5), radius: 3.5),
+                    Capsule(a: (17.5, -26.5), b: (17.5, -33.5), radius: 5.5),
+                    Capsule(a: (0.0, 33.5), b: (-17.5, -27.5), radius: 3.5),
+                    Capsule(a: (-17.5, -26.5), b: (-17.5, -33.5), radius: 5.5),
+                ])),
+                Scripts([(
+                    script_id: "tong",
+                    source_path: "scripts/tong.rhai",
+                    params: {
+                        "side": Str("right"),
+                        "player": I32(1),
+                        "ai": Bool(true),
+                        "merge_seats": Bool(false),
+                        "x": F32(350.0),
+                    },
+                )]),
+            ],
+        ),
+
+        EntityData(
+            name: Some("Left Grill"),
+            prefab: Some("Grill"),
+            overrides: [Transform2D(position: (-352.0, 0.0))],
+        ),
+
+        EntityData(
+            name: Some("Right Grill"),
+            prefab: Some("Grill"),
+            overrides: [
+                Transform2D(position: (352.0, 0.0)),
+                Sprite(texture: "sprites/ai_tong_grill_right_96x192.png"),
+                SpriteTiling(
+                    source_size: (96.0, 192.0),
+                    borders: (16.0, 80.0, 48.0, 80.0),
+                ),
+                SpriteAnimation(sheet: Some("sprites/ai_tong_grill_right_96x192.png")),
+            ],
+        ),
+
+        EntityData(
+            name: Some("Ball"),
+            components: [
+                Transform2D(position: (0.0, 0.0), scale: (0.6, 0.8)),
+                Sprite(
+                    texture: "sprites/ai_tong_meatball.png",
+                    offset: (-0.5, 10.5),
+                ),
+                SpriteAnimation(sheet: Some("sprites/ai_tong_meatball.png")),
+                ClipStateMachine(
+                    initial: "idle",
+                    states: [
+                        ("idle", (clip: "idle", on_finished: Stay)),
+                        ("toasted", (clip: "toasted", on_finished: Stay)),
+                    ],
+                ),
+                RigidBody(
+                    body_type: Dynamic,
+                    gravity_scale: 0.0,
+                    linear_damping: 0.0,
+                    angular_damping: 0.0,
+                    can_rotate: false,
+                    ccd_enabled: true,
+                ),
+                Collider(
+                    shape: Circle(radius: 15.5),
+                    friction: 0.0,
+                    restitution: 1.0,
+                ),
+                Scripts([(
+                    script_id: "ball",
+                    source_path: "scripts/ball.rhai",
+                    params: {},
+                )]),
+            ],
+        ),
+
+        EntityData(
+            name: Some("Scoreboard"),
+            components: [
+                UiLabel(
+                    text: "0 : 0",
+                    anchor: TopCenter,
+                    offset: (0.0, 24.0),
+                    font_size: 32.0,
+                ),
+                Scripts([(
+                    script_id: "scoreboard",
+                    source_path: "scripts/scoreboard.rhai",
+                    params: {},
+                )]),
+            ],
+        ),
+    ],
+)

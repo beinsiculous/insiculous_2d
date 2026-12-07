@@ -234,7 +234,14 @@ The engine provides built-in behaviors registered in the script catalog:
 
 ---
 
-## Worked example: pong
+## Worked examples: Pong Classic (frozen) and Tong (editable)
+
+The playground ships two Pong-family projects. **Pong Classic** is the bundled `pong` project,
+kept as compatibility coverage: its saved form is migrated by the browser into the stored-only
+Classic, and its scene and scripts are not the ones to edit. **Tong** is the fresh, editable
+normal-core match and the one to read for current practice.
+
+### Pong Classic — the frozen compatibility baseline
 
 The Pong sample (`crates/playground/assets/projects/pong/`) implements gameplay entirely with data and four Rhai scripts:
 
@@ -257,6 +264,76 @@ The Pong sample (`crates/playground/assets/projects/pong/`) implements gameplay 
 
 **State Coordination & Timing**:
 Shared match state is coordinated via blackboard keys: `left_score` (`i32`), `right_score` (`i32`), `last_scorer` (`str`), `serving` (`bool`), and `game_over` (`bool`). Commands applied in one phase are committed to the world and blackboard before the next phase executes.
+
+### Tong — the editable normal-core match
+
+`crates/playground/assets/projects/tong/` is the normal single-player, medium-CPU core match:
+the measured 800x600 court, animated jaws and the meatball, and four focused scripts
+(`tong.rhai`, `ball.rhai`, `goal.rhai`, `scoreboard.rhai`). The scene declares the sheets and
+`ClipStateMachine` tables; the scripts move the tongs, work the jaws, serve and score.
+
+`tong.rhai` is one parameterized script for both sides (`side`, `player`, `ai`, `merge_seats`,
+`x`). Its `early_update` does three things in order, all before the physics step:
+
+1. **Movement** — `merge_seats` (default `true`) is the lone single-player human: both seats'
+   axes are summed and the merged y is clamped to `-1..1`. With `merge_seats: false` the tong
+   reads only its authored `player`. Either way it moves at 450 px/s; the medium CPU chases the
+   ball at 255 px/s with a 2 px dead zone. The write is a `cmd.set_kinematic_target` clamped to
+   the native 241 px centre limit.
+2. **Jaw and facing** — toward the court asks closed and away asks open, with a 0.5 dead zone
+   on both axes; the CPU reads the ball's flight instead. Both move only from a resting
+   `open_*`/`closed_*` state through `cmd.set_clip_state`, so a `closing_*`, `opening_*` or
+   `scored_on_*` one-shot always plays out.
+3. **Collider dressing** — after those decisions, the script reads the frame already drawn
+   with `view.current_clip(me)` and `view.current_clip_frame(me)` and writes that pose with
+   `cmd.set_capsule_collider(me, capsules)`:
+
+   ```rhai
+   let frames = pose_frames(base_clip(view.current_clip(me)));
+   let frame = view.current_clip_frame(me);
+   if frame == () || frame < 0 || frame >= frames.len { return; }
+   cmd.set_capsule_collider(me, pose_capsules(frames[frame], facing));
+   ```
+
+   The frame is clip-relative, so `scored_on_up` frame 0 is the first pose of that one-shot,
+   never a raw sheet cell. The five poses are the open mouth's four widths (`Open`, `Wide`,
+   `Narrow`, `Twitch`) and the closed jaw's one flat capsule; each open pose is two arm
+   capsules from the hinge plus the two pads on their tips. Because the view is the
+   previously drawn frame, the collider is one frame behind the sprite — the native Tong
+   convention — and the collider written in `early_update` is the one the tick's physics step
+   uses. An unknown clip or frame leaves the prior shape alone, and a shape equal to the
+   current one is skipped by the command.
+
+`ball.rhai` serves in `early_update` (Action1 from either seat, toward the last scorer's
+opponent, 250 px horizontal speed and the frame-derived spread) and refuses a serve once either
+score has reached the scoreboard's `winning_score` blackboard key (seven unless the scoreboard
+parameter says otherwise), closing the one-frame gap before the scoreboard declares the win. It
+maintains the speed in `update` (horizontal pinned to ±250, vertical clamped to ±500, written only on a >1 px/s
+change). `goal.rhai` awards the point, resets the same `Ball` to the centre on `idle`, releases
+both jaws and plays the conceding tong's `scored_on_*` and its grill's `score`.
+`scoreboard.rhai` owns the editable `winning_score` parameter (`i32 = 7`): its `update` clamps it
+to at least one (`max(winning_score, 1)`), publishes that one effective value to the blackboard and
+compares both scores against it, so the label, the winner declaration and the serve refusal all
+follow one edit and a nonpositive edit cannot win at 0:0. It shows the score and declares the
+winner at that threshold, resetting the Ball to the centre on `idle` and restoring `serving` in the
+same declaration — which also cancels a rally the Ball launched in that frame from the previous
+published value after a live threshold edit. Action1 restarts the match: both tongs back to
+`open_*` in their current facing, the ball idling at the centre, and the stored paddle targets
+reset to the bodies.
+
+The authored scene sets `merge_seats: true` on the left tong (the normal single-player match) and
+`merge_seats: false` on the right. Making the right tong human is therefore an edit of its `ai`
+only: it becomes player 1's tong. A two-human match sets `merge_seats: false` on both, and each
+tong then reads its own authored player.
+
+The shared keys are the classic five (`left_score`, `right_score`, `last_scorer`, `serving`,
+`game_over`) plus the scoreboard-owned `winning_score` (`i32`, its `winning_score` parameter
+clamped to at least one and published every update — the one editable threshold) and a prefixed
+pair per side for the jaws
+(`left_jaw`/`right_jaw`, `left_facing`/`right_facing`) and the fixed-step reconciliation
+(`left_target_y`/`left_body_y`, `right_target_y`/`right_body_y`). The stored target advances
+while the body has not moved, and an external body move is adopted instead — a fixed step may
+not consume every target a frame writes.
 
 ---
 

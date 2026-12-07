@@ -56,6 +56,10 @@ pub struct Sprite {
     /// plain serde default would be the empty region and render nothing.
     #[serde(default = "default_tex_region")]
     pub tex_region: [f32; 4],
+    /// The last region supplied by an Aseprite master's first-cell default.
+    /// A different current region can be an authored crop or an animation frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master_first_cell: Option<[f32; 4]>,
     /// Color tint
     pub color: Vec4,
     /// Layer depth for sorting (higher values render on top)
@@ -88,6 +92,7 @@ impl Default for Sprite {
             rotation: 0.0,
             scale: Vec2::ONE,
             tex_region: [0.0, 0.0, 1.0, 1.0], // Full texture
+            master_first_cell: None,
             color: Vec4::ONE, // White
             depth: 0.0,
             visible: true,
@@ -128,7 +133,14 @@ impl Sprite {
     /// Set texture region (UV coordinates)
     pub fn with_tex_region(mut self, x: f32, y: f32, width: f32, height: f32) -> Self {
         self.tex_region = [x, y, width, height];
+        self.master_first_cell = None;
         self
+    }
+
+    /// Show the master's first cell and retain the default across scene saves.
+    pub fn use_master_first_cell(&mut self, region: [f32; 4]) {
+        self.tex_region = region;
+        self.master_first_cell = Some(region);
     }
 
     /// Set color tint

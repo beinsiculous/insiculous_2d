@@ -1,0 +1,18 @@
+# Tong's core-match art, copied from deion_assets by scripts/sync_sprites.py — the
+# only way art enters this project. Run it from the engine root:
+#
+#     python3 ../deion_assets/scripts/sync_sprites.py crates/playground/assets/projects/tong
+#
+# and `--check` to prove the copies still match the pinned commit below.
+#
+# The quarantined `ai_` prefix stays on the copies (D3): a paid build's
+# check_no_ai_assets.sh gate must still find them until Jesse's cleanup pass.
+#
+# deion_assets de1390b67865d60137c2d43c9ecc09f417f84371
+ai/sidescroller/tong_left/ai_tong_left.png
+ai/sidescroller/tong_right/ai_tong_right.png
+ai/sidescroller/tong_meatball/ai_tong_meatball.png
+ai/sidescroller/props/tong_grill_left/ai_tong_grill_left_96x192.png
+ai/sidescroller/props/tong_grill_right/ai_tong_grill_right_96x192.png
+ai/sidescroller/props/tong_court_edge/ai_tong_court_edge_64x16.png
+ai/sidescroller/tiles/tong_court/ai_tong_court_64x64.png

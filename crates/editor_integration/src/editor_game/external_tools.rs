@@ -160,7 +160,7 @@ impl<G: Game> super::EditorGame<G> {
             ToolCategory::Code => &[AssetKind::Script, AssetKind::Scene],
             ToolCategory::Music => &[AssetKind::Song, AssetKind::DawProject, AssetKind::SoundFont],
             ToolCategory::Sample => &[AssetKind::Sound],
-            ToolCategory::Art => &[AssetKind::Image],
+            ToolCategory::Art => &[AssetKind::Image, AssetKind::Aseprite],
         };
         kinds
             .iter()

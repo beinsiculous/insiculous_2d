@@ -190,9 +190,23 @@ impl UIContext {
         self.to_points(self.window_size)
     }
 
-    /// Get the current mouse position in points.
+    /// Get the current mouse position in points, including its last position
+    /// during a drag or after the cursor leaves the window.
     pub fn mouse_pos(&self) -> Vec2 {
         self.to_points(self.interaction.mouse_pos())
+    }
+
+    /// Whether the cursor is currently inside the window.
+    pub fn cursor_inside_window(&self) -> bool {
+        self.interaction.input().mouse_inside_window
+    }
+
+    /// Whether the cursor is inside the window and over `bounds`, in points.
+    /// Press/release and drag logic that needs the last position uses
+    /// [`Self::mouse_pos`] instead.
+    pub fn is_pointer_over(&self, bounds: Rect) -> bool {
+        self.cursor_inside_window()
+            && self.to_physical(bounds).contains(self.interaction.mouse_pos())
     }
 
     /// Whether the left mouse button was pressed this frame.

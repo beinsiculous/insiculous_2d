@@ -13,13 +13,34 @@ use glam::Vec2;
 /// payload becomes a drag (below this, release is a plain click).
 pub const DRAG_THRESHOLD: f32 = 4.0;
 
+/// A loaded texture and, for a sheet master, the first cell it displays.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpriteTexture {
+    pub handle: u32,
+    pub first_cell: Option<[f32; 4]>,
+}
+
+impl SpriteTexture {
+    /// Apply the handle and any authored default region together.
+    pub fn assign_to(self, sprite: &mut ecs::Sprite, previous_path: Option<&str>) {
+        let replacing_master = self.handle != sprite.texture_handle
+            && previous_path.is_some_and(|path| common::asset_path::is_aseprite_path(std::path::Path::new(path)));
+        sprite.texture_handle = self.handle;
+        if let Some(first_cell) = self.first_cell {
+            sprite.use_master_first_cell(first_cell);
+        } else if replacing_master {
+            sprite.tex_region = [0.0, 0.0, 1.0, 1.0];
+            sprite.master_first_cell = None;
+        }
+    }
+}
+
 /// What is being dragged.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DragPayload {
     /// A texture from the asset browser. `path` is the asset-relative path
-    /// (used for labels and status messages); `handle` is the loaded
-    /// renderer texture id.
-    Texture { handle: u32, path: String },
+    /// used for labels and status messages.
+    Texture { texture: SpriteTexture, path: String },
     /// A script from the asset browser. `path` is the asset-relative path.
     Script { path: String },
     /// A recorded sound from the asset browser. `path` is the asset-relative
@@ -134,7 +155,7 @@ mod tests {
     const ANYWHERE: Rect = Rect::new(0.0, 0.0, 1000.0, 1000.0);
 
     fn texture_payload() -> DragPayload {
-        DragPayload::Texture { handle: 7, path: "player.png".into() }
+        DragPayload::Texture { texture: crate::SpriteTexture { handle: 7, first_cell: None }, path: "player.png".into() }
     }
 
     /// Arm at (100,100), drag past the threshold, release at `drop_pos`.
@@ -191,7 +212,7 @@ mod tests {
         dd.arm(texture_payload(), Vec2::new(100.0, 100.0));
         dd.begin_frame(Vec2::new(150.0, 150.0), true, false);
 
-        let other = DragPayload::Texture { handle: 99, path: "other.png".into() };
+        let other = DragPayload::Texture { texture: crate::SpriteTexture { handle: 99, first_cell: None }, path: "other.png".into() };
         dd.arm(other, Vec2::ZERO);
 
         assert_eq!(dd.dragging_payload(), Some(&texture_payload()), "the in-flight drag wins");

@@ -30,6 +30,7 @@ impl<G: Game> Game for EditorGame<G> {
         // insert this, so their UI always draws.
         ctx.world.insert_resource(engine_core::UiElementsHidden);
 
+        ctx.assets.observe_sheet_refreshes();
         // Delegate to inner game
         self.inner.init(ctx);
         self.asset_base = std::path::PathBuf::from(ctx.assets.base_path());
@@ -133,7 +134,7 @@ impl<G: Game> Game for EditorGame<G> {
             ctx.ui.cancel_active_scrubs();
         }
         self.render_panels(ctx, &pickables);
-        self.handle_viewport_picking(ctx.ui, ctx.input, ctx.world, &pickables);
+        self.handle_viewport_picking(ctx.ui, ctx.input, ctx.world, ctx.assets, &pickables);
         self.handle_gizmo(ctx);
         self.update_inner_game(ctx);
         self.finish_frame(ctx);

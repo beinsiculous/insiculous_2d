@@ -257,16 +257,15 @@ and the drop's spawn carry the region with the handle; at a scene load **the loa
 it, in `engine_core`, never through an editor command (which would dirty a freshly opened scene
 and cannot run in a game build). The scene wire stores `tex_region` by value with the full
 texture as its default and no presence flag (`scene_data.rs:174-179`), so the rule is by value:
-**a full-texture region on a master means the first cell**, documented in `training.md`; a
-`Sprite` that has a `SpriteAnimation` is left to it. The asset browser's `Aseprite`
+**a full-texture region on a master starts on the first cell**, documented in `training.md`.
+A selected clip supplies the region once its frame resolves. The asset browser's `Aseprite`
 kind draws its tile like an image (the thumbnail is the composed sheet's first cell, a
 `tex_region` on the tile's `ui.image`) and drags as a texture with its first cell; External
 Tools' Enter and double-click open it in the Art tool. The playground's upload pipeline gains
 `UploadKind::Sprite` for the two extensions: destination `sprites/`, the encoded 64 MiB limit, and
 a full reader validation before any byte is written, as the song upload validates today (round
-2, kimi F7); a successful upload of a master or an image that is already loaded calls the same
-`reload_texture` path Rescan uses, since the watcher never runs on wasm (round 2, kimi F3; a
-same-name re-import after the master has rendered is the test). The archive already carries a
+2, kimi F7). A successful master upload rescans the Assets panel. Batch 3 connects both uploads and
+Rescan to the shared texture reload for loaded masters. The archive already carries a
 master as opaque bytes, and `check_wasm.sh` proves the reader builds for wasm32. A scene-round-trip test: a `SpriteAnimation` on a master,
 saved, reloaded with the sidecar cache cleared, plays the same clip; a plain-sprite test at each
 of the three entries, with undo and save/reload.
@@ -375,6 +374,9 @@ editor, no GPU. Target shapes: § The reader, § Compose, § Clips, § Parity. R
 gemini (a parser), codex (the composite's fidelity to Aseprite). Leaves out: every seam into the
 asset manager. Under 900 lines.
 
+Delivered in engine commit `0a25c63` and working-set commit `f2bb48e`. The parity gate
+verified 112 masters against their PNG and sidecar pairs.
+
 **Batch 2 — the loader seams.** `prepare_sheet`'s branch and the pixels on the cache entry,
 `load_texture_rgba_at_path`, `resolve_texture`'s arm, `load_sprite_sheet` on a master, the
 first-cell rule at the three entries (the loader's by value), the encoded size check, the asset
@@ -383,6 +385,12 @@ plain-sprite tests, the `hello_world` golden or a
 sibling test over the fixture master. Target shapes: § The loader seams.
 Reviewers: kimi, codex (one still: a master's tile beside its PNG twin, the same first frame).
 Leaves out: any reload.
+
+Delivered in engine commit `cfd116a` and site commit `6359d25`. Kimi and DeepSeek reviewed
+the loader and editor changes. The final Kimi review cleared the upload compatibility fix.
+New uploads use lowercase extensions, and replacing a master under an existing exact spelling
+preserves its path. The browser check imported a ZIP, advanced the animated sprite, and verified
+that replacing an archived uppercase file left a separate lowercase asset intact.
 
 **Batch 3 — the texture reload.** `TextureManager::replace_rgba`, `RenderManager::evict_texture`
 over both pipelines, the host transaction in External Tools' `hot_reload.rs` (prepare, replace,
@@ -394,6 +402,19 @@ held-sheet limit's test. **Needs External Tools batch 3.** Target shapes:
 open on a sheet from the tile, and the viewport after a four-to-five-frame save — a plain
 sprite, a paused animation and the thumbnail in one frame). Leaves out: the
 sync.
+
+Verify both a same-name playground upload and an editor Rescan on a loaded master.
+Also save a scene with a master assigned through the viewport or texture field, close it,
+change the master's grid, and reopen it. The automatically chosen first cell should follow
+the new grid. Preserve the region of a sprite with a hand-authored crop.
+
+Delivered in engine commit `7893475`. The native editor opened a master from its
+tile, repainted the viewport and thumbnail after a save, held the paused frame
+across a grid change, and refreshed the loaded master on Rescan. A sprite assigned
+in the viewport followed the new first cell after closing and reopening the scene.
+The browser verified live same-name replacement and one upload on a cold PNG
+sheet open. A failed scene load preserves the live world, and the first sidecar
+is revalidated before it becomes part of a live sheet.
 
 **Batch 4 — the sync and the docs.** deion_assets' `sync_sprites.py` and its tests, the rule
 rewrites, pong moved; `training.md`'s Sprite Sheet Pattern gains the master paragraph,

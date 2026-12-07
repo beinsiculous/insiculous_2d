@@ -105,6 +105,27 @@ fn test_collider_edit_rebuilds_and_collider_removal_drops_the_rapier_collider() 
 }
 
 #[test]
+fn test_collider_edit_with_low_level_removal_counts_as_one_external_edit() {
+    let mut world = World::new();
+    let mut system = no_gravity_system();
+    let entity = spawn_body(
+        &mut world,
+        Vec2::ZERO,
+        floating_body(),
+        Collider::box_collider(16.0, 16.0),
+    );
+    system.update(&mut world, DT);
+    assert_eq!(system.external_edits_pushed_last_update(), 0, "initial creation is not an edit");
+
+    system.physics_world_mut().remove_collider(entity);
+    world.get_mut::<Collider>(entity).expect("collider").shape = ColliderShape::circle(12.0);
+    system.update(&mut world, DT);
+
+    assert!(system.physics_world().has_collider(entity), "the edited shape is restored");
+    assert_eq!(system.external_edits_pushed_last_update(), 1);
+}
+
+#[test]
 fn test_missing_valid_colliders_recover_but_refused_shapes_stay_absent() {
     for with_body in [false, true] {
         let mut world = World::new();

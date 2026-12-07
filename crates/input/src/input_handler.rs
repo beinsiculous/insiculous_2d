@@ -63,6 +63,10 @@ pub enum InputEvent {
     MouseButtonReleased(winit::event::MouseButton),
     /// Mouse moved to position
     MouseMoved(f32, f32),
+    /// Cursor entered the window, even if its coordinates did not change.
+    CursorEntered,
+    /// Cursor left the window; its last position is outside every widget.
+    CursorLeft,
     /// Mouse wheel scrolled
     MouseWheelScrolled(f32),
     /// Gamepad button pressed
@@ -256,6 +260,12 @@ impl InputHandler {
             InputEvent::MouseMoved(x, y) => {
                 self.mouse.update_position(x, y);
             }
+            InputEvent::CursorEntered => {
+                self.mouse.handle_cursor_entered();
+            }
+            InputEvent::CursorLeft => {
+                self.mouse.handle_cursor_left();
+            }
             InputEvent::MouseWheelScrolled(delta) => {
                 self.mouse.update_wheel_delta(delta);
             }
@@ -308,6 +318,12 @@ impl InputHandler {
                     position.x as f32 * scale_x,
                     position.y as f32 * scale_y,
                 ));
+            }
+            WindowEvent::CursorEntered { .. } => {
+                self.queue_event(InputEvent::CursorEntered);
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.queue_event(InputEvent::CursorLeft);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 // Normalize both variants to notches so scroll speed is

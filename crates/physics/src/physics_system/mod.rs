@@ -132,9 +132,10 @@ impl PhysicsSystem {
         self.time_accumulator = 0.0;
     }
 
-    /// How many external ECS-side edits (Transform2D teleports, collider
-    /// rebuilds, collider removals) were pushed into rapier during the most
-    /// recent `update()`. A frame where only rapier moved things reports 0.
+    /// How many edits to previously processed ECS components (Transform2D
+    /// teleports, collider rebuilds, collider removals) were pushed into rapier
+    /// during the most recent `update()`. Initial creation, restoring an
+    /// unchanged collider, and frames where only rapier moved things report 0.
     pub fn external_edits_pushed_last_update(&self) -> usize {
         self.pushed_edits_last_update
     }

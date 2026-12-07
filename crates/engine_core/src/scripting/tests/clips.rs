@@ -246,6 +246,11 @@ fn test_clip_frame_is_present_exactly_when_a_clip_is_selected() {
     let idle = world.create_entity();
     world.add_component(&idle, animation()).unwrap();
 
+    let missing = world.create_entity();
+    let mut retained = animation();
+    retained.current_clip = Some("removed".into());
+    world.add_component(&missing, retained).unwrap();
+
     let walker = world.create_entity();
     let mut walking = animation();
     assert!(walking.play("walk"));
@@ -269,6 +274,9 @@ fn test_clip_frame_is_present_exactly_when_a_clip_is_selected() {
         idle_snapshot.current_frame, None,
         "a snapshot with no clip has no frame"
     );
+    let missing_snapshot = crate::scripting::view::clip_snapshot(&world, missing).expect("snapshot");
+    assert_eq!(missing_snapshot.current_clip, None);
+    assert_eq!(missing_snapshot.current_frame, None);
 
     let walker_snapshot = crate::scripting::view::clip_snapshot(&world, walker).expect("snapshot");
     assert_eq!(walker_snapshot.current_clip.as_deref(), Some("walk"));

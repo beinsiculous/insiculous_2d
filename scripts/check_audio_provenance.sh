@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# The audio provenance gate: every file under an `assets/music`, `assets/ai/music`,
+# The fixture and audio provenance gate: every file under an `assets/music`, `assets/ai/music`,
 # `assets/soundfonts` or `assets/sounds` directory, or under a crate's top-level `fixtures/`
-# directory
-# (`crates/<crate>/fixtures/`), is named in a LICENSE in the Debian copyright format
+# directory (`crates/<crate>/fixtures/`), is named in a LICENSE in the Debian copyright format
 # (https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/), as
-# `crates/editor/assets/fonts/LICENSE` is. A composition and a given recording or MIDI file
-# carry separate rights, so a file nobody accounted for is a file nobody may ship.
+# `crates/editor/assets/fonts/LICENSE` is. Binary fixtures, masters, compositions, and
+# recordings carry separate rights, so a file nobody accounted for is a file nobody may ship.
 #
-# The covering LICENSE is the nearest one walking up from the file's directory to the audio
-# directory itself. "Named" means the file's path relative to that LICENSE's directory is a
+# The covering LICENSE is the nearest one walking up from the file's directory to the
+# asset or fixture root directory itself. "Named" means the file's path relative to that LICENSE's directory is a
 # whole token of a `Files:` field (continuation lines included). Globs are not expanded on
 # purpose: `Files: *` would wave through the stray file this gate exists to catch.
 #
@@ -59,7 +58,7 @@ done < <(
 )
 
 if [ "$misses" -ne 0 ]; then
-    echo "audio provenance gate: $misses of $checked audio files are not named in a LICENSE"
+    echo "provenance gate: $misses of $checked fixture/audio files are not named in a LICENSE"
     exit 1
 fi
-echo "audio provenance gate: clean ($checked audio files named in a LICENSE)"
+echo "provenance gate: clean ($checked fixture/audio files named in a LICENSE)"

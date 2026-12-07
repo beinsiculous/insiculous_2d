@@ -267,7 +267,7 @@ impl Gizmo {
         ui.line(origin, end, base, 2.0);
 
         let bounds = self.centered_handle_rect(end);
-        let hovered = bounds.contains(ui.mouse_pos());
+        let hovered = ui.is_pointer_over(bounds);
         let color = if hovered || self.active_handle == Some(handle) {
             hover
         } else {
@@ -354,7 +354,7 @@ impl Gizmo {
 
         // Center handle (free movement, no axis line)
         let center_bounds = self.centered_handle_rect(screen_pos);
-        let center_hovered = center_bounds.contains(mouse_pos);
+        let center_hovered = ui.is_pointer_over(center_bounds);
         let center_color = if center_hovered || self.active_handle == Some(GizmoHandle::Center) {
             self.palette.center_hover
         } else {
@@ -504,7 +504,7 @@ impl Gizmo {
         for (corner, pos) in corners {
             let handle_bounds = self.centered_handle_rect(pos);
 
-            let hovered = handle_bounds.contains(mouse_pos);
+            let hovered = ui.is_pointer_over(handle_bounds);
             let active = self.active_handle == Some(GizmoHandle::ScaleCorner(corner));
             let color = if hovered || active {
                 self.palette.scale_handle_hover

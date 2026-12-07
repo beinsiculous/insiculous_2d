@@ -37,7 +37,7 @@ router_file="$engine_root/crates/editor/src/asset_browser/tree.rs"
 doc_file="$engine_root/docs/PROJECT_LAYOUT.md"
 
 # A suffix the router has no row for, and the kind folder whose files carry it.
-COMPANIONS=".sheet.ron:sprites .jpg:sprites .jpeg:sprites .bmp:sprites .mid.ron:music .midi.ron:music .midi:music .ogg:sounds .mp3:sounds .flac:sounds .otf:fonts"
+COMPANIONS=".sheet.ron:sprites .jpg:sprites .jpeg:sprites .bmp:sprites .ase:sprites .mid.ron:music .midi.ron:music .midi:music .ogg:sounds .mp3:sounds .flac:sounds .otf:fonts"
 # The folders a LICENSE may sit in, at any depth below them.
 LICENSED_FOLDERS="sounds music soundfonts fonts"
 
