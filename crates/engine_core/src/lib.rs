@@ -45,6 +45,7 @@ mod scene_retired_components;
 pub mod scene_serializer;
 mod texture_ref;
 pub mod sheet_file;
+pub mod aseprite;
 pub(crate) mod texture_filter_serde;
 mod tilemap_render;
 pub mod render_manager;
@@ -99,6 +100,7 @@ pub use assets::{
     ImageBackdrop,
 };
 pub use sheet_file::{sidecar_path_for, SheetFile, SHEET_FILE_VERSION};
+pub use aseprite::{decode_aseprite, AsepriteError, AsepriteSheet};
 pub use scene_data::{
     BehaviorData, ColliderShapeData, ComponentData, EditorSettings, EntityData, OverrideData,
     PhysicsSettings, PrefabData, RigidBodyTypeData, SceneData, SceneLoadError,

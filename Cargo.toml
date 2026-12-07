@@ -93,5 +93,11 @@ name = "conductor_demo"
 path = "examples/conductor_demo.rs"
 test = true
 
+[[example]]
+name = "aseprite_check"
+path = "examples/aseprite_check.rs"
+test = true
+
 [dev-dependencies]
 engine_core = { path = "crates/engine_core", features = ["test-support"] }
+image = { workspace = true }
