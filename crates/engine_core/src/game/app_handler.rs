@@ -381,8 +381,8 @@ impl<G: Game> ApplicationHandler<WakeUp> for GameRunner<G> {
                 // is settled against the box, not taken from the event.
                 self.resize_for_shown_box(size.width, size.height);
             }
-            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                self.window_manager.set_scale_factor(scale_factor);
+            WindowEvent::ScaleFactorChanged { scale_factor, inner_size_writer } => {
+                self.window_manager.handle_scale_change(scale_factor, inner_size_writer);
                 log::info!("Scale factor changed to: {}", scale_factor);
             }
             WindowEvent::KeyboardInput { event, .. } => {

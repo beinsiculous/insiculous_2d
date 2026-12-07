@@ -284,7 +284,9 @@ impl<G: Game> GameRunner<G> {
     /// The runner around `audio_manager`, which reads a song's files under the config's
     /// asset base.
     fn with_audio_manager(game: G, config: GameConfig, mut audio_manager: AudioManager) -> Self {
-        let window_config = WindowConfig::from(&config);
+        let physical_window_size = config.pixel_snap && !game.prefers_logical_window_size();
+        let window_manager = WindowManager::new(WindowConfig::from(&config))
+            .with_physical_inner_size(physical_window_size);
         let startup = crate::startup_splash::StartupSplash::new(config.startup_splashes.clone());
         audio_manager.set_asset_base(config.asset_base());
 
@@ -310,7 +312,7 @@ impl<G: Game> GameRunner<G> {
         Self {
             game,
             config,
-            window_manager: WindowManager::new(window_config),
+            window_manager,
             render_manager: RenderManager::new(),
             asset_manager: None,
             audio_manager,

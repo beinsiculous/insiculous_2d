@@ -6,6 +6,8 @@
 use std::sync::Arc;
 
 use winit::{
+    dpi::{LogicalSize, PhysicalSize, Size},
+    event::InnerSizeWriter,
     event_loop::ActiveEventLoop,
     window::{Window, WindowAttributes},
 };
@@ -122,6 +124,7 @@ pub struct WindowManager {
     window: Option<Arc<Window>>,
     /// Current window configuration
     config: WindowConfig,
+    physical_inner_size: bool,
     /// DPI scale factor (1.0 = standard, 2.0 = HiDPI/Retina)
     scale_factor: f64,
     /// The pointer shape last handed to the platform, so a shape that is
@@ -141,8 +144,37 @@ impl WindowManager {
         Self {
             window: None,
             config,
+            physical_inner_size: false,
             scale_factor: 1.0,
             current_cursor: ui::CursorIcon::Default,
+        }
+    }
+
+    pub(crate) fn with_physical_inner_size(mut self, enabled: bool) -> Self {
+        self.physical_inner_size = enabled && cfg!(not(target_arch = "wasm32"));
+        self
+    }
+
+    fn requested_inner_size(&self) -> Size {
+        let (width, height) = self.size();
+        match self.physical_size_to_preserve() {
+            Some(size) => size.into(),
+            None => LogicalSize::new(width, height).into(),
+        }
+    }
+
+    fn physical_size_to_preserve(&self) -> Option<PhysicalSize<u32>> {
+        let (width, height) = self.size();
+        (self.physical_inner_size && width > 0 && height > 0)
+            .then_some(PhysicalSize::new(width, height))
+    }
+
+    pub(crate) fn handle_scale_change(&mut self, scale: f64, mut size_writer: InnerSizeWriter) {
+        self.set_scale_factor(scale);
+        if let Some(size) = self.physical_size_to_preserve() {
+            if let Err(error) = size_writer.request_inner_size(size) {
+                log::warn!("Could not preserve the window's physical size: {error}");
+            }
         }
     }
 
@@ -157,10 +189,7 @@ impl WindowManager {
     pub fn create(&mut self, event_loop: &ActiveEventLoop) -> Result<Arc<Window>, RendererError> {
         let window_attributes = WindowAttributes::default()
             .with_title(&self.config.title)
-            .with_inner_size(winit::dpi::LogicalSize::new(
-                self.config.width,
-                self.config.height,
-            ))
+            .with_inner_size(self.requested_inner_size())
             .with_resizable(self.config.resizable);
         #[cfg(not(target_arch = "wasm32"))]
         let window_attributes = window_attributes
@@ -174,12 +203,8 @@ impl WindowManager {
                 #[cfg(target_arch = "wasm32")]
                 renderer::insert_canvas_into_dom(&window);
                 self.scale_factor = window.scale_factor();
-                // Track the PHYSICAL size from frame 0: the requested size
-                // above is logical, and on HiDPI the surface (configured
-                // from inner_size) is scale× larger. Without this, every
-                // window_size consumer — UI layout, the render camera, the
-                // viewport scissor — runs one frame (or more) at the
-                // wrong scale until the first Resized event.
+                // Use the size the platform actually granted from frame 0.
+                // Surfaces and layouts both consume physical pixels.
                 // Skip a 0×0 report (web canvas before its first layout —
                 // the real size arrives via resize()).
                 let physical = window.inner_size();
@@ -321,6 +346,27 @@ impl WindowManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_native_pixel_window_requests_device_pixels_and_keeps_them_after_a_scale_change() {
+        let mut manager = WindowManager::new(WindowConfig::new("Arcade").with_size(720, 768))
+            .with_physical_inner_size(true);
+        assert_eq!(manager.requested_inner_size(), PhysicalSize::new(720, 768).into());
+
+        manager.resize(800, 800);
+        manager.set_scale_factor(2.0);
+        assert_eq!(manager.physical_size_to_preserve(), Some(PhysicalSize::new(800, 800)));
+
+        manager.resize(0, 0);
+        assert_eq!(manager.physical_size_to_preserve(), None);
+    }
+
+    #[test]
+    fn a_logical_window_leaves_display_scaling_to_the_platform() {
+        let manager = WindowManager::new(WindowConfig::new("Editor").with_size(1024, 720));
+        assert_eq!(manager.requested_inner_size(), LogicalSize::new(1024, 720).into());
+        assert_eq!(manager.physical_size_to_preserve(), None);
+    }
 
     #[test]
     fn test_the_window_icon_resolves_against_the_asset_base_and_decodes() {

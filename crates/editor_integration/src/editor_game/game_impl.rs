@@ -13,6 +13,10 @@ use super::{build_pickable_entities, EditorGame};
 use crate::panel_renderer;
 
 impl<G: Game> Game for EditorGame<G> {
+    fn prefers_logical_window_size(&self) -> bool {
+        true
+    }
+
     fn register_achievements(&self, achievements: &mut AchievementManager, strings: &Strings) {
         self.inner.register_achievements(achievements, strings);
     }
