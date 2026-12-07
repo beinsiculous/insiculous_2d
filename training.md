@@ -478,6 +478,12 @@ black line across the screen (2026-09-15) — so there it is a no-op and every
 origin stays as authored. That makes it safe to leave on for a game the editor
 zooms; the 1× re-skins turn it on.
 
+A standalone native game with pixel snapping requests its configured window
+size in device pixels. When display scaling changes, it asks to keep the
+current device-pixel dimensions, including any manual resize. A 720×768
+board therefore still fits a 720×768 window surface at 200%. The editor
+uses display points for its window so the chrome keeps its usable size.
+
 In scene RON the component stores its sheet path plus a baked snapshot; the
 sidecar wins on load, so re-cutting a sheet propagates to every scene without
 re-saving any of them:

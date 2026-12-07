@@ -954,3 +954,6 @@ plans keep their Junie references as records of what was true when written.
 2026-12-07 — Dock tab drop targets (beinsiculous/insiculous_2d#257):
 - Dropping on a narrow side tab joins its group and reveals the moved panel. The leading half of the first drawn tab puts the panel first in the group, even when earlier tabs were hidden.
 - Pointer-driven tests cover both targets and their placement.
+
+2026-12-07 — Native arcade window sizing (beinsiculous/insiculous_2d#152):
+- Pixel-snapped games request a device-pixel window and preserve its current size across display scale changes. The native editor uses display points.
