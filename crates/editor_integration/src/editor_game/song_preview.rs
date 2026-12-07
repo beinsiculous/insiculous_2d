@@ -419,11 +419,19 @@ impl<G: Game> EditorGame<G> {
             SongAudioIntent::PauseSession if session_holds_slot => audio.pause_song(),
             SongAudioIntent::ResumeSession if session_holds_slot => audio.resume_song(),
             SongAudioIntent::StopAll => {
+                let previous_music = audio.song_label().map(str::to_owned).or_else(|| {
+                    audio.music_request().map(|request| request.path.display().to_string())
+                });
                 sources.flush(audio);
                 // Editing is silent until the Conductor panel plays: whoever filled the slot during
                 // the session — the saved song, the game's own music, a recorded track — stops.
                 audio.stop_song();
                 audio.stop_music();
+                if let Some(previous_music) = previous_music.filter(|_| {
+                    audio.song_label().is_none() && audio.music_request().is_none()
+                }) {
+                    log::info!("Stop: music slot cleared (was {previous_music})");
+                }
                 self.song_preview.slot = SlotHolder::Nobody;
                 self.song_preview.position_seen = false;
                 self.song_preview.park();
