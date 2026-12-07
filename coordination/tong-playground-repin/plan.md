@@ -215,6 +215,8 @@ Gate: Tong rules tests, `cargo test -p playground`, project-layout and sprite-sy
 
 ### Batch 4 — playground v9 and site cutover (engine + insiculous_web)
 
+**DONE — engine `acd1ded`, web `2a48baa`.** Gemini authored Batch 4 and the web review-15..18 fix passes. Engine `review-14` (Claude 1 doc finding accepted, Codex 0, Kimi planner 0) and site `review-14` through `review-18` (Claude + Codex, both Mergeable on `review-18`; final narrow Codex F1 / Claude F3–F4 hunks user-adjudicated and gated by `npm run verify`) are all recorded in `reviewer-comparison.md` and `rebuttal-14.md`..`rebuttal-18.md`. All engine and web gates pass (`npm run verify` including 10/10 migration, 4/4 transition, 14/14 window, 40 MiB refresh `2,581 ms` / recovery `3,896 ms`). Closes `beinsiculous/insiculous_2d#146` and `#148`.
+
 **Pre-handoff corrections, re-verified after Batch 3 (`d05b97f`).** The engine remains on `jesse`;
 the web checkout is also on `jesse` at `c1b4362`. The five version lines are
 `crates/playground/src/web_entry.rs:5-9` and its constants at `:32`/`:34`. `docs/WEB_PLAYGROUND.md`
