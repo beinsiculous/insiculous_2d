@@ -38,6 +38,7 @@ use crate::game_config::GameConfig;
 // Re-export wgpu types from renderer
 use renderer::wgpu::{Device, Queue};
 
+pub(crate) mod presentation_image;
 pub mod sheet_spec;
 mod sound_library;
 pub mod sprite_sheet;
@@ -264,49 +265,6 @@ impl AssetManager {
         self.loaded_by_path.insert(cache_key, handle);
 
         Ok(handle)
-    }
-
-    /// An image's pixel size, its top-left pixel's colour and the last row of
-    /// anything but that colour, read from the file `path` names — resolved against the asset base like
-    /// [`load_texture`](Self::load_texture). `None`, with the reason logged, when
-    /// the file cannot be read or decoded.
-    ///
-    /// A loaded texture keeps no pixels on the CPU, so this decodes the file
-    /// itself. The corner is how a full-window card is letterboxed in its own
-    /// backdrop colour, and how a title screen is filled around its art.
-    pub fn image_backdrop<P: AsRef<Path>>(&self, path: P) -> Option<ImageBackdrop> {
-        let path = path.as_ref();
-        let full_path = if path.is_relative() {
-            Path::new(&self.config.base_path).join(path)
-        } else {
-            path.to_path_buf()
-        };
-        let decoded = common::vfs::read(&full_path)
-            .map_err(|error| error.to_string())
-            .and_then(|bytes| image::load_from_memory(&bytes).map_err(|error| error.to_string()));
-        match decoded {
-            Ok(image) => {
-                let rgba = image.to_rgba8();
-                let Some(corner) = rgba.get_pixel_checked(0, 0) else {
-                    log::warn!("The image at {full_path:?} decoded to no pixels");
-                    return None;
-                };
-                let corner = *corner;
-                let content_bottom = (0..rgba.height())
-                    .rev()
-                    .find(|&row| (0..rgba.width()).any(|column| *rgba.get_pixel(column, row) != corner));
-                let [r, g, b, a] = corner.0;
-                Some(ImageBackdrop {
-                    size: glam::UVec2::new(rgba.width(), rgba.height()),
-                    corner: common::Color::from_rgba8(r, g, b, a),
-                    content_bottom,
-                })
-            }
-            Err(error) => {
-                log::warn!("Cannot read the image at {full_path:?}: {error}");
-                None
-            }
-        }
     }
 
     /// Load a texture from raw bytes (file contents)

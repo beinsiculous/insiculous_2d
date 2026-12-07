@@ -81,9 +81,9 @@ sorted file list. `scripts/build_migrations.py` writes it; `scripts/build_wasm.s
 
 A game's `sprites/` is filled from `deion_assets` by `sync_sprites.py`, which owns the whole
 folder and names each copy as `DEION_STYLE.md` §6 does. Where `sprites/sync.list` exists the
-checker takes it as the authority for what is there: every file is the list itself, a `.png`
-it names or that `.png`'s sidecar, and every pair it names is present. It does not re-judge
-those names.
+checker uses the list as the inventory. Each listed `.aseprite` is a single file
+and each listed `.png` includes its same-stem sidecar. The checker accepts the
+names recorded in the list.
 
 ## Moving a pre-convention project
 
@@ -102,7 +102,7 @@ violation, exiting 1 on any:
 - the two tables — `CONVENTIONS` and this page's — agree row for row and in order;
 - every entry at the asset root is one of the folders above;
 - every file in a kind folder is that kind or its companion, a nested kind folder is refused,
-  and every sprite has its sidecar (a synced `sprites/` is checked against its `sync.list`);
+  and every sprite PNG has its sidecar (a synced `sprites/` is checked against its `sync.list`);
 - every name follows the rule above, or is a stated exception or one of the engine's names;
 - `scripts/check_audio_provenance.sh` passes over the project.
 

@@ -96,8 +96,8 @@ suffix_home_of() {
     done <<< "$suffix_homes"
 }
 
-# Prints each `.png` a sync list names, as the sync writes it: `<source> [-> <destination>]`.
-synced_pngs() {
+# Prints each file named by a sync list's `<source> [-> <destination>]` entries.
+synced_names() {
     awk '
         { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "") }
         $0 == "" || /^#/ { next }
@@ -226,25 +226,33 @@ while IFS= read -r file; do
     fi
 done < <(find "$asset_root" -type f | sort)
 
-# A synced sprites folder is exactly what its list names: each .png with its sidecar, and the list.
+# A synced sprites folder holds its listed masters and PNG pairs beside the list.
 while IFS= read -r sync_list; do
     sprites_folder=${sync_list%/sync.list}
     shown=assets/${sprites_folder#"$asset_root"/}
-    listed=$(synced_pngs "$sync_list")
-    while IFS= read -r png; do
-        [ -z "$png" ] && continue
-        [ -f "$sprites_folder/$png" ] || report "$shown/$png" "named in sync.list but missing"
-        [ -f "$sprites_folder/${png%.png}.sheet.ron" ] || report "$shown/${png%.png}.sheet.ron" "sync.list names its .png but the sidecar is missing"
+    listed=$(synced_names "$sync_list")
+    while IFS= read -r name; do
+        [ -z "$name" ] && continue
+        [ -f "$sprites_folder/$name" ] || report "$shown/$name" "named in sync.list but missing"
+        case $name in
+            *.png)
+                [ -f "$sprites_folder/${name%.png}.sheet.ron" ] || report "$shown/${name%.png}.sheet.ron" "sync.list names its .png but the sidecar is missing"
+                ;;
+            *.aseprite) ;;
+            *) report "$shown/$name" "sync.list destinations must be .aseprite or .png" ;;
+        esac
     done <<< "$listed"
     while IFS= read -r entry; do
         name=${entry##*/}
         if [ -d "$entry" ]; then
-            report "$shown/$name/" "the sync owns this folder: nothing but its pairs and the list sits in it"
+            report "$shown/$name/" "the sync owns this folder: only its sheets and the list belong here"
             continue
         fi
         [ "$name" = sync.list ] && continue
         printf '%s\n' "$listed" | grep -qxF "$name" && continue
-        printf '%s\n' "$listed" | grep -qxF "${name%.sheet.ron}.png" && continue
+        if [[ $name == *.sheet.ron ]] && printf '%s\n' "$listed" | grep -qxF "${name%.sheet.ron}.png"; then
+            continue
+        fi
         report "$shown/$name" "not named in sync.list, which owns this folder"
     done < <(find "$sprites_folder" -mindepth 1 -maxdepth 1 | sort)
 done < <(find "$asset_root" -path '*/sprites/sync.list' -type f | sort)

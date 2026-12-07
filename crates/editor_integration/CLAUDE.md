@@ -106,6 +106,7 @@ Tracked on the Studio Board: issue #90 (all files < 600 lines since June 2026; r
 ## Pitfalls and their guard tests
 | Pitfall | Guard Test |
 |---|---|
+| A file save or Rescan must refresh the open scene and its master thumbnail together, preserving the live texture handle | `src/editor_game/hot_reload_texture_tests.rs changing_a_master_updates_existing_sprites_tiles_and_clips_behind_one_handle` `src/editor_game/hot_reload_texture_tests.rs native_asset_browser_rescan_refreshes_a_loaded_master` |
 | Scaling chrome must not scale the game's HUD or the engine's bottom-right scene button | `src/editor_game/scale_tests.rs the_inner_hud_and_bottom_right_scene_button_stay_physical_at_editor_scale` |
 | Scaled picking, marquee, pan and gizmo drags must follow the physical pointer | `src/editor_game/scale_tests.rs a_scaled_pointer_selects_the_sprite_it_is_over` `src/editor_game/scale_tests.rs a_scaled_marquee_draws_at_the_pointer_corners_and_selects_what_it_encloses` `src/editor_game/scale_tests.rs a_scaled_pan_moves_the_camera_by_the_pointer_distance_in_points` `src/editor_game/scale_tests.rs a_scaled_gizmo_drag_moves_the_entity_with_its_handle_and_undo_restores_it` |
 | A fractional-scale camera and scissor must use the same snapped scene rect | `src/editor_game/scale_tests.rs fractional_scissors_and_gpu_centers_share_the_same_snapped_rect` |

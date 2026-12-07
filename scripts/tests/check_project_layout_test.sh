@@ -39,6 +39,19 @@ if ! synced_output=$("$gate" "$fixtures/synced"); then
     fail "a synced sprites folder matching its list should pass, its names unjudged: $synced_output"
 fi
 
+master_project="$work/synced_master"
+cp -R "$fixtures/synced" "$master_project"
+master_folder="$master_project/assets/sprites"
+printf '%s\n' 'ai/sidescroller/props/ai_grill.aseprite -> ai_grill.aseprite' >> "$master_folder/sync.list"
+touch "$master_folder/ai_grill.aseprite"
+if ! master_output=$("$gate" "$master_project"); then
+    fail "a synced master should pass beside a PNG pair: $master_output"
+fi
+rm "$master_folder/ai_grill.aseprite"
+missing_master=$("$gate" "$master_project")
+[ $? -eq 1 ] || fail "a missing listed master should exit 1: $missing_master"
+expect_line "$missing_master" "ai_grill.aseprite  (named in sync.list but missing"
+
 broken_output=$("$gate" "$fixtures/broken")
 broken_status=$?
 [ "$broken_status" -eq 1 ] || fail "the broken tree should exit 1, exited $broken_status"

@@ -22,7 +22,6 @@ use common::{Color, Rect};
 use glam::{UVec2, Vec2};
 use ui::UIContext;
 
-use renderer::TextureFilter;
 
 use crate::assets::AssetManager;
 
@@ -98,7 +97,7 @@ impl StartupSplash {
         }
         for path in &self.paths {
             let Some(backdrop) = assets.image_backdrop(path) else { continue };
-            match assets.load_texture_filtered(path, TextureFilter::Nearest) {
+            match assets.load_presentation_texture(path) {
                 Ok(texture) => self.cards.push(Card {
                     texture_id: texture.id,
                     size: backdrop.size,
