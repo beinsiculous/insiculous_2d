@@ -44,9 +44,9 @@ pub(crate) fn build_clips(
             });
         }
 
-        let tag_frame_count = to_frame - from_frame + 1;
+        let tag_frames = &document.frames[from_frame..=to_frame];
         total_clip_frames = total_clip_frames
-            .checked_add(tag_frame_count)
+            .checked_add(tag_frames.len())
             .filter(|total| *total <= MAX_TOTAL_CLIP_FRAMES)
             .ok_or_else(|| {
                 AsepriteError::limit_exceeded(
@@ -58,7 +58,7 @@ pub(crate) fn build_clips(
                 )
             })?;
 
-        let first_duration = document.frames[from_frame].duration_ms;
+        let first_duration = tag_frames[0].duration_ms;
         if first_duration == 0 {
             return Err(AsepriteError::InvalidFormat {
                 label: label.to_string(),
@@ -69,8 +69,8 @@ pub(crate) fn build_clips(
             });
         }
 
-        for frame_index in (from_frame + 1)..=to_frame {
-            let duration = document.frames[frame_index].duration_ms;
+        for frame in &tag_frames[1..] {
+            let duration = frame.duration_ms;
             if duration != first_duration {
                 return Err(AsepriteError::Unsupported {
                     label: label.to_string(),
