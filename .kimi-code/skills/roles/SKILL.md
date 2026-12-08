@@ -16,7 +16,7 @@ session started from any harness, in any clone, reads the same roster.
 | **artist / UI expert** | Astra | `codex`, `gpt-6-astra` | interactive for art and UI planning; `scripts/request-review.sh … --reviewer=codex` for a review; `claude mcp add --scope user codex -- codex mcp-server` lets a Claude session ask it directly |
 | **reviewer (quality)** | Kimi | `kimi` | `scripts/request-review.sh … --reviewer=kimi` — the default single reviewer on every plan and diff |
 | **reviewer (quality, second)** | DeepSeek | `claude -p` pointed at DeepSeek's endpoint, `deepseek-flash` | `scripts/request-review.sh … --reviewer=deepseek` — a second opinion cheap enough for every diff, and the fallback when kimi is out |
-| **executor / builder** | Gemini, or Claude Opus | `agy` (a Gemini model), or a Claude Code session given a handoff | a handoff prompt (`handoff-loop` § 2); a session handed `review/<subject>/handoff-<batch>.md` is the executor whichever model it is |
+| **executor / builder** | Gemini, or Claude Opus | `agy`, `gemini-4-neon-high`, or a Claude Code session given a handoff | a handoff prompt (`handoff-loop` § 2); a session handed `review/<subject>/handoff-<batch>.md` is the executor whichever model it is |
 
 The roster is the **default, not a rule**: to each their own. Any vendor may fill any role,
 subject to the one rule below.

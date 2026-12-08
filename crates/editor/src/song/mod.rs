@@ -81,7 +81,7 @@ pub struct SongDocument {
 impl SongDocument {
     /// A song read from MIDI bytes with `file` as its sidecar, never saved.
     pub fn from_smf(bytes: &[u8], file: SongFile) -> Result<Self, SongError> {
-        let (data, _) = SongData::from_smf(bytes)?;
+        let data = SongData::from_smf(bytes)?;
         Ok(Self {
             file,
             data,

@@ -59,6 +59,10 @@ impl<G: Game> GameRunner<G> {
         self.resize_everything(width, height);
     }
 
+    pub(crate) fn set_display_scale(&mut self, scale: f64) {
+        self.window_manager.set_scale_factor(scale);
+    }
+
     /// Lend the game and a context built exactly as a frame builds it, then
     /// absorb what the game wrote (exit, title, chaos mode, time scale). No
     /// frame runs around the call.

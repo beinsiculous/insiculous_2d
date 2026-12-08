@@ -5,7 +5,7 @@ use midly::num::{u15, u24, u28, u4, u7};
 use midly::{Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind};
 
 use crate::pcm::OwnedPcm;
-use crate::song_data::{SongData, UnsupportedReport};
+use crate::song_data::SongData;
 
 pub const BACH_INVENTION: &[u8] = include_bytes!("../fixtures/bach-invention-02.mid");
 pub const NAPOLITAN_DANCE: &[u8] = include_bytes!("../fixtures/dansenapolitaine.mid");
@@ -70,7 +70,7 @@ pub fn fixture_pcm(wav: &[u8]) -> OwnedPcm {
     OwnedPcm::new(sample_rate, channels, samples).expect("a sine fixture is within the limits")
 }
 
-pub fn read(bytes: &[u8]) -> (SongData, UnsupportedReport) {
+pub fn read(bytes: &[u8]) -> SongData {
     SongData::from_smf(bytes).expect("fixture reads")
 }
 

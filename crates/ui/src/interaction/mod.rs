@@ -297,6 +297,11 @@ impl InteractionManager {
         }
     }
 
+    pub(crate) fn cancel_mouse_gesture(&mut self) {
+        self.cancel_active_scrubs();
+        self.active_widget = None;
+    }
+
     /// Cancel an active scrub for `id` if Escape was pressed on this frame,
     /// returning its captured `start_value` so an off-screen row can roll back.
     pub fn cancel_scrub_on_escape(&mut self, id: WidgetId) -> Option<f32> {

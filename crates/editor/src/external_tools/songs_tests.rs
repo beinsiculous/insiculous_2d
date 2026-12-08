@@ -32,7 +32,7 @@ const SIDECAR: &str = r#"SongFile(
 )"#;
 
 fn napolitan() -> (SongFile, SongData) {
-    let (data, _) = SongData::from_smf(NAPOLITAN).expect("the fixture reads");
+    let data = SongData::from_smf(NAPOLITAN).expect("the fixture reads");
     (parse_song_file("music/napolitan.mid.ron", SIDECAR).expect("the sidecar parses"), data)
 }
 
@@ -104,7 +104,7 @@ fn a_part_on_a_nameless_track_opens_by_its_index_alone() {
     Smf { header: Header::new(Format::Parallel, Timing::Metrical(u15::new(480))), tracks: vec![timing, nameless] }
         .write_std(&mut bytes)
         .expect("the file writes");
-    let (data, _) = SongData::from_smf(&bytes).expect("the file reads");
+    let data = SongData::from_smf(&bytes).expect("the file reads");
     let file = parse_song_file(
         "music/bare.mid.ron",
         r#"SongFile(version: 1, soundfont: "a.sf2", parts: [(name: "lead", track: Index(1))])"#,
@@ -133,7 +133,7 @@ const NAPOLITAN_TYPE_ZERO: &[u8] = include_bytes!("../../../music_midi/fixtures/
 
 #[test]
 fn a_type_zero_files_channel_tracks_open_at_the_files_one_track_with_no_name() {
-    let (data, _) = SongData::from_smf(NAPOLITAN_TYPE_ZERO).expect("the type-0 fixture reads");
+    let data = SongData::from_smf(NAPOLITAN_TYPE_ZERO).expect("the type-0 fixture reads");
     assert!(data.tracks().len() > 1, "read as one track per channel");
     assert!(data.tracks().iter().all(|track| track.source_track() == 0), "all from the file's track 0");
     let sidecar = SIDECAR.replace("track: Name(\"flute\")", "track: Index(1)").replace("track: Name(\"lowera\")", "track: Index(3)");

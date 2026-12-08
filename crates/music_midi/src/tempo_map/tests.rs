@@ -10,7 +10,7 @@ const CODA_TICK: u64 = 357_120;
 const EGMONT_LAST_TICK: u64 = 449_664;
 
 fn egmont_map() -> TempoMap {
-    read(EGMONT).0.tempo_map()
+    read(EGMONT).tempo_map()
 }
 
 fn assert_seconds(actual: f64, expected: f64) {
@@ -22,7 +22,7 @@ fn assert_seconds(actual: f64, expected: f64) {
 
 #[test]
 fn egmont_reads_its_three_tempi_and_three_meters() {
-    let (song, _) = read(EGMONT);
+    let song = read(EGMONT);
 
     let tempi: Vec<_> = song
         .tempo_changes()
@@ -165,12 +165,12 @@ fn beat_crossings_are_counted_by_integer_boundaries_across_a_tempo_and_meter_cha
 #[test]
 fn a_file_without_tempo_or_meter_plays_at_120_bpm_in_four_four() {
     let bytes = smf(&[vec![(0, note_on(0, 60, 100)), (384, note_off(0, 60))]]);
-    let (mut bach, _) = read(BACH_INVENTION);
+    let mut bach = read(BACH_INVENTION);
     let bach_own = bach.tempo_map();
     bach.remove_tempo(0);
     bach.remove_time_signature(0);
 
-    for map in [read(&bytes).0.tempo_map(), bach.tempo_map()] {
+    for map in [read(&bytes).tempo_map(), bach.tempo_map()] {
         assert_eq!(
             map.microseconds_per_quarter_at(0),
             DEFAULT_MICROSECONDS_PER_QUARTER

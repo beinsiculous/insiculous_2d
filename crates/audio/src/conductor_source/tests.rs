@@ -17,7 +17,7 @@ const SAMPLE_RATE: u32 = 44_100;
 
 fn song(midi: &[u8], sidecar: &str) -> Arc<Song> {
     let file = parse_song_file("test.mid.ron", sidecar).expect("the sidecar parses");
-    let (data, _) = SongData::from_smf(midi).expect("the MIDI reads");
+    let data = SongData::from_smf(midi).expect("the MIDI reads");
     let pcm = decode_sample_pcm(SINE_WAV.to_vec()).expect("the sine sample decodes");
     Arc::new(
         Song::new(file, data, &[(FONT_PATH, SINE_FONT)], &[(SAMPLE_PATH, pcm)])

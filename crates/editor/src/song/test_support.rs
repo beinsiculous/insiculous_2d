@@ -86,7 +86,7 @@ pub(super) fn melody_bytes() -> Vec<u8> {
     }
     .write_std(&mut timing)
     .expect("the timing track writes");
-    let (mut data, _) = SongData::from_smf(&timing).expect("the timing track reads");
+    let mut data = SongData::from_smf(&timing).expect("the timing track reads");
     let melody = NewTrack {
         name: "melody".to_string(),
         channel: Some(0),

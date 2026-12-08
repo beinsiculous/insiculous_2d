@@ -205,6 +205,86 @@ fn test_focus_loss_cancels_viewport_pan_and_allows_fresh_click() {
 }
 
 #[test]
+fn test_display_scale_change_cancels_pan_until_release() {
+    let mut harness = editor_harness();
+    let point = physical_for_world(&harness, Vec2::ZERO);
+    harness.step(STEP, &[
+        InputEvent::MouseMoved(point.x, point.y),
+        InputEvent::MouseButtonPressed(MouseButton::Middle),
+    ]);
+    assert!(harness.game().editor.viewport_input.is_panning());
+    let camera = harness.game().editor.viewport.camera_position();
+
+    harness.set_display_scale(1.25);
+    harness.steps(2, STEP);
+    assert_eq!(harness.game().resolved_ui_scale, 1.25);
+    assert!(!harness.game().editor.viewport_input.is_panning());
+    assert_eq!(harness.game().editor.viewport.camera_position(), camera);
+
+    harness.step(STEP, &[InputEvent::MouseButtonReleased(MouseButton::Middle)]);
+    let point = physical_for_world(&harness, Vec2::ZERO);
+    harness.step(STEP, &[
+        InputEvent::MouseMoved(point.x, point.y),
+        InputEvent::MouseButtonPressed(MouseButton::Middle),
+    ]);
+    assert!(harness.game().editor.viewport_input.is_panning());
+}
+
+#[test]
+fn test_display_scale_change_on_release_rolls_back_gizmo_drag() {
+    let mut harness = editor_harness();
+    let entity = spawn_sprite_at(&mut harness, Vec2::ZERO);
+    harness.game_mut().editor.selection.select(entity);
+    harness.game_mut().editor.set_tool(EditorTool::Move);
+    harness.step(STEP, &[]);
+
+    let handle = physical_for_world(&harness, Vec2::ZERO);
+    harness.step(STEP, &[
+        InputEvent::MouseMoved(handle.x, handle.y),
+        InputEvent::MouseButtonPressed(MouseButton::Left),
+    ]);
+    let moved = physical_for_world(&harness, Vec2::new(80.0, 0.0));
+    harness.step(STEP, &[InputEvent::MouseMoved(moved.x, moved.y)]);
+    assert_ne!(position(harness.world(), entity), Vec2::ZERO);
+
+    harness.set_display_scale(1.25);
+    harness.step(STEP, &[InputEvent::MouseButtonReleased(MouseButton::Left)]);
+    assert_eq!(harness.game().resolved_ui_scale, 1.25);
+    assert_eq!(position(harness.world(), entity), Vec2::ZERO);
+    assert!(!harness.game().command_history.can_undo());
+}
+
+#[test]
+fn test_display_scale_change_cancels_a_click_in_the_exit_dialog_during_play() {
+    let mut harness = editor_harness();
+    harness.context(|game, context| {
+        let entity = context.world.create_entity();
+        game.command_history.push_already_executed(Box::new(
+            editor::commands::CreateEntityCommand::already_created(context.world, entity),
+        ));
+        super::test_support::press_play(game, context.world);
+    });
+    harness.step(STEP, &[]);
+    assert!(harness.game().editor.is_playing());
+    assert!(!harness.game_mut().request_editor_exit());
+    harness.step(STEP, &[]);
+
+    let discard = find_text_box_center(
+        harness.ui_commands(), ui::Rect::new(0.0, 0.0, 1600.0, 1000.0), "Discard",
+    );
+    harness.step(STEP, &[
+        InputEvent::MouseMoved(discard.x, discard.y),
+        InputEvent::MouseButtonPressed(MouseButton::Left),
+    ]);
+    assert!(harness.context(|_, context| context.ui.wants_mouse()));
+
+    harness.set_display_scale(1.05);
+    harness.step(STEP, &[InputEvent::MouseButtonReleased(MouseButton::Left)]);
+    assert!(harness.game().exit_confirmation_up());
+    assert!(!harness.exit_requested());
+}
+
+#[test]
 fn test_focus_loss_cancels_asset_drag_without_dropping_and_allows_fresh_click() {
     let mut harness = editor_harness();
     let target = spawn_sprite_at(&mut harness, Vec2::new(250.0, 0.0));

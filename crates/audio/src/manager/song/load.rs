@@ -108,7 +108,7 @@ pub(crate) fn read_song_files(midi_path: &Path) -> AudioResult<(SongFile, SongDa
     let label = midi_path.display().to_string();
     let midi_bytes = read_limited(midi_path, MIDI_BYTE_LIMIT)
         .map_err(|problem| song_error(&label, "the MIDI file", &label, problem))?;
-    let (data, _) = SongData::from_smf(&midi_bytes)
+    let data = SongData::from_smf(&midi_bytes)
         .map_err(|error| song_error(&label, "the MIDI file", &label, error.into()))?;
     let sidecar = sidecar_path(midi_path);
     let sidecar_label = sidecar.display().to_string();

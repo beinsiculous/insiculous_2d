@@ -234,52 +234,6 @@ fn with_meta_payload<'a>(meta: MetaMessage<'static>, payload: &'a [u8]) -> MetaM
     }
 }
 
-/// What [`SongData::from_smf`] read but the editor cannot edit, and what it shows
-/// without refusing. Nothing here is dropped from playback or export.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct UnsupportedReport {
-    /// Reasons the editor must refuse to edit the file.
-    pub unsupported: Vec<UnsupportedFeature>,
-    /// A note started on a key its channel was already holding — informational.
-    pub same_key_overlaps: Vec<SameKeyOverlap>,
-}
-
-impl UnsupportedReport {
-    /// Whether the editor may edit the file.
-    pub fn is_editable(&self) -> bool {
-        self.unsupported.is_empty()
-    }
-}
-
-/// Something the file holds that the editing model cannot represent.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UnsupportedFeature {
-    /// A type-1 track whose notes play on more than one channel: an added or edited note
-    /// would have no single channel to be written on.
-    MixedChannelTrack { track: usize, channels: Vec<u8> },
-}
-
-impl fmt::Display for UnsupportedFeature {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            UnsupportedFeature::MixedChannelTrack { track, channels } => write!(
-                formatter,
-                "track {track} plays notes on channels {channels:?}; the editor edits one channel per track"
-            ),
-        }
-    }
-}
-
-/// A note that started while the same key was already sounding on its channel: the
-/// second note-on's selectable track, channel, key and tick.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SameKeyOverlap {
-    pub track: usize,
-    pub channel: u8,
-    pub key: u8,
-    pub tick: u64,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct NoteLocation {
     track: usize,
@@ -312,8 +266,8 @@ impl SongData {
     /// Refuses a file over [`MIDI_BYTE_LIMIT`](crate::MIDI_BYTE_LIMIT) before parsing and
     /// one over [`MIDI_EVENT_LIMIT`](crate::MIDI_EVENT_LIMIT) while parsing, type 2,
     /// SMPTE division, a zero tempo and a time signature that cannot divide the quarter
-    /// note. The report names what the editor cannot edit.
-    pub fn from_smf(bytes: &[u8]) -> Result<(SongData, UnsupportedReport), SongError> {
+    /// note.
+    pub fn from_smf(bytes: &[u8]) -> Result<SongData, SongError> {
         flatten::flatten(bytes)
     }
 

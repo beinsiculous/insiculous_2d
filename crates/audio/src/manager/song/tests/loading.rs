@@ -172,7 +172,7 @@ fn a_song_built_in_memory_shares_the_decoded_files_of_the_song_on_disk() {
         Arc::clone(song.sound_font(FONT_PATH).expect("its bank"))
     };
     let file = music_midi::parse_song_file("conductor panel", &sidecar(None)).expect("parses");
-    let (data, _) = SongData::from_smf(&song_midi(false)).expect("reads");
+    let data = SongData::from_smf(&song_midi(false)).expect("reads");
 
     let song = manager
         .prepare_song("the Conductor panel's song", file, data)

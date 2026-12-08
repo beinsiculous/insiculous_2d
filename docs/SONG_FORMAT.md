@@ -262,7 +262,7 @@ its own with all 16 MIDI channels, which any MIDI file fits, so it takes no slot
   whole beats, is refused.
 - **Limits**, checked before anything is built in full: 1 MiB of MIDI, 262 144 events.
 - **Overlapping notes.** A key struck again on its channel before its note-off is paired
-  first-in first-out and reported to the Conductor panel as an overlap; nothing is refused.
+  first-in first-out; nothing is refused.
 - **Several channels on one track.** A type-1 track whose notes play on more than one
   channel loads, plays and maps like any other.
 - **Saving.** The Conductor panel never writes the file's events back: a Save As copies the bytes

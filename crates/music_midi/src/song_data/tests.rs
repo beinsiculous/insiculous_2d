@@ -53,8 +53,8 @@ fn first_note(song: &SongData, track: usize) -> NoteImage {
 
 #[test]
 fn type_one_fixtures_read_every_track_with_its_name_channel_and_notes() {
-    let (bach, bach_report) = read(BACH_INVENTION);
-    let (egmont, _) = read(EGMONT);
+    let bach = read(BACH_INVENTION);
+    let egmont = read(EGMONT);
 
     let bach_tracks: Vec<_> = bach
         .tracks()
@@ -73,7 +73,6 @@ fn type_one_fixtures_read_every_track_with_its_name_channel_and_notes() {
             (Some("two"), Some(2), 306)
         ]
     );
-    assert!(bach_report.is_editable());
     assert_eq!(
         egmont_counts,
         vec![0, 425, 393, 783, 843, 832, 577, 339, 472, 214, 1437, 1480, 1379, 859, 648]
@@ -99,7 +98,7 @@ fn simultaneous_note_ons_group_into_one_unit_keeping_each_velocity_and_duration(
         (384, note_off(0, 72)),
     ]]);
 
-    let (song, _) = read(&bytes);
+    let song = read(&bytes);
     let units = song.tracks()[0].units();
     let chord: Vec<_> = units[0]
         .notes
@@ -116,8 +115,8 @@ fn simultaneous_note_ons_group_into_one_unit_keeping_each_velocity_and_duration(
 
 #[test]
 fn type_zero_file_becomes_one_selectable_track_per_channel_keeping_global_tempo_and_meta() {
-    let (type_zero, report) = read(NAPOLITAN_DANCE_TYPE_ZERO);
-    let (type_one, _) = read(NAPOLITAN_DANCE);
+    let type_zero = read(NAPOLITAN_DANCE_TYPE_ZERO);
+    let type_one = read(NAPOLITAN_DANCE);
 
     let tracks: Vec<_> = type_zero
         .tracks()
@@ -157,11 +156,10 @@ fn type_zero_file_becomes_one_selectable_track_per_channel_keeping_global_tempo_
         |meta| matches!(meta, MetaMessage::TrackName(name) if name.starts_with(b"Napolitan Dance"))
     ));
     assert!(keeps(|meta| matches!(meta, MetaMessage::KeySignature(..))));
-    assert!(report.is_editable());
 }
 
 #[test]
-fn same_key_overlaps_pair_first_in_first_out_and_are_reported_without_refusing() {
+fn same_key_overlaps_pair_first_in_first_out_without_refusing() {
     let bytes = smf(&[vec![
         (0, note_on(3, 60, 100)),
         (96, note_on(3, 60, 50)),
@@ -170,44 +168,28 @@ fn same_key_overlaps_pair_first_in_first_out_and_are_reported_without_refusing()
         (0, note_on(3, 62, 90)),
     ]]);
 
-    let (song, report) = read(&bytes);
+    let song = read(&bytes);
     let notes: Vec<_> = heard_notes(&song).remove(0);
 
     assert_eq!(
         notes,
         vec![(0, 60, 100, 192), (96, 60, 50, 192), (288, 62, 90, 0)]
     );
-    assert_eq!(
-        report.same_key_overlaps,
-        vec![SameKeyOverlap {
-            track: 0,
-            channel: 3,
-            key: 60,
-            tick: 96
-        }]
-    );
-    assert!(report.is_editable(), "an overlap is informational");
 }
 
 #[test]
-fn a_type_one_track_playing_notes_on_two_channels_is_reported_not_editable() {
+fn a_type_one_track_playing_notes_on_two_channels_uses_its_first_notes_channel() {
     let bytes = smf(&[vec![
+        (0, program_change(2, 40)),
         (0, note_on(0, 60, 100)),
         (0, note_on(1, 64, 100)),
         (96, note_off(0, 60)),
         (0, note_off(1, 64)),
     ]]);
 
-    let (song, report) = read(&bytes);
+    let song = read(&bytes);
 
-    assert!(!report.is_editable());
-    assert_eq!(
-        report.unsupported,
-        vec![UnsupportedFeature::MixedChannelTrack {
-            track: 0,
-            channels: vec![0, 1]
-        }]
-    );
+    assert_eq!(song.tracks()[0].channel(), Some(0));
     assert_eq!(song.note_count(), 2, "the notes still play");
 }
 
@@ -295,7 +277,7 @@ fn unreadable_and_unsupported_midi_files_are_rejected_with_the_reason() {
 #[test]
 fn unedited_fixtures_write_back_the_same_events_in_the_same_order() {
     for (name, bytes) in ALL_FIXTURES {
-        let (song, _) = read(bytes);
+        let song = read(bytes);
 
         let exported = song.write_smf().expect("writes");
         let (original_header, original_tracks) = parsed_events(bytes);
@@ -311,14 +293,14 @@ fn unedited_fixtures_write_back_the_same_events_in_the_same_order() {
 
 #[test]
 fn an_unedited_file_that_never_repeats_a_status_byte_writes_back_byte_identically() {
-    let (song, _) = read(BACH_INVENTION);
+    let song = read(BACH_INVENTION);
 
     assert_eq!(song.write_smf().expect("writes"), BACH_INVENTION);
 }
 
 #[test]
 fn an_edited_note_leaves_its_original_pair_out_of_the_export_and_is_written_live() {
-    let (mut song, _) = read(BACH_INVENTION);
+    let mut song = read(BACH_INVENTION);
     let note = first_note(&song, 1);
 
     song.set_velocity(&[note.id], 100).expect("edits");
@@ -339,12 +321,12 @@ fn an_edited_note_leaves_its_original_pair_out_of_the_export_and_is_written_live
 
     assert_ne!(note.velocity, 100);
     assert_eq!(strikes, vec![100], "one strike, the live one");
-    assert_eq!(heard_notes(&read(&exported).0), heard_notes(&song));
+    assert_eq!(heard_notes(&read(&exported)), heard_notes(&song));
 }
 
 #[test]
 fn export_then_reimport_reproduces_every_kind_of_edit() {
-    let (mut song, _) = read(BACH_INVENTION);
+    let mut song = read(BACH_INVENTION);
     let upper: Vec<NoteId> = song.tracks()[1]
         .units()
         .iter()
@@ -380,7 +362,7 @@ fn export_then_reimport_reproduces_every_kind_of_edit() {
     .expect("sets a tempo");
     song.set_time_signature(TimeSignature::new(3072, 3, 8))
         .expect("sets a meter");
-    let (reimported, _) = read(&song.write_smf().expect("writes"));
+    let reimported = read(&song.write_smf().expect("writes"));
 
     assert_eq!(heard_notes(&reimported), heard_notes(&song));
     assert_eq!(reimported.tempo_changes(), song.tempo_changes());
@@ -390,7 +372,7 @@ fn export_then_reimport_reproduces_every_kind_of_edit() {
 
 #[test]
 fn restoring_before_images_undoes_an_edit_down_to_the_exported_bytes() {
-    let (mut song, _) = read(BACH_INVENTION);
+    let mut song = read(BACH_INVENTION);
     let unedited = song.write_smf().expect("writes");
     let first = first_note(&song, 1);
     let second = first_note(&song, 2);
@@ -412,7 +394,7 @@ fn restoring_before_images_undoes_an_edit_down_to_the_exported_bytes() {
 #[test]
 fn an_edit_ending_past_the_last_writable_midi_tick_is_refused_naming_the_note() {
     const LAST_WRITABLE_TICK: u64 = 0x0FFF_FFFF;
-    let (mut song, _) = read(BACH_INVENTION);
+    let mut song = read(BACH_INVENTION);
     let note = first_note(&song, 1);
     let before = heard_notes(&song);
     let to_the_limit = (LAST_WRITABLE_TICK - note.tick - note.duration_ticks) as i64;
@@ -453,12 +435,12 @@ fn an_edit_ending_past_the_last_writable_midi_tick_is_refused_naming_the_note() 
         .expect("a new note may end on it too");
     let reread = SongData::from_smf(&song.write_smf().expect("every gap fits a MIDI delta"))
         .expect("the export reads back");
-    assert_eq!(heard_notes(&reread.0), heard_notes(&song));
+    assert_eq!(heard_notes(&reread), heard_notes(&song));
 }
 
 #[test]
 fn a_refused_edit_changes_nothing() {
-    let (mut song, _) = read(BACH_INVENTION);
+    let mut song = read(BACH_INVENTION);
     let note = first_note(&song, 1);
     let ghost = NoteId(u64::MAX);
     let before = heard_notes(&song);
@@ -527,7 +509,7 @@ fn a_refused_edit_changes_nothing() {
 
 #[test]
 fn note_ids_survive_edits_and_are_never_reused() {
-    let (mut song, _) = read(BACH_INVENTION);
+    let mut song = read(BACH_INVENTION);
     let removed = first_note(&song, 1);
     let neighbour = first_note(&song, 2);
 
@@ -555,7 +537,7 @@ fn note_ids_survive_edits_and_are_never_reused() {
 
 #[test]
 fn removing_the_tempo_and_meter_returns_them_for_undo() {
-    let (mut song, _) = read(BACH_INVENTION);
+    let mut song = read(BACH_INVENTION);
     let tempo_before = song.tempo_changes().to_vec();
 
     let removed_tempo = song.remove_tempo(0);

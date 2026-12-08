@@ -130,7 +130,7 @@ HEADLESS_AGENT_ARGV_LIMIT="${HEADLESS_AGENT_ARGV_LIMIT:-100000}"
 # Pinned, not left to agy's default: the point of a second reviewer is a NAMED model from a
 # different vendor, and agy's default is whatever Google promotes that week. Must be a Gemini
 # slug (see the header); `agy models` lists them.
-HEADLESS_AGY_MODEL="${HEADLESS_AGY_MODEL:-gemini-3.8-flash-high}"
+HEADLESS_AGY_MODEL="${HEADLESS_AGY_MODEL:-gemini-4-neon-high}"
 
 # Pinned for the same reason as agy's model: the roster names Astra, not "whatever Codex defaults
 # to this week". `codex exec -m` takes the slug; the TUI's model picker lists them.

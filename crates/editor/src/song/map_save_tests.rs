@@ -29,7 +29,7 @@ fn stamp(folder: &AssetFolder, relative: &str) -> common::vfs::ChangeStamp {
 
 #[test]
 fn a_map_save_leaves_the_midis_bytes_and_stamp_and_fingerprints_the_loaded_bytes() {
-    let (data, _) = music_midi::SongData::from_smf(NAPOLITAN).expect("reads");
+    let data = music_midi::SongData::from_smf(NAPOLITAN).expect("reads");
     assert_ne!(
         data.write_smf().expect("exports"),
         NAPOLITAN,

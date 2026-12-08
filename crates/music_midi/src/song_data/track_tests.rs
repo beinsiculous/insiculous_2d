@@ -35,7 +35,7 @@ fn program_changes(bytes: &[u8]) -> Vec<(usize, u8, u8)> {
 
 #[test]
 fn an_added_track_takes_the_next_free_channel_past_percussion_and_writes_its_program() {
-    let (mut song, _) = read(BACH_INVENTION);
+    let mut song = read(BACH_INVENTION);
     let before = song.tracks().len();
     let occupied = song.occupied_channels();
 
@@ -65,13 +65,11 @@ fn an_added_track_takes_the_next_free_channel_past_percussion_and_writes_its_pro
 
 #[test]
 fn an_empty_added_track_saved_and_reopened_keeps_its_name_channel_and_program() {
-    let (mut song, _) = read(BACH_INVENTION);
+    let mut song = read(BACH_INVENTION);
     let added = song.add_track(trumpet(Some(5))).expect("channel 6 is free");
 
     let exported = song.write_smf().expect("writes");
-    let (reopened, report) = SongData::from_smf(&exported).expect("reads back");
-
-    assert!(report.is_editable());
+    let reopened = SongData::from_smf(&exported).expect("reads back");
     let track = &reopened.tracks()[added.track];
     assert_eq!((track.name(), track.channel()), (Some("brass"), Some(5)));
     assert_eq!(program_changes(&exported).last(), Some(&(added.track, 5, 56)));
@@ -79,7 +77,7 @@ fn an_empty_added_track_saved_and_reopened_keeps_its_name_channel_and_program() 
 
 #[test]
 fn notes_on_an_added_track_export_and_reimport_on_its_channel() {
-    let (mut song, _) = read(BACH_INVENTION);
+    let mut song = read(BACH_INVENTION);
     let added = song.add_track(trumpet(None)).expect("adds");
     let chord = [60, 64, 67].map(|key| NewNote {
         tick: 384,
@@ -91,7 +89,7 @@ fn notes_on_an_added_track_export_and_reimport_on_its_channel() {
         song.add_note(added.track, note).expect("the added track is writable");
     }
 
-    let (reopened, _) = SongData::from_smf(&song.write_smf().expect("writes")).expect("reads");
+    let reopened = SongData::from_smf(&song.write_smf().expect("writes")).expect("reads");
 
     let track = &reopened.tracks()[added.track];
     assert_eq!(track.channel(), Some(added.channel));
@@ -102,7 +100,7 @@ fn notes_on_an_added_track_export_and_reimport_on_its_channel() {
 
 #[test]
 fn a_channel_already_used_out_of_range_or_a_bad_program_is_refused_and_changes_nothing() {
-    let (mut song, _) = read(BACH_INVENTION);
+    let mut song = read(BACH_INVENTION);
     let used = song.tracks()[1].channel().expect("Bach's first voice has a channel");
     let tracks = song.tracks().len();
 
@@ -126,7 +124,7 @@ fn a_channel_already_used_out_of_range_or_a_bad_program_is_refused_and_changes_n
 
 #[test]
 fn a_single_track_song_refuses_a_track_because_its_channels_are_its_tracks() {
-    let (mut song, _) = read(NAPOLITAN_DANCE_TYPE_ZERO);
+    let mut song = read(NAPOLITAN_DANCE_TYPE_ZERO);
     let tracks = song.tracks().len();
 
     assert_eq!(song.add_track(trumpet(None)), Err(EditError::SingleTrackSong));
@@ -135,7 +133,7 @@ fn a_single_track_song_refuses_a_track_because_its_channels_are_its_tracks() {
 
 #[test]
 fn taking_an_added_track_away_removes_it_with_its_notes_and_only_the_last_can_go() {
-    let (mut song, _) = read(BACH_INVENTION);
+    let mut song = read(BACH_INVENTION);
     let original = song.write_smf().expect("writes");
     let imported_last = song.tracks().len() - 1;
     assert_eq!(

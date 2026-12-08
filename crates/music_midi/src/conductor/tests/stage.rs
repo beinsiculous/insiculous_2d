@@ -60,7 +60,7 @@ pub(super) fn trigger_song_with_samples(
         ),
     )
     .expect("the sidecar parses");
-    let (data, _) = SongData::from_smf(&midi).expect("the MIDI reads");
+    let data = SongData::from_smf(&midi).expect("the MIDI reads");
     Arc::new(Song::new(file, data, &[(SINE_PATH, SINE_FONT)], samples).expect("the song builds"))
 }
 

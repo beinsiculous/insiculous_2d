@@ -64,7 +64,7 @@ pub enum SongPairError {
 pub fn read_song_pair(midi_path: &Path) -> Result<(SongFile, SongData), SongPairError> {
     let midi_error = |reason: String| SongPairError::Midi { path: midi_path.to_path_buf(), reason };
     let bytes = common::vfs::read(midi_path).map_err(|error| midi_error(error.to_string()))?;
-    let (data, _) = SongData::from_smf(&bytes).map_err(|error| midi_error(error.to_string()))?;
+    let data = SongData::from_smf(&bytes).map_err(|error| midi_error(error.to_string()))?;
     let sidecar = midi_sidecar_path(midi_path);
     let text = match common::vfs::read_to_string(&sidecar) {
         Ok(text) => text,
