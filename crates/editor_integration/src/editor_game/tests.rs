@@ -273,12 +273,13 @@ struct ProbeFrame {
 struct ActionProbeGame {
     frames: Vec<ProbeFrame>,
     widget_bounds: Option<ui::Rect>,
+    widget_clicks: usize,
 }
 
 impl engine_core::Game for ActionProbeGame {
     fn update(&mut self, ctx: &mut engine_core::contexts::GameContext) {
-        if let Some(bounds) = self.widget_bounds {
-            ctx.ui.button("game_widget", "Hold", bounds);
+        if self.widget_bounds.is_some_and(|bounds| ctx.ui.button("game_widget", "Hold", bounds)) {
+            self.widget_clicks += 1;
         }
         self.frames.push(ProbeFrame {
             action1_just_activated: ctx.players.just_activated(
@@ -453,6 +454,34 @@ fn test_active_game_widget_does_not_mask_second_mouse_button_press() {
         second_button.right_just_pressed && second_button.action1_active,
         "a game-owned active widget must not mask subsequent mouse buttons"
     );
+}
+
+#[test]
+fn test_display_scale_change_cancels_editor_pan_without_canceling_the_games_click() {
+    use input::{InputEvent, prelude::MouseButton};
+
+    let mut harness = playing_probe_harness();
+    let point = harness.game().editor.scene_view_bounds().expect("scene view").center();
+    harness.game_mut().inner.widget_bounds = Some(ui::Rect::new(
+        point.x - 40.0, point.y - 15.0, 80.0, 30.0,
+    ));
+    let frame_seconds = 1.0 / 60.0;
+    harness.step(frame_seconds, &[
+        InputEvent::MouseMoved(point.x, point.y),
+        InputEvent::MouseButtonPressed(MouseButton::Middle),
+    ]);
+    assert!(harness.game().editor.viewport_input.is_panning());
+    harness.step(frame_seconds, &[InputEvent::MouseButtonPressed(MouseButton::Left)]);
+    assert!(harness.game().inner.frames.last().unwrap().action1_active);
+
+    harness.set_display_scale(1.05);
+    harness.step(frame_seconds, &[]);
+    assert!(!harness.game().editor.viewport_input.is_panning());
+    assert!(harness.game().inner.frames.last().unwrap().action1_active);
+
+    harness.step(frame_seconds, &[InputEvent::MouseButtonReleased(MouseButton::Left)]);
+    assert_eq!(harness.game().inner.widget_clicks, 1);
+    assert!(!harness.game().editor.viewport_input.is_panning());
 }
 
 #[test]

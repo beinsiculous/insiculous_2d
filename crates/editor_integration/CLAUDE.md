@@ -36,6 +36,11 @@ game's `ctx.window_size` stays physical. Preferences load and save through the e
 settle rule; scale changes take effect at the next frame boundary, so a menu click cannot
 change units halfway through the chrome's layout.
 
+If the resolved scale changes during an editor pointer gesture, the frame cancels the
+gesture and suppresses its input in the editor through release. The running game keeps its
+own mouse gestures. The last camera position and scrub value stand, while an uncommitted
+gizmo drag restores its starting transform.
+
 ## File Map
 - `project_host.rs` — data-only game host for the standalone editor (physics preview, behavior runner). Transform propagation is the engine's frame tail's, for every host: the editor owns no hierarchy system, and Stop, Open, New and the preview's load each file `ecs::request_transform_hierarchy_reset`. A pickable's position is its `GlobalTransform2D`, which the tail writes after `update`, so a scene loaded this frame is unpickable until the tail has run once.
 - `editor_game/mod.rs` — struct definition, field mirrors, and the non-trait inherent methods (incl. `sync_dirty_mirror`); `run_game_with_editor` and `run_game_with_editor_opts` live in `run_options.rs` (below).

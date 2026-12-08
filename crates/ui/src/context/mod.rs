@@ -328,6 +328,11 @@ impl UIContext {
         self.interaction.cancel_active_scrubs();
     }
 
+    /// End pointer ownership and scrubs, leaving keyboard focus and displayed values intact.
+    pub fn cancel_mouse_gesture(&mut self) {
+        self.interaction.cancel_mouse_gesture();
+    }
+
     /// Cancel an active scrub on Escape for `id` even if its row was not
     /// drawn this frame, recording the commit boundary and returning its start value.
     pub fn cancel_scrub_on_escape(&mut self, id: impl Into<WidgetId>) -> Option<f32> {
