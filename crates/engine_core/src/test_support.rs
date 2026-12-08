@@ -174,6 +174,11 @@ impl<G: Game> GameHarness<G> {
         self.runner.resize(width, height);
     }
 
+    /// Change the native display scale that subsequent frame contexts read.
+    pub fn set_display_scale(&mut self, scale: f64) {
+        self.runner.set_display_scale(scale);
+    }
+
     /// Forward a winit window event to the runner's input handler so focus transitions
     /// and platform events queue identically to the window loop.
     pub fn handle_window_event(&mut self, event: &winit::event::WindowEvent) {

@@ -90,63 +90,21 @@ impl<G: Game> Game for EditorGame<G> {
 
     fn update(&mut self, ctx: &mut GameContext) {
         let exit_confirmation_was_up = self.exit_confirmation_up();
-        self.prepare_frame(ctx);
-        let window_size = self.points_window_size(ctx.window_size);
-        self.render_early_overlays(ctx);
-        // Before the menu bar handles this frame's press: an open dropdown is chrome and
-        // keeps the Conductor panel's keyboard, which the dropdown closing would hide.
-        self.settle_dock_focus(ctx.ui);
-        self.settle_conductor(ctx.ui);
-        self.settle_asset_browser(ctx.ui);
-        self.settle_console(ctx.ui);
-        self.settle_settings(ctx.ui);
-        // After the confirm dialogs, which own the frame while they are up,
-        // and before every other widget: a blocking rect is consulted at
-        // each widget's own interact call, so the popup's rect has to exist
-        // before the menu bar, the strip or any panel draws one under it.
-        let dialog_up = self.dialog_up();
-        if dialog_up {
-            self.editor.menu_bar.close();
-            self.editor.toolbar.close_overflow();
-            self.editor.dock_area.close_tab_overflow();
-        }
-        panel_renderer::color_editor::render_color_editor_pass(&mut self.editor, ctx.ui, dialog_up);
-        self.render_context_menu(ctx.ui, dialog_up);
-        self.handle_menu_bar(ctx, window_size);
-        self.drop_a_dragged_tab(ctx.ui);
-        self.render_toolbar_and_play_controls(ctx);
-        // Before the API drain, which skips mid-drag: this path only reads
-        // the world, and the bridge's caller gives up after five seconds.
-        self.answer_scene_snapshot(ctx);
-        self.drain_api_requests(ctx);
-        // Built once per frame: after the last handler that can delete an
-        // entity (menu bar, command API) and before the first consumer
-        // (panels, picking). A click must not receive a deleted entity, so
-        // panel rendering must never delete one. Moves are harmless: a
-        // pickable's position is its GlobalTransform2D, which only the
-        // engine's frame tail writes, after this update returns. A scene
-        // loaded this frame has no globals yet, so its entities are
-        // unpickable until the tail has run once.
-        let pickables = if self.editor.is_playing() {
-            Vec::new()
+        let suppress_editor_pointer = self.settle_display_scale(ctx);
+        if suppress_editor_pointer {
+            let masked = ctx.input.without_mouse_buttons();
+            let saved_ui_mouse = ctx.ui.mask_mouse_input();
+            ctx.with_input(&masked, |context| self.update_editor_chrome(context));
+            ctx.ui.restore_mouse_input(saved_ui_mouse);
         } else {
-            build_pickable_entities(ctx.world, ctx.ui.pixels_per_point())
-        };
-        // Before the inspector draws the emitter's Song row from it.
-        self.offer_song_choices(ctx.world);
-        if self.scrub_song_generation != self.song_generation {
-            self.scrub_song_generation = self.song_generation;
-            ctx.ui.cancel_active_scrubs();
+            self.update_editor_chrome(ctx);
         }
-        self.render_panels(ctx, &pickables);
-        self.handle_viewport_picking(ctx.ui, ctx.input, ctx.world, ctx.assets, &pickables);
-        self.handle_gizmo(ctx);
         if exit_confirmation_was_up || self.exit_confirmation_up() {
             ctx.time_scale = self.hold_editor_time(ctx.time_scale);
         } else {
             self.update_inner_game(ctx);
         }
-        self.finish_frame(ctx);
+        self.finish_frame(ctx, suppress_editor_pointer);
     }
 
     fn render(&mut self, ctx: &mut RenderContext) {
@@ -211,5 +169,61 @@ impl<G: Game> Game for EditorGame<G> {
 
     fn register_scripts(&mut self, registry: &mut engine_core::scripting::ScriptRegistry) {
         self.inner.register_scripts(registry);
+    }
+}
+
+impl<G: Game> EditorGame<G> {
+    fn update_editor_chrome(&mut self, ctx: &mut GameContext) {
+        self.prepare_frame(ctx);
+        let window_size = self.points_window_size(ctx.window_size);
+        self.render_early_overlays(ctx);
+        // Before the menu bar handles this frame's press: an open dropdown is chrome and
+        // keeps the Conductor panel's keyboard, which the dropdown closing would hide.
+        self.settle_dock_focus(ctx.ui);
+        self.settle_conductor(ctx.ui);
+        self.settle_asset_browser(ctx.ui);
+        self.settle_console(ctx.ui);
+        self.settle_settings(ctx.ui);
+        // After the confirm dialogs, which own the frame while they are up,
+        // and before every other widget: a blocking rect is consulted at
+        // each widget's own interact call, so the popup's rect has to exist
+        // before the menu bar, the strip or any panel draws one under it.
+        let dialog_up = self.dialog_up();
+        if dialog_up {
+            self.editor.menu_bar.close();
+            self.editor.toolbar.close_overflow();
+            self.editor.dock_area.close_tab_overflow();
+        }
+        panel_renderer::color_editor::render_color_editor_pass(&mut self.editor, ctx.ui, dialog_up);
+        self.render_context_menu(ctx.ui, dialog_up);
+        self.handle_menu_bar(ctx, window_size);
+        self.drop_a_dragged_tab(ctx.ui);
+        self.render_toolbar_and_play_controls(ctx);
+        // Before the API drain, which skips mid-drag: this path only reads
+        // the world, and the bridge's caller gives up after five seconds.
+        self.answer_scene_snapshot(ctx);
+        self.drain_api_requests(ctx);
+        // Built once per frame: after the last handler that can delete an
+        // entity (menu bar, command API) and before the first consumer
+        // (panels, picking). A click must not receive a deleted entity, so
+        // panel rendering must never delete one. Moves are harmless: a
+        // pickable's position is its GlobalTransform2D, which only the
+        // engine's frame tail writes, after this update returns. A scene
+        // loaded this frame has no globals yet, so its entities are
+        // unpickable until the tail has run once.
+        let pickables = if self.editor.is_playing() {
+            Vec::new()
+        } else {
+            build_pickable_entities(ctx.world, ctx.ui.pixels_per_point())
+        };
+        // Before the inspector draws the emitter's Song row from it.
+        self.offer_song_choices(ctx.world);
+        if self.scrub_song_generation != self.song_generation {
+            self.scrub_song_generation = self.song_generation;
+            ctx.ui.cancel_active_scrubs();
+        }
+        self.render_panels(ctx, &pickables);
+        self.handle_viewport_picking(ctx.ui, ctx.input, ctx.world, ctx.assets, &pickables);
+        self.handle_gizmo(ctx);
     }
 }

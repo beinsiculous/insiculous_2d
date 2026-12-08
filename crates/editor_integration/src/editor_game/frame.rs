@@ -239,8 +239,37 @@ impl<G: Game> EditorGame<G> {
         self.chrome_mouse_gesture = false;
     }
 
+    pub(super) fn settle_display_scale(&mut self, ctx: &mut GameContext) -> bool {
+        let scale = editor::editor_preferences::resolve_ui_scale(&self.ui_scale, ctx.display_scale);
+        let editor_owns_pointer = self.chrome_mouse_gesture
+            || ((!self.editor.is_playing() || self.exit_confirmation_up()) && ctx.ui.wants_mouse());
+        if scale != self.resolved_ui_scale
+            && (self.gizmo_drag.is_some()
+                || self.editor.viewport_input.is_panning()
+                || self.editor.viewport_input.has_pending_marquee()
+                || editor_owns_pointer)
+        {
+            self.cancel_gestures_on_focus_loss(ctx.world);
+            if editor_owns_pointer {
+                ctx.ui.cancel_mouse_gesture();
+                // Keep a chrome press from leaking into a game when it resumes.
+                self.chrome_mouse_gesture = true;
+            }
+            self.command_history.break_merge();
+            if let Some(song) = self.song.as_mut() {
+                song.break_merge();
+            }
+            self.editor.status_bar.show_message("Display scale changed. Pointer gesture ended.");
+            self.suppress_pointer_until_release = true;
+        }
+        self.resolved_ui_scale = scale;
+        // Consume the release too. A held button otherwise starts a new pan or marquee.
+        let suppress = self.suppress_pointer_until_release;
+        self.suppress_pointer_until_release &= ctx.input.mouse().any_button_pressed();
+        suppress
+    }
+
     pub(super) fn prepare_frame(&mut self, ctx: &mut GameContext) {
-        self.resolved_ui_scale = editor::editor_preferences::resolve_ui_scale(&self.ui_scale, ctx.display_scale);
         ctx.ui.set_pixels_per_point(self.resolved_ui_scale);
         // Cancel any live gestures BEFORE armed play snapshots the world.
         if ctx.input.focus_lost() {
@@ -304,7 +333,7 @@ impl<G: Game> EditorGame<G> {
 
     /// Complete the frame: sync dirty mirror, render status bar, publish
     /// window title on change, and clip engine UI to the scene viewport.
-    pub(super) fn finish_frame(&mut self, ctx: &mut GameContext) {
+    pub(super) fn finish_frame(&mut self, ctx: &mut GameContext, suppress_editor_pointer: bool) {
         // Seal merge windows AFTER panels write back any focus-loss scrub
         // rollback so the rollback merges into its in-flight gesture instead of
         // becoming a separate undo step.
@@ -330,7 +359,11 @@ impl<G: Game> EditorGame<G> {
         self.save_preferences_if_changed(ctx.delta_time);
         self.open_requested_files();
 
+        let saved_pointer = suppress_editor_pointer.then(|| ctx.ui.mask_mouse_input());
         self.render_status_bar(ctx, self.points_window_size(ctx.window_size));
+        if let Some(saved_pointer) = saved_pointer {
+            ctx.ui.restore_mouse_input(saved_pointer);
+        }
 
         // Publish the scene name + dirty indicator as the OS window
         // title (title_bar_text() finally has a caller).

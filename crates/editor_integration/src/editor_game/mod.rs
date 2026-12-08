@@ -158,6 +158,7 @@ struct EditorGame<G: Game> {
     /// keeping the entire chrome gesture (including a drag onto the scene view) masked
     /// from the Playing inner game.
     chrome_mouse_gesture: bool,
+    suppress_pointer_until_release: bool,
 }
 
 impl<G: Game> EditorGame<G> {
@@ -211,6 +212,7 @@ impl<G: Game> EditorGame<G> {
             launcher: external_tools::Launcher::new(),
             hot_reload: hot_reload::HotReload::default(),
             chrome_mouse_gesture: false,
+            suppress_pointer_until_release: false,
         }
     }
 

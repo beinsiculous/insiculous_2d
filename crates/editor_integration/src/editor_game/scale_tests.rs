@@ -399,6 +399,34 @@ fn the_inner_hud_and_bottom_right_scene_button_stay_physical_at_editor_scale() {
 }
 
 #[test]
+fn a_scene_button_accepts_a_new_click_when_display_scale_cancels_an_editor_pan() {
+    let mut harness = harness(100);
+    harness.game_mut().ui_scale = UiScale::FollowDisplay;
+    let center = harness.game().editor.scene_view_bounds().expect("scene view").center();
+    let size = Vec2::new(120.0, 32.0);
+    let button = harness.world_mut().create_entity();
+    harness.world_mut().add_component(&button, ecs::UiButton {
+        text: "Game button".into(),
+        id: "game-button".into(),
+        offset: center - size / 2.0,
+        size,
+        ..Default::default()
+    }).unwrap();
+    harness.context(|game, context| super::test_support::press_play(game, context.world));
+    harness.step(STEP, &[]);
+    harness.step(STEP, &[pointer(center), InputEvent::MouseButtonPressed(MouseButton::Middle)]);
+    assert!(harness.game().editor.viewport_input.is_panning());
+
+    harness.set_display_scale(1.05);
+    harness.step(STEP, &[InputEvent::MouseButtonPressed(MouseButton::Left)]);
+    harness.step(STEP, &[InputEvent::MouseButtonReleased(MouseButton::Left)]);
+    harness.step(STEP, &[]);
+    assert!(!harness.game().editor.viewport_input.is_panning());
+    assert!(harness.world().read_events::<engine_core::UiButtonPressed>()
+        .iter().any(|event| event.entity == button));
+}
+
+#[test]
 fn control_plus_and_minus_resize_editor_text_from_the_main_keyboard_and_number_pad() {
     use input::prelude::KeyCode;
     for (increase, decrease, shifted) in [
