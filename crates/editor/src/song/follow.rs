@@ -12,7 +12,7 @@ impl SongDocument {
     /// loaded bytes and their fingerprint replaced. Returns the track diff's lines, the parts'
     /// tracks before against after. A file that will not parse changes nothing.
     pub fn adopt_score(&mut self, bytes: Vec<u8>) -> Result<Vec<String>, SongError> {
-        let (data, _) = SongData::from_smf(&bytes)?;
+        let data = SongData::from_smf(&bytes)?;
         let diff = diff_tracks(
             &TrackListing::of(&self.file, &self.data),
             &TrackListing::of(&self.file, &data),

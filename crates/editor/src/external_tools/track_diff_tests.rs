@@ -27,7 +27,7 @@ fn sidecar() -> SongFile {
 }
 
 fn napolitan() -> SongData {
-    SongData::from_smf(NAPOLITAN).expect("the fixture reads").0
+    SongData::from_smf(NAPOLITAN).expect("the fixture reads")
 }
 
 /// The Napolitan file changed by `change`, written back and read again.
@@ -42,7 +42,7 @@ fn edited(change: impl FnOnce(&mut Vec<Vec<TrackEvent<'static>>>)) -> SongData {
     }
     .write_std(&mut bytes)
     .expect("the copy writes");
-    SongData::from_smf(&bytes).expect("the copy reads").0
+    SongData::from_smf(&bytes).expect("the copy reads")
 }
 
 /// Rename the track at `index` by its name event.

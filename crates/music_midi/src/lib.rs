@@ -74,8 +74,8 @@ pub use sequencer::{
     BackgroundScore, ChannelMessage, ChannelStateFold, ScoreEvent, Sequencer, SequencerSink,
 };
 pub use song_data::{
-    AddedTrack, MusicalUnit, NewNote, NewTrack, Note, NoteId, NoteImage, RetainedEvent, SameKeyOverlap, SmfFormat,
-    SongData, SongTrack, UnsupportedFeature, UnsupportedReport,
+    AddedTrack, MusicalUnit, NewNote, NewTrack, Note, NoteId, NoteImage, RetainedEvent, SmfFormat,
+    SongData, SongTrack,
 };
 pub use song_file::{
     parse_song_file, write_song_file, Binding, Instrument, InstrumentSource, Part, PartMode,

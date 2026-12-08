@@ -16,7 +16,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let base = Path::new(&arguments[1]);
     let midi = base.join(&arguments[2]);
     let file = music_midi::parse_song_file("audition", &fs::read_to_string(format!("{}.ron", midi.display()))?)?;
-    let (data, _) = SongData::from_smf(&fs::read(midi)?)?;
+    let data = SongData::from_smf(&fs::read(midi)?)?;
     let mut paths = vec![file.soundfont.clone()];
     for instrument in &file.instruments {
         if let music_midi::InstrumentSource::SoundFont { path, .. } = &instrument.source { paths.push(path.clone()); }

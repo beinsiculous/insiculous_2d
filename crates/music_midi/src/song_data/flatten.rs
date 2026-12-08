@@ -3,17 +3,16 @@
 //! out as selectable tracks.
 //!
 //! Pairing is first-in first-out per channel and key, so a key struck again before its
-//! note-off is released in the order it was struck; the overlap is reported. A note-off
-//! that closes nothing stays a retained event and links to no note. A note still open at
-//! the end of its track lasts until that track's last event.
+//! note-off is released in the order it was struck. A note-off that closes nothing stays
+//! a retained event and links to no note. A note still open at the end of its track lasts
+//! until that track's last event.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use midly::{Format, MetaMessage, MidiMessage, Timing, TrackEventKind};
 
 use super::{
-    MusicalUnit, Note, NoteId, NoteLocation, RetainedEvent, SameKeyOverlap, SmfFormat, SongData,
-    SongTrack, UnsupportedFeature, UnsupportedReport,
+    MusicalUnit, Note, NoteId, NoteLocation, RetainedEvent, SmfFormat, SongData, SongTrack,
 };
 use crate::error::SongError;
 use crate::tempo_map::{TempoChange, TimeSignature};
@@ -37,15 +36,7 @@ struct PairedNote {
     duration_ticks: u64,
 }
 
-/// An overlap, before its selectable track is known.
-struct RawOverlap {
-    source_track: usize,
-    channel: u8,
-    key: u8,
-    tick: u64,
-}
-
-pub(super) fn flatten(bytes: &[u8]) -> Result<(SongData, UnsupportedReport), SongError> {
+pub(super) fn flatten(bytes: &[u8]) -> Result<SongData, SongError> {
     if bytes.len() > MIDI_BYTE_LIMIT {
         return Err(SongError::TooLarge {
             bytes: bytes.len(),
@@ -78,37 +69,17 @@ pub(super) fn flatten(bytes: &[u8]) -> Result<(SongData, UnsupportedReport), Son
 
     let mut next_note_id = 0;
     let mut paired_notes = Vec::new();
-    let mut raw_overlaps = Vec::new();
     for (source_track, events) in retained_tracks.iter_mut().enumerate() {
-        pair_notes(
-            source_track,
-            events,
-            &mut next_note_id,
-            &mut paired_notes,
-            &mut raw_overlaps,
-        );
+        pair_notes(source_track, events, &mut next_note_id, &mut paired_notes);
     }
 
     let (mut tracks, track_of) = match format {
         SmfFormat::Parallel => parallel_tracks(&retained_tracks),
         SmfFormat::SingleTrack => channel_tracks(&retained_tracks),
     };
-    let mut report = UnsupportedReport::default();
     if format == SmfFormat::Parallel {
-        report.unsupported = mixed_channel_tracks(&mut tracks, &paired_notes);
+        use_first_note_channels(&mut tracks, &paired_notes);
     }
-    report.same_key_overlaps = raw_overlaps
-        .iter()
-        .filter_map(|overlap| {
-            let track = *track_of.get(&(overlap.source_track, overlap.channel))?;
-            Some(SameKeyOverlap {
-                track,
-                channel: overlap.channel,
-                key: overlap.key,
-                tick: overlap.tick,
-            })
-        })
-        .collect();
 
     let mut note_locations = BTreeMap::new();
     let mut original_notes = BTreeSet::new();
@@ -156,7 +127,7 @@ pub(super) fn flatten(bytes: &[u8]) -> Result<(SongData, UnsupportedReport), Son
         next_note_id,
         added_tracks: 0,
     };
-    Ok((song, report))
+    Ok(song)
 }
 
 fn malformed(error: midly::Error) -> SongError {
@@ -272,7 +243,6 @@ fn pair_notes(
     events: &mut [RetainedEvent],
     next_note_id: &mut u64,
     paired_notes: &mut Vec<PairedNote>,
-    raw_overlaps: &mut Vec<RawOverlap>,
 ) {
     let mut open: BTreeMap<(u8, u8), VecDeque<OpenNote>> = BTreeMap::new();
     let track_end_tick = events.last().map_or(0, |event| event.tick);
@@ -287,14 +257,6 @@ fn pair_notes(
                 let id = NoteId(*next_note_id);
                 *next_note_id += 1;
                 let waiting = open.entry((channel, key)).or_default();
-                if !waiting.is_empty() {
-                    raw_overlaps.push(RawOverlap {
-                        source_track,
-                        channel,
-                        key,
-                        tick: event.tick,
-                    });
-                }
                 waiting.push_back(OpenNote {
                     id,
                     tick: event.tick,
@@ -341,7 +303,7 @@ fn pair_notes(
 type TrackIndex = BTreeMap<(usize, u8), usize>;
 
 /// Type 1: the file's tracks, index for index. A track's channel starts as its first
-/// channel event's; `mixed_channel_tracks` moves it to its first note's.
+/// channel event's; `use_first_note_channels` moves it to its first note's.
 fn parallel_tracks(retained_tracks: &[Vec<RetainedEvent>]) -> (Vec<SongTrack>, TrackIndex) {
     let mut track_of = TrackIndex::new();
     let tracks = retained_tracks
@@ -380,19 +342,11 @@ fn channel_tracks(retained_tracks: &[Vec<RetainedEvent>]) -> (Vec<SongTrack>, Tr
     (tracks, track_of)
 }
 
-/// A type-1 track whose notes span channels is reported; its channel becomes its first
-/// note's, so new notes land with the music rather than with an earlier program change.
-fn mixed_channel_tracks(
-    tracks: &mut [SongTrack],
-    paired_notes: &[PairedNote],
-) -> Vec<UnsupportedFeature> {
-    let mut note_channels: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+/// A type-1 track's channel becomes its first note's, so new notes land with the music
+/// rather than with an earlier program change.
+fn use_first_note_channels(tracks: &mut [SongTrack], paired_notes: &[PairedNote]) {
     let mut first_note: BTreeMap<usize, (NoteId, u8)> = BTreeMap::new();
     for note in paired_notes {
-        let channels = note_channels.entry(note.source_track).or_default();
-        if !channels.contains(&note.channel) {
-            channels.push(note.channel);
-        }
         let first = first_note
             .entry(note.source_track)
             .or_insert((note.id, note.channel));
@@ -403,14 +357,6 @@ fn mixed_channel_tracks(
     for (track, (_, channel)) in &first_note {
         tracks[*track].channel = Some(*channel);
     }
-    note_channels
-        .into_iter()
-        .filter(|(_, channels)| channels.len() > 1)
-        .map(|(track, mut channels)| {
-            channels.sort_unstable();
-            UnsupportedFeature::MixedChannelTrack { track, channels }
-        })
-        .collect()
 }
 
 fn channels_used(events: &[RetainedEvent]) -> BTreeSet<u8> {

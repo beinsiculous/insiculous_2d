@@ -113,7 +113,7 @@ fn song_with_state_changes() -> SongData {
         (384, note_off(0, 64)),
         (0, note_off(1, 48)),
     ]]);
-    read(&bytes).0
+    read(&bytes)
 }
 
 #[test]
@@ -126,12 +126,7 @@ fn a_pedalled_repeat_on_one_key_sustains_until_its_last_instance_ends() {
         (0, note_on(3, 62, 90)),
         (96, note_off(3, 62)),
     ]]);
-    let (song, report) = read(&bytes);
-    assert_eq!(
-        report.same_key_overlaps.len(),
-        1,
-        "the repeat starts while the key sounds"
-    );
+    let song = read(&bytes);
     let mut sequencer = sequencer(&song, EXACT_GRAIN, false);
     let mut recorder = Recorder::default();
     let sample = |tick| song.tempo_map().sample_at_tick(tick, SAMPLE_RATE);
@@ -263,7 +258,7 @@ fn a_seek_to_the_sample_of_a_program_change_folds_it_into_the_rebuilt_state() {
 #[test]
 fn a_seek_rebuilds_the_same_channel_state_as_playing_up_to_the_destination() {
     let state_song = song_with_state_changes();
-    let (egmont, _) = read(EGMONT);
+    let egmont = read(EGMONT);
     let mut destinations = vec![(&state_song, 384), (&state_song, 400)];
     let egmont_end = background(&egmont).end_tick();
     destinations.extend((1..5).map(|quarter| (&egmont, egmont_end * quarter / 5)));
@@ -322,8 +317,8 @@ fn a_note_spanning_the_seek_destination_is_not_resounded_and_its_note_off_is_not
 
 #[test]
 fn a_trigger_track_never_plays_in_the_background() {
-    let (napolitan, _) = read(NAPOLITAN_DANCE);
-    let (type_zero, _) = read(NAPOLITAN_DANCE_TYPE_ZERO);
+    let napolitan = read(NAPOLITAN_DANCE);
+    let type_zero = read(NAPOLITAN_DANCE_TYPE_ZERO);
     let percussion_part = type_zero
         .tracks()
         .iter()
@@ -354,7 +349,7 @@ fn a_trigger_track_never_plays_in_the_background() {
 
 #[test]
 fn an_edited_song_plays_exactly_what_its_export_would_write() {
-    let (mut bach, _) = read(BACH_INVENTION);
+    let mut bach = read(BACH_INVENTION);
     let first = bach.tracks()[1].units()[0].notes[0].id;
     let second = bach.tracks()[1].units()[1].notes[0].id;
     bach.set_pitch(&[first], 72).expect("edits");
@@ -369,7 +364,7 @@ fn an_edited_song_plays_exactly_what_its_export_would_write() {
         },
     )
     .expect("adds");
-    let (reread, _) = SongData::from_smf(&bach.write_smf().expect("writes")).expect("reads");
+    let reread = SongData::from_smf(&bach.write_smf().expect("writes")).expect("reads");
 
     assert_eq!(heard(&background(&bach)), heard(&background(&reread)));
 }
@@ -377,7 +372,7 @@ fn an_edited_song_plays_exactly_what_its_export_would_write() {
 #[test]
 fn every_fixture_closes_every_note_it_opens() {
     for (name, bytes) in ALL_FIXTURES {
-        let (song, _) = read(bytes);
+        let song = read(bytes);
         let score = background(&song);
         let (note_ons, note_offs) = heard(&score);
         assert_eq!(
@@ -477,8 +472,8 @@ fn replaying_a_fold_rebuilds_its_state_with_registered_parameters_in_order() {
 
 #[test]
 fn the_cast_fixture_is_its_source_plus_one_program_on_each_melodic_channel() {
-    let (source, _) = read(NAPOLITAN_DANCE_TYPE_ZERO);
-    let (cast, _) = read(NAPOLITAN_DANCE_CAST);
+    let source = read(NAPOLITAN_DANCE_TYPE_ZERO);
+    let cast = read(NAPOLITAN_DANCE_CAST);
     let source_events = background(&source).events().to_vec();
     let cast_events = background(&cast).events().to_vec();
 

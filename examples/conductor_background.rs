@@ -313,7 +313,7 @@ impl ConductorBackground {
         let base_path = PathBuf::from(ctx.assets.base_path());
         let midi_path = self.write_song(&base_path)?;
         let midi = common::vfs::read(&midi_path).map_err(|error| error.to_string())?;
-        let (data, _) = SongData::from_smf(&midi).map_err(|error| error.to_string())?;
+        let data = SongData::from_smf(&midi).map_err(|error| error.to_string())?;
         let tempo_map = data.tempo_map();
         self.seek_beat = tempo_map
             .position_at_tick(bar_start_tick(&tempo_map, SEEK_BAR))

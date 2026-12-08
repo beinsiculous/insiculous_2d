@@ -962,3 +962,9 @@ plans keep their Junie references as records of what was true when written.
 
 2026-12-07 — Playground song-save timing (beinsiculous/insiculous_2d#189):
 - Five v9 saves in each browser copied eight samples into IndexedDB. The save indicator settled in a median of 112 ms in Chromium and 230 ms in Firefox on Iroh. The workload and all readings are in `docs/WEB_PLAYGROUND.md` § Budget.
+
+
+2026-12-07 — MIDI loading returns only the song (beinsiculous/insiculous_2d#239):
+- Removed the readerless `UnsupportedReport`, `UnsupportedFeature` and `SameKeyOverlap` API. `SongData::from_smf` returns `SongData` directly; playback, export, first-in-first-out overlap pairing and first-note channel selection are unchanged.
+- Updated the engine, editor, audio, playground, examples and all six games. The author guide no longer promises overlap reporting that no surface performs.
+- Engine workspace tests, no-default-feature MIDI tests, clippy and the guide gate pass; every game's suite passes. Claude and Deepseek findings were adjudicated with Jesse. The pre-existing mixed-channel mutation hazard is tracked as beinsiculous/insiculous_2d#296.

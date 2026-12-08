@@ -61,10 +61,10 @@ the code's.
   note on any track is refused as empty; a part whose own track has none is a silent part,
   every trigger on it a rest.
 - `song_data.rs` — the data model: `SongData`, `SongTrack` (a selectable track),
-  `MusicalUnit`, `Note`, `NoteId`, `NoteImage`, `RetainedEvent`, `UnsupportedReport`.
+  `MusicalUnit`, `Note`, `NoteId`, `NoteImage`, `RetainedEvent`.
 - `song_data/flatten.rs` — `SongData::from_smf`: limits, type and division checks,
   owned events at absolute ticks, first-in first-out note pairing, type-0 channel
-  normalization, the report.
+  normalization.
 - `song_data/edit.rs` — the mutation helpers and `restore_notes`; each validates every
   note before changing any and returns before-images. `add_track` (`NewTrack`, `AddedTrack`)
   adds an empty file track to a type-1 song with its name and a program change at tick 0
@@ -147,7 +147,7 @@ the code's.
 | A channel is free only when no track plays on it and no retained event names it — an imported track's controller on a channel its notes never use would reach the new track's voice — and the next free channel skips 10, General MIDI's percussion | `src/song_data/track_tests.rs an_added_track_takes_the_next_free_channel_past_percussion_and_writes_its_program` `src/song_data/track_tests.rs a_channel_already_used_out_of_range_or_a_bad_program_is_refused_and_changes_nothing` |
 | A type-0 file's selectable tracks are rebuilt from its channels on reopen, so a track cannot be added to one | `src/song_data/track_tests.rs a_single_track_song_refuses_a_track_because_its_channels_are_its_tracks` |
 | `remove_added_track` is the inverse of `add_track` and nothing more: it counts the tracks added and refuses at zero, so an imported file's own last track — which also owns the last file track — is never taken away through the public API | `src/song_data/track_tests.rs taking_an_added_track_away_removes_it_with_its_notes_and_only_the_last_can_go` |
-| Same-key overlaps pair first-in first-out and are reported, never refused | `src/song_data/tests.rs same_key_overlaps_pair_first_in_first_out_and_are_reported_without_refusing` |
+| Same-key overlaps pair first-in first-out and are never refused | `src/song_data/tests.rs same_key_overlaps_pair_first_in_first_out_without_refusing` |
 | Tick → sample rounds up and sample → tick rounds down; mixing the rules double-counts or skips a beat crossing | `src/tempo_map/tests.rs beat_crossings_are_counted_by_integer_boundaries_across_a_tempo_and_meter_change` |
 | A beat is the time signature's denominator note (a half note in 3/2), not always a quarter | `src/tempo_map/tests.rs egmont_bars_and_beats_follow_its_three_meters` |
 | 120 BPM and 4/4 hold before the first tempo and time-signature event, and in a file with neither | `src/tempo_map/tests.rs a_file_without_tempo_or_meter_plays_at_120_bpm_in_four_four` |

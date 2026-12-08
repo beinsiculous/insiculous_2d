@@ -68,7 +68,7 @@ fn assert_refused(
 
 #[test]
 fn the_documented_example_parses_validates_and_round_trips() {
-    let (napolitan, _) = read(NAPOLITAN_DANCE);
+    let napolitan = read(NAPOLITAN_DANCE);
     let mut file = parse(documented_example()).expect("the guide's example parses");
     file.resources = loaded_resources();
 
@@ -242,7 +242,7 @@ fn schema_errors_fail_loud_naming_the_collection_and_the_entry() {
 
 #[test]
 fn validation_against_the_midi_file_names_the_failing_entry() {
-    let (napolitan, _) = read(NAPOLITAN_DANCE);
+    let napolitan = read(NAPOLITAN_DANCE);
     let song_file = |part: &str, instrument: &str| {
         with_resources(&format!(
             r#"SongFile(version: 1, soundfont: "{CAST}", parts: [{part}], instruments: [{instrument}],
@@ -313,7 +313,7 @@ fn validation_against_the_midi_file_names_the_failing_entry() {
 
 #[test]
 fn a_score_without_a_single_note_is_refused_as_empty() {
-    let (timing_only, _) = SongData::from_smf(&smf(&[vec![(0, tempo(500_000))]]))
+    let timing_only = SongData::from_smf(&smf(&[vec![(0, tempo(500_000))]]))
         .expect("a file of timing alone reads");
     let file = with_resources(&format!(r#"SongFile(version: 1, soundfont: "{CAST}")"#));
 
@@ -326,7 +326,7 @@ fn a_score_without_a_single_note_is_refused_as_empty() {
 
 #[test]
 fn a_background_soundfont_the_loader_did_not_decode_is_refused() {
-    let (napolitan, _) = read(NAPOLITAN_DANCE);
+    let napolitan = read(NAPOLITAN_DANCE);
     let decoded = with_resources(&format!(r#"SongFile(version: 1, soundfont: "{CAST}")"#));
     let missing = with_resources(r#"SongFile(version: 1, soundfont: "soundfonts/other.sf2")"#);
 
@@ -340,7 +340,7 @@ fn a_background_soundfont_the_loader_did_not_decode_is_refused() {
 
 #[test]
 fn a_preset_layering_too_thickly_for_the_voice_pool_is_refused_and_one_that_fits_passes() {
-    let (napolitan, _) = read(NAPOLITAN_DANCE);
+    let napolitan = read(NAPOLITAN_DANCE);
     let mut file = with_resources(&format!(
         r#"SongFile(version: 1, soundfont: "{CAST}", instruments: [(name: "strings", source: SoundFont(path: "{CAST}", bank: 0, preset: 48))])"#
     ));
@@ -370,7 +370,7 @@ fn a_preset_layering_too_thickly_for_the_voice_pool_is_refused_and_one_that_fits
 
 #[test]
 fn a_sample_outside_the_decoded_length_limits_is_refused() {
-    let (napolitan, _) = read(NAPOLITAN_DANCE);
+    let napolitan = read(NAPOLITAN_DANCE);
     let mut file = with_resources(&format!(
         r#"SongFile(version: 1, soundfont: "{CAST}", instruments: [(name: "hit", source: Sample(path: "{TAMBOURINE}", root_note: 60))])"#
     ));
@@ -397,7 +397,7 @@ fn a_shared_track_name_needs_the_index_escape_hatch_which_is_never_refused() {
         ]
     };
     let bytes = smf(&[vec![], lead_track(), lead_track()]);
-    let (song, _) = read(&bytes);
+    let song = read(&bytes);
     let song_file = |selector: &str| {
         with_resources(&format!(
             r#"SongFile(version: 1, soundfont: "{CAST}", parts: [(name: "melody", track: {selector})])"#
@@ -417,7 +417,7 @@ fn a_shared_track_name_needs_the_index_escape_hatch_which_is_never_refused() {
 
 #[test]
 fn two_bindings_play_one_part_on_two_instruments_from_one_copy_of_its_notes() {
-    let (napolitan, _) = read(NAPOLITAN_DANCE);
+    let napolitan = read(NAPOLITAN_DANCE);
     let notes_before = napolitan.note_count();
     let file = with_resources(&format!(
         r#"SongFile(version: 1, soundfont: "{CAST}",
@@ -457,7 +457,7 @@ fn two_bindings_play_one_part_on_two_instruments_from_one_copy_of_its_notes() {
 
 #[test]
 fn the_percussion_channel_of_a_type_zero_file_is_selectable_as_a_part() {
-    let (type_zero, _) = read(NAPOLITAN_DANCE_TYPE_ZERO);
+    let type_zero = read(NAPOLITAN_DANCE_TYPE_ZERO);
     let file = with_resources(&format!(
         r#"SongFile(version: 1, soundfont: "{CAST}",
             parts: [(name: "drums", track: Name("channel 10"), mode: AtSongPosition)],
