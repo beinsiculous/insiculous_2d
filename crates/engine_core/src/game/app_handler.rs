@@ -371,7 +371,9 @@ impl<G: Game> ApplicationHandler<WakeUp> for GameRunner<G> {
 
         match event {
             WindowEvent::CloseRequested => {
-                self.shutdown(event_loop);
+                if self.render_fatal || self.game.on_close_requested() {
+                    self.shutdown(event_loop);
+                }
             }
             WindowEvent::Resized(size) => {
                 // On the web the event can carry the size the window was asked

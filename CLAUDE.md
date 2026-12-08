@@ -332,6 +332,8 @@ insiculous_2d (root) ──→ editor_integration (optional, behind "editor" fea
 
 Notes: Escape is NOT a hard-coded exit — it flows to `Game::on_key_pressed()`. `editor_demo.rs` wraps the full PlatformerGame (shares `examples/hello_world/platformer.rs` with `hello_world.rs`). A standalone editor binary exists: `cargo run --bin editor --features editor -- /path/to/project`.
 
+In the native editor, File → Exit and the window close button both confirm unsaved scene edits before unsaved song edits. The prompt holds the simulation. To save while Play is active, use Stop first so the editor restores the authored scene and handles paused edits. The engine calls `Game::on_close_requested` for an OS window close, and the editor honors the game's decision after its own prompts.
+
 ## Review workflow
 
 Approved plans and ≥100-changed-line commits get an adversarial review by a different vendor's CLI (`.claude/skills/adversarial-review/SKILL.md`, `.kimi-code/skills/adversarial-review/SKILL.md`, `.agents/skills/adversarial-review/SKILL.md`; hooks in `.claude/settings.json` running `scripts/plan-review-hook.sh` and `scripts/commit-review-hook.sh`). Put each review conversation in its own `review/<subject>/` directory (gitignored transients; claim with plain `mkdir review/<subject>`).
