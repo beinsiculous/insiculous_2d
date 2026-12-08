@@ -1,7 +1,39 @@
-//! What the queries say in the update that swapped a replacement in, before its conductor
-//! has rendered a block: the landing, never the fresh conductor's zeros.
+//! What song queries report at the swap and after the new conductor drains its commands.
 
 use super::*;
+
+#[test]
+fn a_deactivation_waiting_behind_a_full_queue_reaches_the_replacement() {
+    let assets = AssetDirectory::new();
+    let (mut manager, mut now) = playing(&assets);
+    manager.pause_song();
+    run(&mut manager, &mut now, 2);
+    assert_eq!(snapshot(&manager).transport, TransportState::Paused);
+    request(&mut manager, &write_shaped(&assets, "replacement", SONG_SHAPE, true, None));
+
+    for source_id in 0..music_midi::COMMAND_QUEUE_CAPACITY as u64 {
+        manager.deactivate_source(source(source_id, 1));
+    }
+    let departed = source(1_000, 1);
+    manager.deactivate_source(departed);
+    let playback = manager.songs.playback.as_ref().expect("playing");
+    assert_eq!(
+        playback.pending_lifecycle.front(),
+        Some(&ConductorCommand::DeactivateSource { source: departed }),
+    );
+    run_until_swapped(&mut manager, &mut now, 1);
+
+    manager.resume_song();
+    run(&mut manager, &mut now, 1);
+    manager.trigger("tone", departed).expect("queued");
+    manager.trigger("tone", source(1_001, 1)).expect("queued");
+    run(&mut manager, &mut now, 2);
+
+    let snapshot = snapshot(&manager);
+    assert_eq!(snapshot.stale_triggers, 1, "{snapshot:?}");
+    assert_eq!(snapshot.accepted_triggers, 1, "{snapshot:?}");
+    assert_eq!(snapshot.live_sources, 1, "{snapshot:?}");
+}
 
 #[test]
 fn before_the_new_conductors_first_block_the_position_is_the_landing() {
