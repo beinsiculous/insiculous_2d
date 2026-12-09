@@ -87,6 +87,8 @@ pub enum EditError {
     ChannelOutOfRange { channel: u8 },
     #[error("channel {} is already in use", u16::from(*.channel) + 1)]
     ChannelInUse { channel: u8 },
+    #[error("note channel {} does not belong to track {track}", u16::from(*.channel) + 1)]
+    NoteChannelMismatch { track: usize, channel: u8 },
     #[error("program {program} is outside General MIDI's 0 to 127")]
     ProgramOutOfRange { program: u8 },
     #[error("track {track} is not the last track added, so it cannot be taken away")]

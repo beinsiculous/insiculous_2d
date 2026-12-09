@@ -30,6 +30,8 @@ mod edit;
 mod export;
 mod flatten;
 #[cfg(test)]
+mod mixed_channel_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod track_tests;
@@ -52,10 +54,11 @@ impl fmt::Display for NoteId {
     }
 }
 
-/// One note: its key and velocity and how long it lasts. Its tick is its unit's.
+/// One note: its channel, key and velocity and how long it lasts. Its tick is its unit's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Note {
     pub id: NoteId,
+    pub channel: u8,
     pub key: u8,
     pub velocity: u8,
     pub duration_ticks: u64,
@@ -101,6 +104,7 @@ pub struct NoteImage {
     pub id: NoteId,
     pub track: usize,
     pub tick: u64,
+    pub channel: u8,
     pub key: u8,
     pub velocity: u8,
     pub duration_ticks: u64,
@@ -123,8 +127,9 @@ impl SongTrack {
         self.name.as_deref()
     }
 
-    /// The MIDI channel (0–15) its notes play on, or `None` for a track with no channel
-    /// events, such as a type-1 file's tempo track.
+    /// The MIDI channel (0–15) new and reassigned notes take, or `None` for a track with
+    /// no channel events, such as a type-1 file's tempo track. Existing notes keep their
+    /// own channels when a type-1 track mixes them.
     pub fn channel(&self) -> Option<u8> {
         self.channel
     }
@@ -323,6 +328,7 @@ impl SongData {
             id,
             track: location.track,
             tick: location.tick,
+            channel: note.channel,
             key: note.key,
             velocity: note.velocity,
             duration_ticks: note.duration_ticks,

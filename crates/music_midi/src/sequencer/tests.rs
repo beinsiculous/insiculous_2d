@@ -370,6 +370,19 @@ fn an_edited_song_plays_exactly_what_its_export_would_write() {
 }
 
 #[test]
+fn an_edited_mixed_channel_track_plays_what_its_export_writes() {
+    let mut song = read(&mixed_channel_bytes());
+    let note = song.tracks()[0].units()[0].notes[1].id;
+    song.set_pitch(&[note], 65).expect("edits");
+    let reread = SongData::from_smf(&song.write_smf().expect("writes")).expect("reads");
+
+    assert_eq!(heard(&background(&song)), heard(&background(&reread)));
+    assert!(background(&song).events().iter().any(|event| {
+        event.channel == 5 && event.message == ChannelMessage::NoteOn { key: 65, velocity: 90 }
+    }));
+}
+
+#[test]
 fn every_fixture_closes_every_note_it_opens() {
     for (name, bytes) in ALL_FIXTURES {
         let song = read(bytes);

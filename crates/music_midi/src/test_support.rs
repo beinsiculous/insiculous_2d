@@ -74,6 +74,18 @@ pub fn read(bytes: &[u8]) -> SongData {
     SongData::from_smf(bytes).expect("fixture reads")
 }
 
+pub fn mixed_channel_bytes() -> Vec<u8> {
+    smf(&[
+        vec![
+            (0, note_on(0, 60, 100)),
+            (0, note_on(5, 64, 90)),
+            (96, note_off(0, 60)),
+            (0, note_off(5, 64)),
+        ],
+        vec![(0, note_on(1, 48, 80)), (96, note_off(1, 48))],
+    ])
+}
+
 /// One event of a hand-built track: the ticks since the previous event, and the event.
 pub type Step = (u32, TrackEventKind<'static>);
 

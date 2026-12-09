@@ -91,6 +91,7 @@ pub(super) fn flatten(bytes: &[u8]) -> Result<SongData, SongError> {
         let units = &mut tracks[track].units;
         let note = Note {
             id: paired.id,
+            channel: paired.channel,
             key: paired.key,
             velocity: paired.velocity,
             duration_ticks: paired.duration_ticks,

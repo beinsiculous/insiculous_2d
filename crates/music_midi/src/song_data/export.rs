@@ -3,7 +3,7 @@
 //! Each original track is re-emitted from its retained events, minus the original note
 //! pair of every note that was edited or removed (and every tempo or time-signature
 //! event, once those lists were edited), plus the live events: the edited and added
-//! notes on their track's channel, and the edited tempo and time-signature lists on the
+//! notes on their own channels, and the edited tempo and time-signature lists on the
 //! first track. The end-of-track event moves out if a live note now ends later.
 //!
 //! An unedited song re-emits the same events at the same ticks in the same order, and
@@ -139,18 +139,13 @@ impl SongData {
             .iter()
             .filter(|track| track.source_track == source_track)
         {
-            // Notes reach a track without a channel only by an edit, and every edit
-            // refuses such a track, so its notes are all original and already retained.
-            let Some(channel) = track.channel else {
-                continue;
-            };
-            let channel = u4::new(channel);
             for unit in &track.units {
                 for note in unit
                     .notes
                     .iter()
                     .filter(|note| !self.original_notes.contains(&note.id))
                 {
+                    let channel = u4::new(note.channel);
                     let key = u7::new(note.key);
                     timed.push(TimedEvent {
                         tick: unit.tick,

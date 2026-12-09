@@ -30,7 +30,7 @@ const LAST_WRITABLE_TICK: u64 = 0x0FFF_FFFF;
 impl SongData {
     /// Add a note to selectable track `track`, written on that track's channel.
     pub fn add_note(&mut self, track: usize, note: NewNote) -> Result<NoteId, EditError> {
-        self.check_writable_track(track)?;
+        let channel = self.check_writable_track(track)?;
         check_key(note.key)?;
         check_velocity(note.velocity)?;
         check_duration(note.duration_ticks)?;
@@ -45,6 +45,7 @@ impl SongData {
         self.next_note_id += 1;
         let placed = Note {
             id,
+            channel,
             key: note.key,
             velocity: note.velocity,
             duration_ticks: note.duration_ticks,
@@ -87,7 +88,7 @@ impl SongData {
             destinations.push(tick);
         }
         for (image, tick) in images.iter().zip(destinations) {
-            self.relocate(image.id, image.track, tick)?;
+            self.relocate(image.id, image.track, tick, None)?;
         }
         Ok(images)
     }
@@ -127,16 +128,19 @@ impl SongData {
     }
 
     /// Move notes to another selectable track — the source a part plays — keeping their
-    /// ticks. They are written on the destination track's channel.
+    /// ticks. They are written on the destination track's channel. Assigning a note to
+    /// its current track is a no-op, preserving its channel and original event link.
     pub fn assign_part(
         &mut self,
         ids: &[NoteId],
         track: usize,
     ) -> Result<Vec<NoteImage>, EditError> {
-        self.check_writable_track(track)?;
+        let channel = self.check_writable_track(track)?;
         let images = self.images_of(ids)?;
         for image in &images {
-            self.relocate(image.id, track, image.tick)?;
+            if image.track != track {
+                self.relocate(image.id, track, image.tick, Some(channel))?;
+            }
         }
         Ok(images)
     }
@@ -146,7 +150,14 @@ impl SongData {
     /// its original MIDI events.
     pub fn restore_notes(&mut self, images: &[NoteImage]) -> Result<(), EditError> {
         for image in images {
-            self.check_writable_track(image.track)?;
+            let track_channel = self.check_writable_track(image.track)?;
+            check_channel(image.channel)?;
+            if self.format == SmfFormat::SingleTrack && image.channel != track_channel {
+                return Err(EditError::NoteChannelMismatch {
+                    track: image.track,
+                    channel: image.channel,
+                });
+            }
             check_key(image.key)?;
             check_velocity(image.velocity)?;
         }
@@ -154,6 +165,7 @@ impl SongData {
             self.take_note(image.id);
             let note = Note {
                 id: image.id,
+                channel: image.channel,
                 key: image.key,
                 velocity: image.velocity,
                 duration_ticks: image.duration_ticks,
@@ -346,8 +358,17 @@ impl SongData {
         Ok(images)
     }
 
-    fn relocate(&mut self, id: NoteId, track: usize, tick: u64) -> Result<(), EditError> {
-        let note = self.take_note(id).ok_or(EditError::UnknownNote(id))?;
+    fn relocate(
+        &mut self,
+        id: NoteId,
+        track: usize,
+        tick: u64,
+        channel: Option<u8>,
+    ) -> Result<(), EditError> {
+        let mut note = self.take_note(id).ok_or(EditError::UnknownNote(id))?;
+        if let Some(channel) = channel {
+            note.channel = channel;
+        }
         self.place_note(track, tick, note);
         self.original_notes.remove(&id);
         Ok(())
@@ -398,12 +419,11 @@ impl SongData {
         Ok(())
     }
 
-    fn check_writable_track(&self, track: usize) -> Result<(), EditError> {
+    fn check_writable_track(&self, track: usize) -> Result<u8, EditError> {
         self.check_track(track)?;
-        if self.tracks[track].channel.is_none() {
-            return Err(EditError::TrackHasNoChannel { track });
-        }
-        Ok(())
+        self.tracks[track]
+            .channel
+            .ok_or(EditError::TrackHasNoChannel { track })
     }
 }
 
@@ -417,6 +437,13 @@ fn upsert_by_tick<T: Copy>(sorted: &mut Vec<T>, item: T, tick_of: impl Fn(&T) ->
             None
         }
     }
+}
+
+fn check_channel(channel: u8) -> Result<(), EditError> {
+    if channel > HIGHEST_CHANNEL {
+        return Err(EditError::ChannelOutOfRange { channel });
+    }
+    Ok(())
 }
 
 fn check_key(key: u8) -> Result<(), EditError> {

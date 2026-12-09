@@ -968,3 +968,9 @@ plans keep their Junie references as records of what was true when written.
 - Removed the readerless `UnsupportedReport`, `UnsupportedFeature` and `SameKeyOverlap` API. `SongData::from_smf` returns `SongData` directly; playback, export, first-in-first-out overlap pairing and first-note channel selection are unchanged.
 - Updated the engine, editor, audio, playground, examples and all six games. The author guide no longer promises overlap reporting that no surface performs.
 - Engine workspace tests, no-default-feature MIDI tests, clippy and the guide gate pass; every game's suite passes. Claude and Deepseek findings were adjudicated with Jesse. The pre-existing mixed-channel mutation hazard is tracked as beinsiculous/insiculous_2d#296.
+
+
+2026-12-09 — Mixed-channel MIDI note edits (beinsiculous/insiculous_2d#296):
+- `Note` and `NoteImage` now carry the note's own MIDI channel through editing, background playback, export and undo. Added notes and notes moved to another track take the destination channel; same-track assignment is a no-op.
+- Type-0 undo images must match their track's channel, and every restored channel is range-checked before any mutation. Regressions cover a non-first-channel edit, live and original undo, moving, reassignment, same-track assignment, playback and atomic refusal.
+- Gates: 144 MIDI tests, 69 no-default-feature MIDI tests, engine workspace tests and clippy, 701 guide citations, and every game's tests, clippy and wasm checks pass. Two Claude/Gemini review rounds were adjudicated with Jesse: five first-round findings accepted, one rebutted after the caller audit; the second-round scenarios were rebutted with verified code paths.
