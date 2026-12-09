@@ -3,7 +3,7 @@
 //!
 //! **Playback is what an export would write.** A note still linked to its original MIDI
 //! events plays from them, on the channel the file wrote it on; an edited or added note
-//! plays from the data model on its track's channel; a removed note does not play. So the
+//! plays from the data model on its own channel; a removed note does not play. So the
 //! Conductor panel's preview of an unsaved song sounds exactly like the file it would save.
 //!
 //! **Trigger tracks are left out whole** — their notes and their program, controller and
@@ -189,11 +189,6 @@ impl BackgroundScore {
             if trigger_tracks.contains(&index) {
                 continue;
             }
-            // Only an edit makes a live note, and every edit refuses a track without a
-            // channel, so a channel-less track's notes all play from their original events.
-            let Some(channel) = track.channel() else {
-                continue;
-            };
             for unit in track.units() {
                 for note in &unit.notes {
                     let original = song
@@ -207,7 +202,7 @@ impl BackgroundScore {
                     pending.push(PendingEvent {
                         tick: unit.tick,
                         order: TickOrder::NoteOn,
-                        channel,
+                        channel: note.channel,
                         message: ChannelMessage::NoteOn {
                             key: note.key,
                             velocity: note.velocity,
@@ -217,7 +212,7 @@ impl BackgroundScore {
                     pending.push(PendingEvent {
                         tick: end,
                         order: note_off_order(unit.tick, end),
-                        channel,
+                        channel: note.channel,
                         message: ChannelMessage::NoteOff { key: note.key },
                         note: Some(note.id),
                     });
