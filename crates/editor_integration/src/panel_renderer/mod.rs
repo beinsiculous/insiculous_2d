@@ -103,12 +103,15 @@ pub(super) fn render_scene_view(
             &editor.theme.grid_colors(),
             ui::Rect::new(bounds.x, bounds.y, bounds.width, bounds.height),
         );
-        ui.label_styled(
-            &format!("Grid: {}px", editor.grid_size()),
-            Vec2::new(content_x, y),
-            theme.text_muted,
-            theme.fonts.small,
-        );
+        // The game can use the top edge of the panel for its HUD while playing.
+        if !editor.is_playing() {
+            ui.label_styled(
+                &format!("Grid: {}px", editor.grid_size()),
+                Vec2::new(content_x, y),
+                theme.text_muted,
+                theme.fonts.small,
+            );
+        }
     }
 
     // Draw the world-origin crosshair where (0,0) actually is under the

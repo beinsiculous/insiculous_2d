@@ -102,9 +102,10 @@ Read-only query methods across world state, input, and collisions:
   - `view.has_collision(me, other_name)`: A contact between `me` and the named entity started this frame
   - `view.has_collision_started(name_a, name_b)` / `view.has_collision_started(me, other)`: The same, spelled out
   - `view.has_collision_stopped(name_a, name_b)`: A contact ended this frame
+  - `view.contact(name_a, name_b)` / `view.contact(me, other_name)`: Returns a `ScriptContact` (`hit.point` in world-space pixels, `hit.normal` unit vector pointing from the first entity toward the second) when a solid contact **started this frame**, or `()` otherwise (no collision, ongoing contact, stopped event, sensor intersection, or `early_update`)
 
   The view carries start and stop events, never ongoing contact: a ground check polled with
-  `has_collision` is true for exactly one frame. Keep "standing" state on the blackboard.
+  `has_collision` or `contact` is true/present for exactly one frame. Keep "standing" state on the blackboard.
 
 ### 3. `params` — Parameter Map
 Map containing resolved parameter values:

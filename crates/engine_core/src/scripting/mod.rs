@@ -3,6 +3,7 @@
 pub mod builtin;
 pub mod collider_commands;
 pub mod commands;
+pub(crate) mod contact_bindings;
 pub mod param_header;
 pub mod registry;
 pub mod rhai_backend;
@@ -24,4 +25,4 @@ pub use rhai_backend::{RhaiBackend, RhaiCompiledScript};
 pub use rhai_bindings::create_rhai_engine;
 pub use runner::{ScriptError, ScriptErrorKind, ScriptErrors, ScriptRunner};
 pub use triggers::{QueuedSound, TriggerQueue};
-pub use view::{EntityState, ScriptCollision, ScriptView, SelfView};
+pub use view::{EntityState, ScriptCollision, ScriptContact, ScriptView, SelfView};

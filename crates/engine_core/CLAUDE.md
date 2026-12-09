@@ -129,6 +129,7 @@ Cross-cutting glue biases toward `engine_core`: `ui` defines `DrawCommand` (rend
 | A script's `view.current_clip_frame` is the previously drawn frame, so a collider built from it lags the sprite by one frame; the tick that starts a clip is the one exception — its `update` hook reads frame 0 | `src/scripting/tests/timing.rs test_a_full_host_frame_reads_the_previously_drawn_frame_and_a_transition_shows_at_once` |
 | A capsule command with a malformed, non-finite or out-of-bounds value never reaches rapier: the whole call is refused before queueing, naming the capsule and the rule | `src/scripting/tests/collider.rs test_malformed_and_out_of_bounds_capsules_are_refused_before_queueing` |
 | Rebuilding a collider under an existing contact does not restart it: `started` is keyed on the entity pair, not the collider handle, and the shape write leaves the pair alone | `src/scripting/tests/collider.rs test_a_contact_spanning_capsule_replacements_reports_one_started_event` |
+| `ScriptView::contact` orients the normal from the caller's first entity toward the second regardless of Rapier's internal pair order and reports only started solid contacts (one frame, sensors return none) | `src/scripting/tests/contacts.rs test_real_physics_contact_normal_is_deterministic_regardless_of_spawn_order` `src/scripting/tests/contacts.rs test_sensor_collision_has_no_contact_point_while_has_collision_is_true` |
 
 
 ## Save/Load Pipeline
