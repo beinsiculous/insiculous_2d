@@ -331,8 +331,8 @@ impl<G: Game> EditorGame<G> {
         panel_renderer::render_drag_ghost(&mut self.editor, ctx);
     }
 
-    /// Complete the frame: sync dirty mirror, render status bar, publish
-    /// window title on change, and clip engine UI to the scene viewport.
+    /// Complete the frame: sync dirty mirror, render status bar and publish
+    /// the window title on change.
     pub(super) fn finish_frame(&mut self, ctx: &mut GameContext, suppress_editor_pointer: bool) {
         // Seal merge windows AFTER panels write back any focus-loss scrub
         // rollback so the rollback merges into its in-flight gesture instead of
@@ -378,17 +378,6 @@ impl<G: Game> EditorGame<G> {
             }
         }
 
-        // Clip the engine's post-update draws (the frame tail's
-        // UiLabel/UiPanel/UiButton pass and toasts run after this method
-        // returns and painted over editor chrome). A plain
-        // trailing push_clip_rect would poison later-flushed UI layers
-        // (Floating menus, the Modal dialog — bands reorder at end_frame),
-        // so the engine wraps only its own tail draws in this rect.
-        let bounds = self
-            .editor
-            .scene_view_bounds()
-            .unwrap_or(common::Rect::new(0.0, 0.0, 0.0, 0.0));
-        ctx.clip_engine_ui(bounds);
         ctx.ui_scale_for_engine_tail = Some(1.0);
     }
 

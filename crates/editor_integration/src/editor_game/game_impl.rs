@@ -99,6 +99,8 @@ impl<G: Game> Game for EditorGame<G> {
         } else {
             self.update_editor_chrome(ctx);
         }
+        // The inner game's HUD and the engine's later UI draws share the scene panel.
+        ctx.clip_engine_ui(self.editor.scene_view_bounds().unwrap_or_default());
         if exit_confirmation_was_up || self.exit_confirmation_up() {
             ctx.time_scale = self.hold_editor_time(ctx.time_scale);
         } else {

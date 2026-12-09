@@ -155,7 +155,7 @@ pub struct RenderContext<'a> {
 }
 
 /// What a game asked the engine to do this frame. Drained after `update()` and after
-/// every key handler; nothing here is readable back by the game.
+/// every key handler.
 #[derive(Debug, Default, Clone)]
 pub struct FrameRequests {
     pub(crate) exit: bool,
@@ -226,9 +226,20 @@ impl GameContext<'_> {
         self.requests.window_title.is_some()
     }
 
-    /// Clip the ENGINE's post-update UI draws (scene-authored elements, toasts) to `bounds`.
+    /// The visible game area in current UI points during `Game::update`. This is
+    /// the editor's scene panel while Playing, or the window when no host clip
+    /// has been set. Lay out each frame so dock changes stay in sync.
+    pub fn game_ui_bounds(&self) -> common::Rect {
+        let clip = self.requests.engine_ui_clip.unwrap_or_else(|| {
+            common::Rect::from_pos_size(Vec2::ZERO, self.window_size)
+        });
+        let scale = self.ui.pixels_per_point();
+        common::Rect::from_pos_size(clip.position() / scale, clip.size() / scale)
+    }
+
+    /// Publish the game UI bounds and clip the engine's post-update UI draws to them.
     /// Bounds are in the current UI points and are retained in physical pixels.
-    /// Editor hosts only; plain games never call it.
+    /// Editor hosts set this before calling the inner game.
     pub fn clip_engine_ui(&mut self, bounds: common::Rect) {
         let scale = self.ui.pixels_per_point();
         self.requests.engine_ui_clip = Some(common::Rect::new(
