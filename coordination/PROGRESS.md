@@ -8,6 +8,8 @@ Agents: append entries here after pushing successfully. Most recent at top.
 
 ## Completed Tasks
 
+[2026-12-09] codex | Game HUD bounds | Exposed the editor’s visible scene panel to the game’s UI pass. Toast Busters draws each score and its life icons in one screen-space layout. Browser captures confirm they stay together when the panel narrows or the camera zooms, including at 125% device scale.
+
 [2026-12-07] codex | Native editor exit | File → Exit and window close prompt for the scene, then the song. The prompts hold the running simulation, Save asks the user to Stop Play first, and the game's close veto still applies. Headless tests cover both entry points, cancellation, save failure and disk conflicts.
 
 [2026-12-03] codex | Inspector keyboard entry | Tab and Shift-Tab reach the first and last Inspector fields without a pointer. Traversal reveals fields before they accept edits and cannot transfer pending focus across entities.
@@ -974,3 +976,10 @@ plans keep their Junie references as records of what was true when written.
 - `Note` and `NoteImage` now carry the note's own MIDI channel through editing, background playback, export and undo. Added notes and notes moved to another track take the destination channel; same-track assignment is a no-op.
 - Type-0 undo images must match their track's channel, and every restored channel is range-checked before any mutation. Regressions cover a non-first-channel edit, live and original undo, moving, reassignment, same-track assignment, playback and atomic refusal.
 - Gates: 144 MIDI tests, 69 no-default-feature MIDI tests, engine workspace tests and clippy, 701 guide citations, and every game's tests, clippy and wasm checks pass. Two Claude/Gemini review rounds were adjudicated with Jesse: five first-round findings accepted, one rebutted after the caller audit; the second-round scenarios were rebutted with verified code paths.
+
+
+2026-12-09 — ScriptView contact points and normals (beinsiculous/insiculous_2d#113):
+- Added `ScriptContact` (`point` and `normal` in world-space pixels), `ScriptCollision.contact`, `ScriptView::contact`, `ScriptView::contact_with`, and Rhai `view.contact(...)` bindings (returning `ScriptContact` or `()`).
+- Selected the deepest finite solid contact in `ScriptRunner::update` and oriented normals from the caller's first entity toward the second regardless of Rapier pair order; ongoing contacts, stopped events, sensors, and `early_update` return none.
+- Updated `docs/SCRIPTING.md` and `crates/engine_core/CLAUDE.md` pitfall guards, and added headless/real-physics tests in `crates/engine_core/src/scripting/tests/contacts.rs`.
+- Gates: 2,377 workspace tests (0 failed, 0 ignored), clippy, no-default-features gate, 703 guide citations, and comment-policy gate all pass. Kimi code review (`review/script-contact-113/review-1.md`) returned 1 Minor finding (F1: overflow on huge finite normals), accepted with Jesse and fixed before landing.

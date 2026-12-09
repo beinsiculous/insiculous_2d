@@ -574,5 +574,6 @@ pub fn create_rhai_engine() -> Engine {
     register_views(&mut engine);
     register_commands(&mut engine);
     super::collider_commands::register_capsule_commands(&mut engine);
+    super::contact_bindings::register_contact_bindings(&mut engine);
     engine
 }

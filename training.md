@@ -256,6 +256,11 @@ fn main() {
 
 **Files:** `game.rs`, `game/game_trait.rs`, `game_loop_manager.rs`, `GameContext` struct
 
+Lay out a screen-space HUD each frame in `Game::update` using `ctx.game_ui_bounds()`. It reports
+the scene panel in the editor and the window in a standalone game, in the current UI points. Draw a HUD’s icons and labels in
+the same UI pass, using `ctx.ui.image_region` for sheet cells. The scene camera moves world
+sprites independently of the HUD.
+
 ### ECS Pattern
 HashMap-based per-type component storage with type-safe queries:
 

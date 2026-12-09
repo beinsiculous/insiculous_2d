@@ -355,11 +355,16 @@ fn a_scale_shortcut_during_a_pan_is_refused_and_the_release_steps_it() {
 }
 
 #[derive(Default)]
-struct HudGame { seen_scale: f32, seen_window: Vec2 }
+struct HudGame {
+    seen_scale: f32,
+    seen_window: Vec2,
+    seen_bounds: Rect,
+}
 impl Game for HudGame {
     fn update(&mut self, context: &mut GameContext) {
         self.seen_scale = context.ui.pixels_per_point();
         self.seen_window = context.window_size;
+        self.seen_bounds = context.game_ui_bounds();
         context.ui.label_styled("Inner HUD", Vec2::new(400.0, 200.0), ui::Color::WHITE, 14.0);
     }
 }
@@ -389,6 +394,7 @@ fn the_inner_hud_and_bottom_right_scene_button_stay_physical_at_editor_scale() {
     }
     let clip = harness.game().editor.scene_view_bounds().unwrap();
     let physical_clip = Rect::new(clip.x * 1.5, clip.y * 1.5, clip.width * 1.5, clip.height * 1.5);
+    assert_eq!(harness.game().inner.seen_bounds, physical_clip);
     assert!(harness.ui_commands().iter().any(|command| matches!(command,
         DrawCommand::PushClipRect { bounds } if *bounds == physical_clip)));
     harness.step(STEP, &[pointer(center), InputEvent::MouseButtonPressed(MouseButton::Left)]);
@@ -396,6 +402,13 @@ fn the_inner_hud_and_bottom_right_scene_button_stay_physical_at_editor_scale() {
     harness.step(STEP, &[]);
     assert!(harness.world().read_events::<engine_core::UiButtonPressed>().iter().any(|event| event.id == "tail"));
     harness.context(|_, context| assert_eq!(context.ui.pixels_per_point(), 1.5));
+
+    harness.set_window_size(Vec2::new(1280.0, 780.0));
+    harness.step(STEP, &[]);
+    let resized = harness.game().editor.scene_view_bounds().unwrap();
+    let game_bounds = harness.game().inner.seen_bounds;
+    assert_ne!(game_bounds, physical_clip);
+    assert_eq!(game_bounds, Rect::from_pos_size(resized.position() * 1.5, resized.size() * 1.5));
 }
 
 #[test]
