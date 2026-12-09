@@ -2,6 +2,7 @@
 
 mod clips;
 mod collider;
+mod contacts;
 mod contracts;
 mod lifecycle;
 mod reload;

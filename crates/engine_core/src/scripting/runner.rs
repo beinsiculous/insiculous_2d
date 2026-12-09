@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use glam::Vec2;
 use input::{GameAction, InputHandler, InputSettings, PlayerId};
-use physics::{CollisionData, PhysicsSystem};
+use physics::{CollisionData, ContactPoint, PhysicsSystem};
 
 use common::Transform2D;
 use ecs::blackboard::Blackboard;
@@ -16,7 +16,9 @@ use ecs::{EntityId, World};
 use super::commands::{current_velocity, ScriptCommands, ScriptCommandsHandle};
 use super::registry::{ScriptBehavior, ScriptRegistry};
 use super::rhai_backend::RhaiBackend;
-use super::view::{clip_snapshot, EntityState, ScriptCollision, ScriptView, SelfView};
+use super::view::{
+    clip_snapshot, EntityState, ScriptCollision, ScriptContact, ScriptView, SelfView,
+};
 
 mod reload;
 
@@ -546,6 +548,11 @@ impl ScriptRunner {
                 name_b: world.get::<Name>(collision.event.entity_b).map(|name| name.as_str().to_string()),
                 started: collision.event.started,
                 stopped: collision.event.stopped,
+                contact: if collision.event.started {
+                    select_contact(&collision.contacts)
+                } else {
+                    None
+                },
             })
             .collect();
 
@@ -563,4 +570,25 @@ impl ScriptRunner {
         self.reloaded.clear();
         self.frames_run += 1;
     }
+}
+
+/// Choose the deepest finite contact point with a finite, non-zero normal.
+fn select_contact(contacts: &[ContactPoint]) -> Option<ScriptContact> {
+    contacts
+        .iter()
+        .filter_map(|contact| {
+            let finite = contact.point.is_finite() && contact.normal.is_finite() && contact.depth.is_finite();
+            let length_squared = contact.normal.length_squared();
+            if !finite || !length_squared.is_finite() || length_squared <= f32::EPSILON {
+                return None;
+            }
+            let normal = contact.normal / length_squared.sqrt();
+            if !normal.is_finite() || normal.length_squared() <= f32::EPSILON {
+                return None;
+            }
+            Some((contact.depth, ScriptContact { point: contact.point, normal }))
+        })
+        // Rapier reports penetration depth as signed distance (more negative = deeper).
+        .min_by(|(left_depth, _), (right_depth, _)| left_depth.total_cmp(right_depth))
+        .map(|(_, script_contact)| script_contact)
 }

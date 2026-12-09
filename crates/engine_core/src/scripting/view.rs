@@ -70,6 +70,15 @@ impl SelfView {
     }
 }
 
+/// World-space contact point and unit surface normal for a started collision.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScriptContact {
+    /// Contact point in world space (pixels).
+    pub point: Vec2,
+    /// Unit-length surface normal pointing from the first entity toward the second.
+    pub normal: Vec2,
+}
+
 /// Recorded contact/collision between two entities during a physics phase.
 #[derive(Debug, Clone)]
 pub struct ScriptCollision {
@@ -79,6 +88,10 @@ pub struct ScriptCollision {
     pub name_b: Option<String>,
     pub started: bool,
     pub stopped: bool,
+    /// Representative solid contact oriented from `entity_a` toward `entity_b`,
+    /// present only on started collisions with active contact points (absent on
+    /// sensors and stopped events).
+    pub contact: Option<ScriptContact>,
 }
 
 /// Transform and velocity for one named entity in the scene.
@@ -328,6 +341,33 @@ impl ScriptView {
         self.clip_snapshots.get(&entity)
     }
 
+    /// World-space contact point and unit normal for a collision that STARTED this
+    /// frame, with `normal` oriented from `first_name` toward `second_name`.
+    /// Returns `None` for ongoing contacts, stopped events, sensors, or absent pairs.
+    pub fn contact(&self, first_name: &str, second_name: &str) -> Option<ScriptContact> {
+        for collision in &self.collisions {
+            if !collision.started {
+                continue;
+            }
+            let Some(contact) = collision.contact else {
+                continue;
+            };
+            let (Some(name_a), Some(name_b)) = (&collision.name_a, &collision.name_b) else {
+                continue;
+            };
+            if name_a == first_name && name_b == second_name {
+                return Some(contact);
+            }
+            if name_a == second_name && name_b == first_name {
+                return Some(ScriptContact {
+                    point: contact.point,
+                    normal: -contact.normal,
+                });
+            }
+        }
+        None
+    }
+
     /// Check if an instance entity collided with a named entity.
     pub fn has_collision_with(&self, me: &SelfView, other: &str) -> bool {
         self.collisions.iter().any(|c| {
@@ -342,5 +382,29 @@ impl ScriptView {
             }
             false
         })
+    }
+
+    /// World-space contact point and unit normal for a collision between `me` and
+    /// `other_name` that STARTED this frame, with `normal` oriented from `me` toward
+    /// `other_name`. Returns `None` for ongoing contacts, stopped events, or sensors.
+    pub fn contact_with(&self, me: &SelfView, other_name: &str) -> Option<ScriptContact> {
+        for collision in &self.collisions {
+            if !collision.started {
+                continue;
+            }
+            let Some(contact) = collision.contact else {
+                continue;
+            };
+            if collision.entity_a == me.entity && collision.name_b.as_deref() == Some(other_name) {
+                return Some(contact);
+            }
+            if collision.entity_b == me.entity && collision.name_a.as_deref() == Some(other_name) {
+                return Some(ScriptContact {
+                    point: contact.point,
+                    normal: -contact.normal,
+                });
+            }
+        }
+        None
     }
 }
