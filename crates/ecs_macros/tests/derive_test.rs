@@ -1,17 +1,7 @@
 //! Integration test for the `ComponentMeta` derive macro.
 
+use ecs::ComponentMeta;
 use ecs_macros::ComponentMeta;
-
-// The ecs crate depends on ecs_macros, so the trait the macro targets is
-// restated here in the shape the macro emits for.
-pub trait ComponentMeta {
-    fn type_name() -> &'static str
-    where
-        Self: Sized;
-    fn field_names() -> &'static [&'static str]
-    where
-        Self: Sized;
-}
 
 #[derive(Debug, Clone, ComponentMeta)]
 pub struct TestComponent {

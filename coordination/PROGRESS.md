@@ -990,3 +990,7 @@ plans keep their Junie references as records of what was true when written.
 - A `Sprite` or `SpriteAnimation` written or restored by a command re-syncs the sprite's region and its Aseprite default-cell marker with a linked-sheet clip that resolves. When the selected clip no longer resolves, a deliberate region edit keeps what it wrote, any other sprite edit keeps the live region, and an animation restore falls back to the first cell. Stop Keep's final pass syncs only clips that resolve and accepts the filter change's new handle.
 - Twelve tests, in `hot_reload_sheet_undo_tests.rs` and `hot_reload_sheet_tests.rs`. Gates: 2,389 workspace tests (0 failed, 0 ignored), clippy, the no-default-features gate and 715 guide citations pass.
 - Five Codex review rounds (`review/sheet-reload-undo-236/`): eight findings accepted with Jesse on 2026-12-09 and fixed; round 5's two — a component removal undone across a reload that also dropped the selected clip — rebutted on scope with Jesse on 2026-12-14 and filed as beinsiculous/insiculous_2d#300.
+
+
+2026-12-14 — The derive crate's low-priority backlog (beinsiculous/insiculous_2d#92):
+- `ecs_macros` takes `ecs` as a development dependency, so its integration test and its doc example implement the real `ComponentMeta` instead of a restated copy. The tuple-struct and unit-struct arms of the field extraction are one arm.

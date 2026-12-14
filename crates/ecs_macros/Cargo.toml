@@ -11,3 +11,8 @@ proc-macro = true
 syn = { version = "2.0", default-features = false, features = ["derive", "parsing", "printing", "proc-macro"] }
 quote = "1.0"
 proc-macro2 = "1.0"
+
+# The trait the derive implements lives in `ecs`, which depends on this crate; a development
+# dependency back on it is the one cycle cargo allows, and lets the tests use the real trait.
+[dev-dependencies]
+ecs = { path = "../ecs" }

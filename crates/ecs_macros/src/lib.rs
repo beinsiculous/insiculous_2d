@@ -15,13 +15,8 @@ use syn::{parse_macro_input, Data, DeriveInput, Fields};
 ///
 /// # Example
 /// ```
+/// use ecs::ComponentMeta;
 /// use ecs_macros::ComponentMeta;
-/// # // The real trait lives in the `ecs` crate (`use ecs::ComponentMeta;`);
-/// # // declared locally here because `ecs_macros` cannot depend on `ecs`.
-/// # pub trait ComponentMeta {
-/// #     fn type_name() -> &'static str;
-/// #     fn field_names() -> &'static [&'static str];
-/// # }
 ///
 /// #[derive(ComponentMeta)]
 /// pub struct Health {
@@ -46,11 +41,8 @@ pub fn derive_component_meta(input: TokenStream) -> TokenStream {
                 .iter()
                 .filter_map(|f| f.ident.as_ref().map(|i| i.to_string()))
                 .collect(),
-            Fields::Unnamed(_) => {
-                // Tuple structs get no field names
-                vec![]
-            }
-            Fields::Unit => vec![],
+            // A tuple struct's fields have no names, and a unit struct has no fields.
+            Fields::Unnamed(_) | Fields::Unit => Vec::new(),
         },
         Data::Enum(_) | Data::Union(_) => {
             return syn::Error::new_spanned(
