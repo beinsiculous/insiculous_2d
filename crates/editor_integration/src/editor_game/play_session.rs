@@ -186,7 +186,7 @@ impl<G: Game> EditorGame<G> {
                     let hot_reload = &self.hot_reload;
                     unapplied = self.command_history.rebase_session_entries(world, |restored| {
                         snapshot.restore(restored);
-                        hot_reload.apply_session_clip_history(restored);
+                        hot_reload.apply_session_sheets_for_rebase(restored);
                     });
                 }
             }

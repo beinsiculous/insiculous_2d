@@ -2,11 +2,15 @@
 
 use std::any::Any;
 
+use ecs::sprite_components::Sprite;
 use ecs::{EntityId, World};
 
 use crate::stored_component::{ComponentKind, ComponentRef, StoredComponent};
 
-use super::{entity_is_alive, patch_changed_leaves, script_references_resolve, EditorCommand, Rebase};
+use super::{
+    entity_is_alive, patch_changed_leaves, script_references_resolve, sync_active_sheet_sprite_uv,
+    EditorCommand, Rebase, SheetReloadPatch, UnresolvedClipPolicy,
+};
 
 // ---------------------------------------------------------------------------
 // AddComponentCommand
@@ -46,6 +50,7 @@ impl EditorCommand for AddComponentCommand {
         if let Some(ref stored) = self.captured {
             // Redo — restore the captured value.
             stored.apply_to(world, self.entity);
+            sync_for_stored_component(world, self.entity, stored, UnresolvedClipPolicy::KeepWritten);
         } else {
             // First execute — add default.
             self.target.add_default(world, self.entity);
@@ -75,6 +80,12 @@ impl EditorCommand for AddComponentCommand {
 
     fn display_name(&self) -> &str {
         &self.display
+    }
+
+    fn patch_sheet_reload(&mut self, patch: &SheetReloadPatch<'_>) {
+        if let Some(captured) = &mut self.captured {
+            patch.patch_stored_component(captured);
+        }
     }
 
     fn as_any(&self) -> &dyn Any { self }
@@ -139,6 +150,9 @@ impl EditorCommand for RemoveComponentCommand {
         if let Some(ref stored) = self.cascade_stored {
             stored.apply_to(world, self.entity);
         }
+        if let Some(ref stored) = self.stored {
+            sync_for_stored_component(world, self.entity, stored, UnresolvedClipPolicy::KeepWritten);
+        }
     }
 
     fn rebase_onto(&mut self, world: &mut World) -> Rebase {
@@ -150,6 +164,15 @@ impl EditorCommand for RemoveComponentCommand {
 
     fn display_name(&self) -> &str {
         &self.display
+    }
+
+    fn patch_sheet_reload(&mut self, patch: &SheetReloadPatch<'_>) {
+        if let Some(stored) = &mut self.stored {
+            patch.patch_stored_component(stored);
+        }
+        if let Some(cascade_stored) = &mut self.cascade_stored {
+            patch.patch_stored_component(cascade_stored);
+        }
     }
 
     fn as_any(&self) -> &dyn Any { self }
@@ -180,15 +203,34 @@ impl SetComponentValueCommand {
         let name = format!("Set {} (API)", new.type_name());
         Self { entity, old, new, name }
     }
+
+    fn sprite_unresolved_policy(&self, world: &World) -> UnresolvedClipPolicy {
+        if let (StoredComponent::Sprite(old_sprite), StoredComponent::Sprite(new_sprite)) =
+            (&self.old, &self.new)
+        {
+            if old_sprite.tex_region == new_sprite.tex_region {
+                return world
+                    .get::<Sprite>(self.entity)
+                    .map_or(UnresolvedClipPolicy::KeepWritten, |sprite| {
+                        UnresolvedClipPolicy::PreserveLive(sprite.tex_region)
+                    });
+            }
+        }
+        UnresolvedClipPolicy::KeepWritten
+    }
 }
 
 impl EditorCommand for SetComponentValueCommand {
     fn execute(&mut self, world: &mut World) {
+        let sprite_policy = self.sprite_unresolved_policy(world);
         self.new.apply_to(world, self.entity);
+        sync_for_stored_component(world, self.entity, &self.new, sprite_policy);
     }
 
     fn undo(&mut self, world: &mut World) {
+        let sprite_policy = self.sprite_unresolved_policy(world);
         self.old.apply_to(world, self.entity);
+        sync_for_stored_component(world, self.entity, &self.old, sprite_policy);
     }
 
     fn rebase_onto(&mut self, world: &mut World) -> Rebase {
@@ -222,6 +264,11 @@ impl EditorCommand for SetComponentValueCommand {
         &self.name
     }
 
+    fn patch_sheet_reload(&mut self, patch: &SheetReloadPatch<'_>) {
+        patch.patch_stored_component(&mut self.old);
+        patch.patch_stored_component(&mut self.new);
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -231,6 +278,24 @@ impl EditorCommand for SetComponentValueCommand {
     }
 }
 
+
+/// Sync active animation UV when restoring or writing a `Sprite` or `SpriteAnimation`.
+fn sync_for_stored_component(
+    world: &mut World,
+    entity: EntityId,
+    stored: &StoredComponent,
+    sprite_policy: UnresolvedClipPolicy,
+) {
+    match stored {
+        StoredComponent::Sprite(_) => sync_active_sheet_sprite_uv(world, entity, sprite_policy),
+        StoredComponent::SpriteAnimation(_) => sync_active_sheet_sprite_uv(
+            world,
+            entity,
+            UnresolvedClipPolicy::FallbackToFirstCell,
+        ),
+        _ => {}
+    }
+}
 
 /// [`script_references_resolve`] for a stored (type-erased) component.
 fn stored_script_references_resolve(stored: &StoredComponent, world: &World) -> bool {

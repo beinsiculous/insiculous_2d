@@ -4,12 +4,15 @@ use std::any::Any;
 
 use ecs::behavior::{Behavior, EntityTag};
 use ecs::component_registry::ComponentMeta;
-use ecs::sprite_components::{Name, Sprite};
+use ecs::sprite_components::{Name, Sprite, SpriteAnimation};
 use ecs::ui_components::{UiButton, UiLabel, UiPanel};
 use ecs::{EntityId, World};
 use physics::components::{Collider, RigidBody};
 
-use super::{patch_changed_leaves, script_references_resolve, EditorCommand, Rebase};
+use super::{
+    patch_changed_leaves, script_references_resolve, sync_active_sheet_sprite_uv, EditorCommand,
+    Rebase, SheetReloadPatch, UnresolvedClipPolicy,
+};
 
 // ---------------------------------------------------------------------------
 // SetComponentCommand (inspector property edits & gizmo drags)
@@ -37,18 +40,56 @@ impl<T: ecs::Component + ComponentMeta + Clone + Send + serde::Serialize + serde
             display: format!("Set {}", <T as ComponentMeta>::type_name()),
         }
     }
+
+    fn sprite_unresolved_policy(&self, world: &World) -> UnresolvedClipPolicy {
+        let (Some(old_sprite), Some(new_sprite)) = (
+            (&self.old as &dyn Any).downcast_ref::<Sprite>(),
+            (&self.new as &dyn Any).downcast_ref::<Sprite>(),
+        ) else {
+            return UnresolvedClipPolicy::KeepWritten;
+        };
+        if old_sprite.tex_region == new_sprite.tex_region {
+            world
+                .get::<Sprite>(self.entity)
+                .map_or(UnresolvedClipPolicy::KeepWritten, |sprite| {
+                    UnresolvedClipPolicy::PreserveLive(sprite.tex_region)
+                })
+        } else {
+            UnresolvedClipPolicy::KeepWritten
+        }
+    }
 }
 
 impl<T: ecs::Component + ComponentMeta + Clone + Send + serde::Serialize + serde::de::DeserializeOwned + 'static> EditorCommand for SetComponentCommand<T> {
     fn execute(&mut self, world: &mut World) {
+        let sprite_policy = self.sprite_unresolved_policy(world);
         if let Some(component) = world.get_mut::<T>(self.entity) {
             *component = self.new.clone();
+        }
+        if std::any::TypeId::of::<T>() == std::any::TypeId::of::<Sprite>() {
+            sync_active_sheet_sprite_uv(world, self.entity, sprite_policy);
+        } else if std::any::TypeId::of::<T>() == std::any::TypeId::of::<SpriteAnimation>() {
+            sync_active_sheet_sprite_uv(
+                world,
+                self.entity,
+                UnresolvedClipPolicy::FallbackToFirstCell,
+            );
         }
     }
 
     fn undo(&mut self, world: &mut World) {
+        let sprite_policy = self.sprite_unresolved_policy(world);
         if let Some(component) = world.get_mut::<T>(self.entity) {
             *component = self.old.clone();
+        }
+        if std::any::TypeId::of::<T>() == std::any::TypeId::of::<Sprite>() {
+            sync_active_sheet_sprite_uv(world, self.entity, sprite_policy);
+        } else if std::any::TypeId::of::<T>() == std::any::TypeId::of::<SpriteAnimation>() {
+            sync_active_sheet_sprite_uv(
+                world,
+                self.entity,
+                UnresolvedClipPolicy::FallbackToFirstCell,
+            );
         }
     }
 
@@ -80,6 +121,30 @@ impl<T: ecs::Component + ComponentMeta + Clone + Send + serde::Serialize + serde
         self.old = authored;
         self.new = rebased;
         Rebase::Apply
+    }
+
+    fn patch_sheet_reload(&mut self, patch: &SheetReloadPatch<'_>) {
+        if (&self.old as &dyn Any).is::<Sprite>() {
+            if let Some(old_sprite) = (&mut self.old as &mut dyn Any).downcast_mut::<Sprite>() {
+                patch.patch_sprite(old_sprite, false, None);
+            }
+            if let Some(new_sprite) = (&mut self.new as &mut dyn Any).downcast_mut::<Sprite>() {
+                patch.patch_sprite(new_sprite, false, None);
+            }
+            return;
+        }
+        if (&self.old as &dyn Any).is::<SpriteAnimation>() {
+            if let Some(old_animation) =
+                (&mut self.old as &mut dyn Any).downcast_mut::<SpriteAnimation>()
+            {
+                patch.patch_animation(old_animation);
+            }
+            if let Some(new_animation) =
+                (&mut self.new as &mut dyn Any).downcast_mut::<SpriteAnimation>()
+            {
+                patch.patch_animation(new_animation);
+            }
+        }
     }
 
     fn try_merge(&mut self, other: &dyn EditorCommand) -> bool {

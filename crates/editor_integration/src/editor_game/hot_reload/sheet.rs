@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use common::SheetGrid;
 use ecs::{Sprite, SpriteAnimation, World};
+use editor::commands::SheetReloadPatch;
 use editor::console::Severity;
 use engine_core::assets::{AssetManager, TextureReload};
 use engine_core::{Game, SheetData};
@@ -20,101 +21,70 @@ pub(super) struct ReloadedSheet {
 }
 
 impl ReloadedSheet {
-    fn apply_animation_data(&self, animation: &mut SpriteAnimation) {
-        animation.grid = self.sheet.grid;
-        animation.clips.clone_from(&self.sheet.clips);
+    fn handle_ids(&self) -> Vec<u32> {
+        self.handles.iter().map(|handle| handle.id).collect()
+    }
+
+    fn as_patch<'a>(&'a self, path: &'a str, handle_ids: &'a [u32]) -> SheetReloadPatch<'a> {
+        SheetReloadPatch {
+            path,
+            handles: handle_ids,
+            filter_change: self.filter_change.map(|(old_handle, new_handle)| (old_handle.id, new_handle.id)),
+            grid: self.sheet.grid,
+            previous_grid: self.previous_grid,
+            cell_count: self.cell_count,
+            clips: &self.sheet.clips,
+        }
     }
 }
 
-fn apply_sheet(world: &mut World, path: &str, update: &ReloadedSheet, apply_clips: bool) -> Vec<String> {
+fn apply_sheet(world: &mut World, path: &str, update: &ReloadedSheet) -> Vec<String> {
     let mut messages = Vec::new();
+    let handle_ids = update.handle_ids();
+    let patch = update.as_patch(path, &handle_ids);
     for entity in world.entities() {
-        let animation = world.get_mut::<SpriteAnimation>(entity)
-            .filter(|animation| animation.sheet.as_deref() == Some(path));
-        let has_clip = animation.as_ref().is_some_and(|animation| animation.current_clip.is_some());
-        let animation_region = animation.filter(|_| apply_clips)
-            .and_then(|animation| {
-                update.apply_animation_data(animation);
-                if let Some(message) = reconcile_clip(animation) {
-                    messages.push(message);
-                }
-                animation.current_uv().or_else(|| animation.current_clip.as_ref().map(|_| update.sheet.grid.uv_rect(0)))
-            });
+        if let Some(animation) = world.get_mut::<SpriteAnimation>(entity) {
+            if let Some(message) = patch.patch_animation(animation) {
+                messages.push(message);
+            }
+        }
+        let (has_clip, region) = patch.animation_state_for(world, entity);
         let Some(sprite) = world.get_mut::<Sprite>(entity) else { continue };
-        if !update.handles.iter().any(|handle| handle.id == sprite.texture_handle) {
-            continue;
-        }
-        if let Some((old_handle, new_handle)) = update.filter_change {
-            if sprite.texture_handle == old_handle.id {
-                sprite.texture_handle = new_handle.id;
-            }
-        }
-        if let Some(region) = animation_region {
-            if sprite.master_first_cell.is_some() {
-                sprite.master_first_cell = Some(update.sheet.grid.uv_rect(0));
-            }
-            sprite.tex_region = region;
-            continue;
-        }
-        if has_clip {
-            continue;
-        }
-        if sprite.master_first_cell == Some(sprite.tex_region) {
-            sprite.use_master_first_cell(update.sheet.grid.uv_rect(0));
-        } else if let Some(index) = update.previous_grid.and_then(|grid| cell_at_region(grid, sprite.tex_region)) {
-            sprite.tex_region = if index < update.cell_count {
-                update.sheet.grid.uv_rect(index)
-            } else {
-                messages.push(format!("cell {index} disappeared; the sprite now shows the first cell"));
-                update.sheet.grid.uv_rect(0)
-            };
+        if let Some(message) = patch.patch_sprite(sprite, has_clip, region) {
+            messages.push(message);
         }
     }
     messages
 }
 
-fn cell_at_region(grid: SheetGrid, region: [f32; 4]) -> Option<u32> {
-    let size = grid.cell_uv_size();
-    let column = (region[0] / size.x).round() as u32;
-    let row = (region[1] / size.y).round() as u32;
-    if column >= grid.cols || row >= grid.rows {
-        return None;
+fn sync_sprite_regions(world: &mut World, path: &str, update: &ReloadedSheet) {
+    let mut handle_ids = update.handle_ids();
+    if let Some((_, new_handle)) = update.filter_change {
+        if !handle_ids.contains(&new_handle.id) {
+            handle_ids.push(new_handle.id);
+        }
     }
-    let index = row.checked_mul(grid.cols)?.checked_add(column)?;
-    (grid.uv_rect(index) == region).then_some(index)
-}
-
-fn reconcile_clip(animation: &mut SpriteAnimation) -> Option<String> {
-    let clip_name = animation.current_clip.as_deref()?;
-    let last_frame = animation.clips.iter()
-        .find(|(name, _)| name == clip_name)
-        .and_then(|(_, clip)| clip.frame_indices.len().checked_sub(1));
-    let Some(last_frame) = last_frame else {
-        animation.playing = false;
-        animation.finished = false;
-        animation.current_frame = 0;
-        animation.time_accumulator = 0.0;
-        return Some(format!("clip '{clip_name}' is no longer in the sheet; the sprite shows the first cell"));
-    };
-    if animation.current_frame <= last_frame {
-        return None;
+    let patch = update.as_patch(path, &handle_ids);
+    for entity in world.entities() {
+        let Some(region) = world
+            .get::<SpriteAnimation>(entity)
+            .filter(|animation| animation.sheet.as_deref() == Some(path))
+            .and_then(SpriteAnimation::current_uv)
+        else {
+            continue;
+        };
+        if let Some(sprite) = world.get_mut::<Sprite>(entity) {
+            patch.patch_sprite(sprite, true, Some(region));
+        }
     }
-    let was = animation.current_frame;
-    animation.current_frame = last_frame;
-    animation.time_accumulator = 0.0;
-    Some(format!("clip '{clip_name}' now has {} frame(s); its frame {was} clamped to {last_frame}", last_frame + 1))
 }
 
 impl HotReload {
-    /// Reconcile the snapshot's original animations before paused edits choose new clips.
-    pub(in crate::editor_game) fn apply_session_clip_history(&self, world: &mut World) {
+    /// Replay session sheet reloads onto the restored snapshot before paused edits rebase.
+    pub(in crate::editor_game) fn apply_session_sheets_for_rebase(&self, world: &mut World) {
         for (path, sheet) in &self.session_sheets {
-            for entity in world.entities() {
-                let Some(animation) = world.get_mut::<SpriteAnimation>(entity) else { continue };
-                if animation.sheet.as_deref() == Some(path) {
-                    sheet.apply_animation_data(animation);
-                    reconcile_clip(animation);
-                }
+            for message in apply_sheet(world, path, sheet) {
+                log::warn!("{path}: {message}");
             }
         }
     }
@@ -151,8 +121,19 @@ impl<G: Game> EditorGame<G> {
 
         if let (Some(sheet), Some(cell_count)) = (sheet, cell_count) {
             let update = ReloadedSheet { previous_grid, handles, sheet, cell_count, filter_change: sheet_filter_change };
-            for message in apply_sheet(world, path, &update, true) {
+            for message in apply_sheet(world, path, &update) {
                 self.report(Severity::Info, format!("{path}: {message}"), None);
+            }
+            let handle_ids = update.handle_ids();
+            let patch = update.as_patch(path, &handle_ids);
+            self.command_history.patch_sheet_reload(&patch);
+            if let Some(batch) = &mut self.api.batch {
+                for command in &mut batch.commands {
+                    command.patch_sheet_reload(&patch);
+                }
+            }
+            for tree in &mut self.clipboard {
+                editor::patch_clipboard_tree(tree, &patch);
             }
             if self.editor.in_play_session() {
                 self.hot_reload.session_sheets.push((path.to_string(), update));
@@ -164,14 +145,19 @@ impl<G: Game> EditorGame<G> {
     /// Replay successful sheet changes onto the world restored when Play stops.
     pub(in crate::editor_game) fn reapply_session_sheets(&mut self, world: &mut World, kept_edits: bool) {
         let updates = std::mem::take(&mut self.hot_reload.session_sheets);
+        if !kept_edits {
+            for (path, sheet) in &updates {
+                for message in apply_sheet(world, path, sheet) {
+                    log::warn!("{path}: {message}");
+                }
+            }
+            return;
+        }
         let latest: HashMap<_, _> = updates.iter().enumerate()
             .map(|(index, (path, _))| (path.as_str(), index)).collect();
         for (index, (path, sheet)) in updates.iter().enumerate() {
-            // Earlier updates still migrate cells and sampler handles. A paused edit
-            // chose its clip against the current sheet and only sees that clip list.
-            let apply_clips = !kept_edits || latest.get(path.as_str()) == Some(&index);
-            for message in apply_sheet(world, path, sheet, apply_clips) {
-                log::warn!("{path}: {message}");
+            if latest.get(path.as_str()) == Some(&index) {
+                sync_sprite_regions(world, path, sheet);
             }
         }
     }

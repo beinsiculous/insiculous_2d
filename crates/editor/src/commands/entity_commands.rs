@@ -6,7 +6,7 @@ use ecs::{EntityId, World, WorldHierarchyExt};
 
 use crate::stored_component::{capture_all_components, restore_components, StoredComponent};
 
-use super::{entity_is_alive, EditorCommand, Rebase};
+use super::{entity_is_alive, EditorCommand, Rebase, SheetReloadPatch};
 
 // ---------------------------------------------------------------------------
 // CreateEntityCommand
@@ -83,6 +83,11 @@ impl EditorCommand for CreateEntityCommand {
 
     fn display_name(&self) -> &str {
         "Create Entity"
+    }
+
+    fn patch_sheet_reload(&mut self, patch: &SheetReloadPatch<'_>) {
+        patch.patch_stored_components(&mut self.components);
+        patch.patch_stored_components(&mut self.creation_components);
     }
 
     fn as_any(&self) -> &dyn Any { self }
@@ -166,6 +171,10 @@ impl EditorCommand for DeleteEntityCommand {
         "Delete Entity"
     }
 
+    fn patch_sheet_reload(&mut self, patch: &SheetReloadPatch<'_>) {
+        patch.patch_stored_components(&mut self.components);
+    }
+
     fn as_any(&self) -> &dyn Any { self }
     fn as_any_mut(&mut self) -> &mut dyn Any { self }
 }
@@ -246,6 +255,12 @@ impl EditorCommand for MacroCommand {
 
     fn display_name(&self) -> &str {
         &self.name
+    }
+
+    fn patch_sheet_reload(&mut self, patch: &SheetReloadPatch<'_>) {
+        for command in &mut self.commands {
+            command.patch_sheet_reload(patch);
+        }
     }
 
     fn as_any(&self) -> &dyn Any { self }

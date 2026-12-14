@@ -11,6 +11,7 @@ mod component_commands;
 mod entity_commands;
 mod rebase;
 mod set_commands;
+mod sheet_reload;
 mod sprite_animation;
 
 pub use component_commands::{
@@ -18,6 +19,8 @@ pub use component_commands::{
 };
 pub use entity_commands::{CreateEntityCommand, DeleteEntityCommand, MacroCommand};
 pub use rebase::Rebase;
+pub use sheet_reload::SheetReloadPatch;
+pub(crate) use sheet_reload::{sync_active_sheet_sprite_uv, UnresolvedClipPolicy};
 pub(crate) use sprite_animation::{frame_outside_grid, SetSpriteAnimationCommand};
 pub(crate) use rebase::{entity_is_alive, patch_changed_leaves, script_references_resolve};
 pub use set_commands::{
@@ -68,6 +71,9 @@ pub trait EditorCommand: Send {
     fn rebase_onto(&mut self, _world: &mut World) -> Rebase {
         Rebase::Apply
     }
+
+    /// Update stored sprite and animation snapshots after a sprite sheet reloads on disk.
+    fn patch_sheet_reload(&mut self, _patch: &SheetReloadPatch<'_>) {}
 
     /// Downcast to `&dyn Any` for type-based merging.
     fn as_any(&self) -> &dyn Any;
@@ -513,6 +519,14 @@ impl CommandHistory {
             }
         }
         dropped
+    }
+
+    /// Update stored sprite and animation snapshots across both undo and redo stacks
+    /// after a sprite sheet reloads on disk, without altering dirty state.
+    pub fn patch_sheet_reload(&mut self, patch: &SheetReloadPatch<'_>) {
+        for entry in self.undo_stack.iter_mut().chain(self.redo_stack.iter_mut()) {
+            entry.cmd.patch_sheet_reload(patch);
+        }
     }
 
     fn enforce_limit(&mut self) {
