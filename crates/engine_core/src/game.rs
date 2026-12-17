@@ -411,6 +411,7 @@ impl<G: Game> GameRunner<G> {
 
         // Update game loop timing
         let delta_time = self.game_loop_manager.update();
+        let wall_delta_seconds = self.game_loop_manager.raw_delta_time();
         let window_size = self.window_size();
 
         // Check if managers are available (audio is optional)
@@ -419,7 +420,12 @@ impl<G: Game> GameRunner<G> {
             return;
         }
 
-        let ui_commands = self.step_frame(delta_time, window_size);
+        let ui_commands = self.step_frame_with_wall_delta(
+            delta_time,
+            wall_delta_seconds,
+            window_size,
+            common::clock::Instant::now(),
+        );
         #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
         if let Some(bookmarks) = &mut self.harness.bookmarks {
             bookmarks.finish(self.scene.world.entity_count(), self.time_scale);
@@ -431,19 +437,27 @@ impl<G: Game> GameRunner<G> {
         }
     }
 
-    /// The frame between the window's timing and its render: everything
-    /// `update_and_render` does that needs no window and no GPU. The headless
-    /// harness calls it as its whole frame. The UI draw commands are returned,
-    /// not stored: a runner field would borrow against `render_frame`.
-    pub(crate) fn step_frame(&mut self, delta_time: f32, window_size: Vec2) -> Vec<DrawCommand> {
-        self.step_frame_at(delta_time, window_size, common::clock::Instant::now())
-    }
-
-    /// [`step_frame`](Self::step_frame) with an explicit audio clock instant `now`,
-    /// allowing deterministic headless tests to advance the virtual song clock without sleeping.
+    /// The frame between the window's timing and its render with an explicit
+    /// audio clock instant `now`, allowing deterministic headless tests to
+    /// advance the virtual song clock without sleeping.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn step_frame_at(
         &mut self,
         delta_time: f32,
+        window_size: Vec2,
+        now: common::clock::Instant,
+    ) -> Vec<DrawCommand> {
+        self.step_frame_with_wall_delta(delta_time, delta_time, window_size, now)
+    }
+
+    /// The frame between the window's timing and its render: everything
+    /// `update_and_render` does that needs no window and no GPU. The UI draw
+    /// commands are returned, not stored: a runner field would borrow against
+    /// `render_frame`.
+    fn step_frame_with_wall_delta(
+        &mut self,
+        delta_time: f32,
+        wall_delta_seconds: f32,
         window_size: Vec2,
         now: common::clock::Instant,
     ) -> Vec<DrawCommand> {
@@ -460,6 +474,8 @@ impl<G: Game> GameRunner<G> {
         // then process everything FIRST so UI and game logic see fresh state
         // with identical frame semantics across devices.
         self.gamepad_backend.pump(&mut self.input);
+        #[cfg(target_arch = "wasm32")]
+        crate::web::remote_input::drain_remote_input(&mut self.input);
         #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
         if let Some(bookmarks) = &mut self.harness.bookmarks {
             bookmarks.begin(
@@ -467,6 +483,7 @@ impl<G: Game> GameRunner<G> {
             );
         }
         self.input.process_queued_events();
+        self.input.advance_remote_timeouts(wall_delta_seconds);
 
         self.audio_manager.update_at(now);
 

@@ -17,6 +17,7 @@ pub const MAX_DELTA_TIME: f32 = 0.1;
 pub struct GameLoopManager {
     last_frame_time: Instant,
     delta_time: f32,
+    raw_delta_time: f32,
     frame_count: u64,
     total_time: f32,
     /// Minimum duration of a frame, derived from the target FPS.
@@ -31,6 +32,7 @@ impl GameLoopManager {
         Self {
             last_frame_time: now,
             delta_time: 0.0,
+            raw_delta_time: 0.0,
             frame_count: 0,
             total_time: 0.0,
             min_frame_time: None,
@@ -74,16 +76,26 @@ impl GameLoopManager {
     /// don't propagate huge timesteps into game logic.
     pub fn update(&mut self) -> f32 {
         let now = Instant::now();
-        self.delta_time = (now - self.last_frame_time).as_secs_f32().min(MAX_DELTA_TIME);
+        self.raw_delta_time = (now - self.last_frame_time).as_secs_f32();
+        self.delta_time = self.raw_delta_time.min(MAX_DELTA_TIME);
         self.last_frame_time = now;
         self.frame_count += 1;
         self.total_time += self.delta_time;
         self.delta_time
     }
 
-    /// Get the current delta time
+    /// Get the current delta time (clamped to [`MAX_DELTA_TIME`])
     pub fn delta_time(&self) -> f32 {
         self.delta_time
+    }
+
+    /// Unclamped wall-clock elapsed seconds for the current frame.
+    ///
+    /// Used by network liveness timers (such as remote controller timeouts) so
+    /// a long tab freeze or OS sleep expires stale seats on the first frame back
+    /// while simulation time stays clamped to [`MAX_DELTA_TIME`].
+    pub fn raw_delta_time(&self) -> f32 {
+        self.raw_delta_time
     }
 
     /// Get the total elapsed time
@@ -100,6 +112,7 @@ impl GameLoopManager {
     pub fn reset(&mut self) {
         self.last_frame_time = Instant::now();
         self.delta_time = 0.0;
+        self.raw_delta_time = 0.0;
         self.frame_count = 0;
         self.total_time = 0.0;
     }
@@ -128,16 +141,23 @@ mod tests {
         assert_eq!(manager.frame_count(), 1);
 
         // ... a stall longer than the clamp window is capped, so physics
-        // never integrates a multi-second step after a window drag ...
+        // never integrates a multi-second step after a window drag, while
+        // raw_delta_time preserves the real wall-clock gap for liveness timers ...
         sleep(Duration::from_millis(120));
         let stalled = manager.update();
         assert!(stalled <= MAX_DELTA_TIME, "delta {stalled} exceeds clamp {MAX_DELTA_TIME}");
+        assert!(
+            manager.raw_delta_time() >= 0.11,
+            "raw delta {} should reflect the unclamped stall",
+            manager.raw_delta_time()
+        );
         assert_eq!(manager.frame_count(), 2);
         assert_eq!(manager.total_time(), first + stalled, "total is the sum of the clamped deltas");
 
         // ... and a reset starts the count over.
         manager.reset();
         assert_eq!(manager.delta_time(), 0.0);
+        assert_eq!(manager.raw_delta_time(), 0.0);
         assert_eq!(manager.total_time(), 0.0);
         assert_eq!(manager.frame_count(), 0);
     }

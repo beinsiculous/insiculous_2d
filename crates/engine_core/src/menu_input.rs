@@ -19,7 +19,10 @@
 //! # }
 //! ```
 
-use input::{AxisDirection, GamepadAxis, GamepadButton, GamepadState, InputHandler, AXIS_ACTIVATION_THRESHOLD};
+use input::{
+    AxisDirection, GameAction, GamepadAxis, GamepadButton, GamepadState, InputHandler,
+    AXIS_ACTIVATION_THRESHOLD,
+};
 use winit::keyboard::KeyCode;
 
 /// One frame's worth of menu signals, read once per screen update.
@@ -37,7 +40,7 @@ pub struct MenuInput {
 
 impl MenuInput {
     /// Read this frame's menu signals from the input handler (keyboard plus
-    /// every connected gamepad).
+    /// every connected gamepad and remote party-room controller).
     pub fn read(input: &InputHandler) -> Self {
         let mut menu = Self {
             up: input.is_key_just_pressed(KeyCode::ArrowUp)
@@ -55,6 +58,18 @@ impl MenuInput {
             menu.confirm |= pad.is_button_just_pressed(GamepadButton::A)
                 || pad.is_button_just_pressed(GamepadButton::Start);
             menu.back |= pad.is_button_just_pressed(GamepadButton::B);
+        }
+        for (_, remote_state) in input.remote_players().iter() {
+            menu.up |= remote_state.is_action_just_activated(GameAction::MoveUp)
+                || remote_state
+                    .move_y_just_activated(AxisDirection::Positive, AXIS_ACTIVATION_THRESHOLD);
+            menu.down |= remote_state.is_action_just_activated(GameAction::MoveDown)
+                || remote_state
+                    .move_y_just_activated(AxisDirection::Negative, AXIS_ACTIVATION_THRESHOLD);
+            menu.confirm |= remote_state.is_action_just_activated(GameAction::Action1)
+                || remote_state.is_action_just_activated(GameAction::Menu);
+            menu.back |= remote_state.is_action_just_activated(GameAction::Action2)
+                || remote_state.is_action_just_activated(GameAction::Cancel);
         }
         menu
     }

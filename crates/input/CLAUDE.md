@@ -35,7 +35,7 @@ player-aware settings layer (the universal mapping games consume).
 
 ## Frame Lifecycle
 1. `handle_window_event()` queues events (engine does this automatically)
-2. `process_queued_events()` at start of frame
+2. `process_queued_events()` at start of frame, followed by `advance_remote_timeouts(wall_delta_seconds)` to expire silent remote seats
 3. Game logic reads state
 4. `end_frame()` clears one-shot flags + mouse movement/wheel deltas
 
@@ -70,6 +70,7 @@ player-aware settings layer (the universal mapping games consume).
 | `InputMapping::new()` is empty with no implicit bindings, requiring explicit binding configuration | `tests/input_mapping.rs test_new_mapping_binds_nothing_implicitly` |
 | Scroll pixel deltas must be normalized to notches (`PixelDelta` ÷ 100) | `tests/mouse.rs test_wheel_notches_and_trackpad_pixels_accumulate_as_notches_and_clear_each_frame` |
 | `CursorLeft` records an absent cursor until `CursorEntered` or a move; its last position must not keep hovering | `tests/mouse.rs test_cursor_entry_and_exit_are_processed_at_the_window_boundary` |
+| Host window `FocusLost` must clear local devices without dropping connected remote controllers, and silent remote seats must auto-release on timeout | `tests/remote_input.rs test_host_focus_loss_clears_local_devices_but_preserves_remote_controllers` |
 
 ## Testing
 - `cargo test -p input` — 0 failed, 0 ignored

@@ -12,6 +12,7 @@ mod keyboard;
 mod mouse;
 mod pad_layout;
 mod player;
+mod remote;
 
 pub mod prelude;
 
@@ -24,3 +25,4 @@ pub use keyboard::*;
 pub use mouse::*;
 pub use pad_layout::*;
 pub use player::*;
+pub use remote::*;
