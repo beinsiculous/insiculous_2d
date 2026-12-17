@@ -97,17 +97,14 @@ impl Harness {
         } else {
             let visible = ((field.y - 112.0) / STEP).max(0.0) as usize;
             if self.layout.width != available {
-                self.layout.lines = wrap(
-                    ui,
-                    &self
-                        .chat
-                        .transcript
-                        .iter()
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join("\n\n"),
-                    available,
-                );
+                let mut text = self.chat.transcript.iter().cloned().collect::<Vec<_>>().join("\n\n");
+                if let Some(bookmarks) = &self.bookmarks {
+                    if !text.is_empty() {
+                        text.push_str("\n\n");
+                    }
+                    text.push_str(bookmarks.summary());
+                }
+                self.layout.lines = wrap(ui, &text, available);
                 self.layout.width = available;
             }
             let lines = &self.layout.lines;

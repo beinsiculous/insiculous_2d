@@ -93,3 +93,53 @@ The timeout is 120 seconds. On POSIX the bridge stops the launcher's process
 group on timeout or panel process exit. Windows uses `taskkill /T` to stop
 the provider tree. The bridge
 does not stream partial answers or execute editor actions.
+
+## Pin recent gameplay
+
+Enable recording separately in a native debug build. It runs locally without
+Python or a provider account.
+
+```sh
+INSICULOUS_BOOKMARKS=1 cargo run --features harness --example hello_world
+```
+
+Press **F12** during play to pin the last 300 completed frames (about five
+seconds at 60 fps). Play continues. Press **F8** to compare A and B in the
+panel, removing any attachment preview first. Page Up and Page Down scroll.
+A third pin replaces the oldest. Compare frame ranges, simulated duration,
+peak simulation delta, entity counts and input totals. The engine clamps
+simulation delta, so the peak can understate a wall-clock stall.
+
+Remove any pending or visible attachment preview to use these panel controls.
+
+- **F11** saves the available pins under `target/gameplay/` in the original
+  working directory. The engine checkout ignores this folder. Export is
+  synchronous and uses a new file for each save. Non-finite values such as
+  NaN cause an explicit error before any file is written.
+- **F6** in the panel clears both pins and rolling history. Recording resumes
+  immediately. Existing files remain. F9 only resets chat.
+
+The recorder sees gameplay events after chat capture, including physical
+keys, pointer coordinates, gamepad input and focus loss. Keys typed in game
+or editor fields can reveal text. Keep exports private. They are never
+attached to chat automatically, but the CLI can read files in its workspace.
+Each frame includes window size, simulation delta, post-step time scale and
+entity count. At most 64 events per frame are saved. Excess events still
+reach the game and appear in the lost count.
+
+For a trusted local fixture enable both `engine_core/harness` and
+`engine_core/test-support` in a native debug test. With a configured
+`GameHarness`, call `game.replay_bookmark(&bytes, 0)?` for A or use index 1
+for B. It rejects lost input before advancing and returns the frame count
+on success. It drives the same frame and key callbacks as a headless step,
+including repeat flags, with the virtual audio clock advanced by each delta from the last harness step.
+Use a matching starting state, including held controls, bindings, RNG,
+startup cards and prior game state. A rolling window cannot reconstruct
+those or recover the exact ordering of resizes between frames.
+
+On Iroh, a debug run of `cargo test -p engine_core --features harness
+measure_full_window_cost -- --nocapture` averaged 553 ns per capture over
+10,000 warmed frames with 64 mouse moves each, and 162 microseconds per pin
+over 100 pins. Frame and event buffers held 771,264 bytes with both pins
+full. This measures recorder work, excluding allocator overhead, rendering,
+file export and the game's own update.

@@ -51,7 +51,7 @@ const SCROLL_PIXELS_PER_NOTCH: f32 = 100.0;
 /// Uses winit's `KeyCode` and `MouseButton` directly, by decision: no
 /// conversion layer. If another windowing backend ever arrives, the mapping
 /// goes at the boundary in [`InputHandler::handle_window_event`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum InputEvent {
     /// Keyboard key pressed
     KeyPressed(winit::keyboard::KeyCode),
@@ -240,6 +240,11 @@ impl InputHandler {
         while let Some(event) = self.event_queue.pop_front() {
             self.process_event(event);
         }
+    }
+
+    /// Borrow the pending frame in dispatch order without consuming gameplay input.
+    pub fn queued_events(&self) -> impl ExactSizeIterator<Item = &InputEvent> {
+        self.event_queue.iter()
     }
 
     /// Process a single input event

@@ -420,6 +420,10 @@ impl<G: Game> GameRunner<G> {
         }
 
         let ui_commands = self.step_frame(delta_time, window_size);
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        if let Some(bookmarks) = &mut self.harness.bookmarks {
+            bookmarks.finish(self.scene.world.entity_count(), self.time_scale);
+        }
 
         // Render frame if ready
         if self.render_manager.is_initialized() {
@@ -456,6 +460,12 @@ impl<G: Game> GameRunner<G> {
         // then process everything FIRST so UI and game logic see fresh state
         // with identical frame semantics across devices.
         self.gamepad_backend.pump(&mut self.input);
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        if let Some(bookmarks) = &mut self.harness.bookmarks {
+            bookmarks.begin(
+                &self.input, self.game_loop_manager.frame_count(), delta_time, window_size,
+            );
+        }
         self.input.process_queued_events();
 
         self.audio_manager.update_at(now);

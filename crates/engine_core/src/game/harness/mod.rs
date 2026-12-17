@@ -11,8 +11,11 @@ use ui::TextEditState;
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
+const REMOVE_PREVIEW: &str = "Remove the preview before exporting or clearing pins.";
+
 #[derive(Default)]
 pub(super) struct Harness {
+    pub(super) bookmarks: Option<crate::bookmarks::Bookmarks>,
     open: bool,
     captured: HashSet<PhysicalKey>,
     draft: TextEditState,
@@ -56,7 +59,9 @@ impl Harness {
     }
 
     fn open_or_toggle(&self, key: PhysicalKey) -> bool {
-        self.open || key == PhysicalKey::Code(KeyCode::F8)
+        self.open
+            || key == PhysicalKey::Code(KeyCode::F8)
+            || (self.bookmarks.is_some() && key == PhysicalKey::Code(KeyCode::F12))
     }
 
     fn owns(
@@ -87,10 +92,34 @@ impl Harness {
 
     fn press(&mut self, key: PhysicalKey, text: Option<&str>, repeat: bool) {
         use KeyCode::*;
+        if let (Some(bookmarks), PhysicalKey::Code(code)) = (&mut self.bookmarks, key) {
+            match code {
+                F12 if !repeat => bookmarks.pin(),
+                F11 | F6 if !repeat && (self.chat.attachment.is_some() || self.preview.busy()) => {
+                    self.chat.error = Some(REMOVE_PREVIEW);
+                    return;
+                }
+                F11 if !repeat => bookmarks.export(),
+                F6 if !repeat => bookmarks.clear(),
+                F12 | F11 | F6 => return,
+                _ => return self.press_chat_key(key, text, repeat),
+            }
+            self.layout = panel::Layout::default();
+            self.scroll = 0;
+            return;
+        }
+        self.press_chat_key(key, text, repeat);
+    }
+
+    fn press_chat_key(&mut self, key: PhysicalKey, text: Option<&str>, repeat: bool) {
+        use KeyCode::*;
         match key {
             PhysicalKey::Code(F8 | Escape) if !repeat => {
                 self.open = !self.open;
                 if !self.open {
+                    if self.chat.error == Some(REMOVE_PREVIEW) {
+                        self.chat.error = None;
+                    }
                     self.chat.attachment = None;
                     self.preview.cancel();
                 }
@@ -183,5 +212,46 @@ mod tests {
         assert!(harness.owns(typed, ElementState::Released, false, &input));
         assert!(!harness.owns(typed, ElementState::Pressed, false, &input));
         assert_eq!(harness.draft.text, "s");
+    }
+}
+
+#[cfg(test)]
+mod bookmark_keys {
+    use super::*;
+
+    #[test]
+    fn attachment_explains_why_bookmark_controls_are_unavailable() {
+        let mut panel = Harness {
+            bookmarks: Some(crate::bookmarks::Bookmarks::default()),
+            ..Harness::default()
+        };
+        panel.press(PhysicalKey::Code(KeyCode::F8), None, false);
+        panel.chat.attachment = Some(bridge::Attachment {
+            summary: "state".into(),
+            png_hex: None,
+        });
+        for code in [KeyCode::F6, KeyCode::F11] {
+            panel.chat.error = None;
+            panel.press(PhysicalKey::Code(code), None, false);
+            assert_eq!(panel.chat.error, Some(REMOVE_PREVIEW));
+        }
+        panel.press(PhysicalKey::Code(KeyCode::Escape), None, false);
+        assert!(panel.chat.error.is_none());
+    }
+
+    #[test]
+    fn pin_is_opt_in_and_never_types_or_repeats_in_chat() {
+        let input = InputHandler::new();
+        let mut panel = Harness::default();
+        let pin = PhysicalKey::Code(KeyCode::F12);
+        assert!(!panel.owns(pin, ElementState::Pressed, false, &input));
+        panel.bookmarks = Some(crate::bookmarks::Bookmarks::default());
+        assert!(panel.owns(pin, ElementState::Pressed, false, &input));
+        panel.press(pin, None, false);
+        assert!(!panel.open);
+        panel.press(PhysicalKey::Code(KeyCode::F8), None, false);
+        panel.press(pin, Some("x"), true);
+        assert!(panel.draft.text.is_empty());
+        assert!(panel.owns(pin, ElementState::Released, false, &input));
     }
 }

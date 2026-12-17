@@ -28,6 +28,8 @@ pub mod behavior_runner;
 pub mod scripting;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
+#[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+mod bookmarks;
 mod game;
 mod glyph_texture_cache;
 mod scene;

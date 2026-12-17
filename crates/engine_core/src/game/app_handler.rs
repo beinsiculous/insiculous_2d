@@ -309,6 +309,11 @@ impl<G: Game> ApplicationHandler<WakeUp> for GameRunner<G> {
             return;
         }
 
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        if std::env::var("INSICULOUS_BOOKMARKS").as_deref() == Ok("1") {
+            self.harness.bookmarks = Some(crate::bookmarks::Bookmarks::recording());
+        }
+
         // Create window using window manager
         if let Err(e) = self.window_manager.create(event_loop) {
             log::error!("Failed to create window: {}", e);
@@ -403,6 +408,12 @@ impl<G: Game> ApplicationHandler<WakeUp> for GameRunner<G> {
                     return;
                 }
                 if let PhysicalKey::Code(key) = event.physical_key {
+                    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+                    if event.repeat && event.state == ElementState::Pressed {
+                        if let Some(bookmarks) = &mut self.harness.bookmarks {
+                            bookmarks.repeat_last(&self.input);
+                        }
+                    }
                     self.dispatch_key_event(key, event.state, event.repeat, self.window_size());
                 }
             }
