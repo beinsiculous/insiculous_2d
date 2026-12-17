@@ -415,3 +415,21 @@ fn a_deactivation_a_full_queue_refused_ends_the_old_generation_before_its_re_ent
     assert!(new_bat.generation > old_bat.generation && new_bat.epoch > old_bat.epoch);
     assert_eq!(fixture.source_of(newer), Some(new_bat));
 }
+
+#[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+#[test]
+fn bookmark_replay_continues_the_virtual_song_clock_across_pins() {
+    let mut fixture = Fixture::playing();
+    fixture.now += Duration::from_secs(30);
+    fixture.step();
+    let pins = br#"[[{"number":1,"delta_seconds":0.05,"size":[800,600],"entities":0,
+        "time_scale":1,"events":[],"repeats":0,"dropped":0}]]"#;
+    for _ in 0..2 {
+        let before = fixture.conductor().blocks_rendered;
+        assert_eq!(fixture.harness.replay_bookmark(pins, 0), Ok(1));
+        assert!(fixture.conductor().blocks_rendered > before);
+    }
+    let before = fixture.conductor().blocks_rendered;
+    fixture.harness.step(0.05, &[]);
+    assert!(fixture.conductor().blocks_rendered > before);
+}

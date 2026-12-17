@@ -1,5 +1,10 @@
 //! WGPU renderer implementation managing surface configuration, passes, and device lifecycle.
 
+#[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+mod capture;
+#[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+pub use capture::CapturedFrame;
+
 use std::sync::Arc;
 use wgpu::{
     Adapter, Device, Queue, Surface, SurfaceConfiguration, TextureFormat, TextureUsages,
@@ -43,6 +48,8 @@ pub struct Renderer {
     adapter: Adapter,
     device: Arc<Device>,
     queue: Arc<Queue>,
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    capture: Option<std::sync::mpsc::Sender<CapturedFrame>>,
     config: SurfaceConfiguration,
     clear_color: wgpu::Color,
     /// White texture resource for colored sprites (multiply by white instead of transparent black)
@@ -170,8 +177,11 @@ impl Renderer {
             .find(|f| f.is_srgb())
             .unwrap_or(surface_caps.formats[0]);
 
+        let usage = TextureUsages::RENDER_ATTACHMENT;
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        let usage = usage | (surface_caps.usages & TextureUsages::COPY_SRC);
         let config = SurfaceConfiguration {
-            usage: TextureUsages::RENDER_ATTACHMENT,
+            usage,
             format,
             width: size.width,
             height: size.height,
@@ -237,6 +247,8 @@ impl Renderer {
             adapter,
             device,
             queue,
+            #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+            capture: None,
             config,
             clear_color: wgpu::Color {
                 r: 0.0,
@@ -338,6 +350,8 @@ impl Renderer {
         sprite_batches: &[&crate::sprite::SpriteBatch],
         ui_batches: &[&crate::sprite::SpriteBatch],
     ) -> Result<(), RendererError> {
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        let capture = self.capture.take();
         // A lost device must fail before prepare_sprites' write_buffer calls
         // — those are exactly the queue traffic that panics Firefox's
         // parent-process wgpu once its queue id is reclaimed.
@@ -445,6 +459,10 @@ impl Renderer {
             (self.config.width, self.config.height),
         );
 
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        if let Some(sender) = capture {
+            self.copy_frame(&mut encoder, &frame.texture, sender);
+        }
         self.queue.submit(std::iter::once(encoder.finish()));
         frame.present();
 

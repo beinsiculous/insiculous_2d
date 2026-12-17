@@ -902,6 +902,7 @@ dependencies = [
 name = "ecs_macros"
 version = "0.1.0"
 dependencies = [
+ "ecs",
  "proc-macro2",
  "quote",
  "syn",

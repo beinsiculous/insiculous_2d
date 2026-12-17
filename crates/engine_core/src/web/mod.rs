@@ -13,6 +13,9 @@
 //! `asset_base_path = base_url` hits every fetched byte without any
 //! path translation.
 
+pub mod remote_input;
+pub use remote_input::{clear_remote_player, set_remote_player_input};
+
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use wasm_bindgen::{JsCast, JsValue};

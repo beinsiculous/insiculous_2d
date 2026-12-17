@@ -221,6 +221,11 @@ impl GameContext<'_> {
         self.requests.window_title = Some(title.into());
     }
 
+    /// Emit an outbound party-room cue (haptic pulse or seat identity) to the hosting page.
+    pub fn emit_room_cue(&self, cue: &crate::room_cue::RoomCue) {
+        crate::room_cue::emit_room_cue(cue);
+    }
+
     /// Whether a title was already requested this frame (the editor yields to a Playing game).
     pub fn window_title_requested(&self) -> bool {
         self.requests.window_title.is_some()

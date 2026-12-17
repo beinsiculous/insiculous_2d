@@ -15,12 +15,17 @@ use editor::command_api::{
     self, error_response, ok_response, parse_line, ApiError, HostedWrite, Request, WriteCmd,
 };
 
+#[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+mod approval;
+
 use super::EditorGame;
 use crate::entity_ops;
 
 /// The command-API transport state: `None` receiver = API not enabled.
 #[derive(Default)]
 pub(super) struct ApiSession {
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    pub(super) pending_rename: Option<approval::Target>,
     /// Request lines, fed by the transport (the `--api` stdin thread in the
     /// editor binary) and drained once per frame.
     pub receiver: Option<std::sync::mpsc::Receiver<String>>,
@@ -55,7 +60,18 @@ impl<G: Game> EditorGame<G> {
             if line.trim().is_empty() {
                 continue;
             }
-            let response = match parse_line(line) {
+            #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+            let request = match self.rename_request(line, world) {
+                Some(approval::Dispatch::Rename(request)) => Ok(request),
+                Some(approval::Dispatch::Answer(response)) => {
+                    responses.push(response);
+                    continue;
+                }
+                None => parse_line(line),
+            };
+            #[cfg(not(all(feature = "harness", debug_assertions, not(target_arch = "wasm32"))))]
+            let request = parse_line(line);
+            let response = match request {
                 Err(err) => error_response(&err),
                 // A dialog is asking about the world as it stands; a write
                 // landing under it would change the answer, and a batch

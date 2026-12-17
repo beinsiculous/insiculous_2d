@@ -13,17 +13,17 @@ use super::hot_reload_tests::Session;
 use super::play_session::PausedEdits;
 use super::test_support::press_play;
 
-const PNG: &str = "sprites/paddle.png";
-const SIDECAR: &str = "sprites/paddle.sheet.ron";
+pub(super) const PNG: &str = "sprites/paddle.png";
+pub(super) const SIDECAR: &str = "sprites/paddle.sheet.ron";
 
 /// A sidecar over the 16 × 16 test PNG: square cells of `cell` pixels, sampled with
 /// `filter`, and one clip, `walk`.
-fn sidecar(cell: u32, filter: &str, walk_frames: &str) -> String {
+pub(super) fn sidecar(cell: u32, filter: &str, walk_frames: &str) -> String {
     format!("SheetFile(version: 1, cell: ({cell}, {cell}), filter: {filter}, clips: [(\"walk\", (frames: [{walk_frames}], fps: 6.0))])")
 }
 
 /// A project holding the playground's 16 × 16 paddle as a sheet cut by `sidecar_text`.
-fn sheet_session(sidecar_text: &str) -> Session {
+pub(super) fn sheet_session(sidecar_text: &str) -> Session {
     let session = Session::new();
     let source = concat!(env!("CARGO_MANIFEST_DIR"), "/../playground/assets/projects/pong/assets/sprites/paddle_16px.png");
     std::fs::create_dir_all(session.path("sprites")).expect("the sprites folder");
@@ -33,7 +33,7 @@ fn sheet_session(sidecar_text: &str) -> Session {
 }
 
 /// An entity built from the sheet as a game builds one, playing `walk`.
-fn animated(session: &mut Session) -> EntityId {
+pub(super) fn animated(session: &mut Session) -> EntityId {
     let sheet = session.assets.load_sprite_sheet(PNG).expect("the sheet loads");
     let entity = session.world.create_entity();
     let mut animation = sheet.animation();
@@ -43,11 +43,11 @@ fn animated(session: &mut Session) -> EntityId {
     entity
 }
 
-fn animation(world: &World, entity: EntityId) -> &SpriteAnimation {
+pub(super) fn animation(world: &World, entity: EntityId) -> &SpriteAnimation {
     world.get::<SpriteAnimation>(entity).expect("the animation")
 }
 
-fn texture(world: &World, entity: EntityId) -> u32 {
+pub(super) fn texture(world: &World, entity: EntityId) -> u32 {
     world.get::<Sprite>(entity).expect("the sprite").texture_handle
 }
 

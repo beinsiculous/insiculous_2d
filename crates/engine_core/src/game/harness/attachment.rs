@@ -1,0 +1,250 @@
+//! Freeze an explicit preview before enabling send. Raw component values, paths and logs
+//! are deliberately absent from the structured summary.
+
+use super::{bridge::Attachment, Harness};
+use crate::{game::GameRunner, Game};
+use renderer::texture::TextureHandle;
+use std::{
+    fmt::Write,
+    sync::mpsc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Default)]
+pub(super) struct Preview {
+    requested: Option<Kind>,
+    pub(super) visible: bool,
+    waiting: Option<mpsc::Receiver<(Attachment, image::RgbaImage)>>,
+    pub(super) texture: Option<(TextureHandle, f32)>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Kind {
+    State,
+    Screenshot,
+}
+
+impl Harness {
+    pub(super) fn toggle(&mut self, kind: Kind) {
+        if self.preview.busy() {
+            return;
+        }
+        self.preview.visible = false;
+        self.chat.error = None;
+        let remove = self.chat.attachment.take().is_some_and(|attachment| {
+            attachment.png_hex.is_some() == matches!(kind, Kind::Screenshot)
+        });
+        if !remove {
+            self.preview.requested = Some(kind);
+        }
+    }
+}
+
+impl Preview {
+    pub(super) fn cancel(&mut self) {
+        self.requested = None;
+        self.waiting = None;
+        self.visible = false;
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        self.requested.is_some() || self.waiting.is_some()
+    }
+}
+
+fn stamp(frame: u64) -> String {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    format!(
+        "Frame {frame}  |  {:02}:{:02}:{:02} UTC",
+        seconds / 3600 % 24,
+        seconds / 60 % 60,
+        seconds % 60
+    )
+}
+
+fn summary(
+    stamp: &str,
+    world: &ecs::World,
+    delta_seconds: f32,
+    editor: Option<crate::EditorInspection>,
+) -> String {
+    let mut text = format!(
+        "{stamp}\n{} entities  |  {:.2} ms delta",
+        world.entity_count(),
+        delta_seconds * 1000.0
+    );
+    if let Some(editor) = editor {
+        let state = if editor.playing {
+            "Playing"
+        } else if editor.paused {
+            "Paused"
+        } else {
+            "Editing"
+        };
+        let saved = if editor.dirty { "modified" } else { "clean" };
+        let _ = write!(
+            text,
+            "\n{state}  |  Scene {saved}  |  {} selected",
+            editor.selected
+        );
+        if let Some(entity) = editor.primary {
+            let _ = write!(
+                text,
+                "\nPrimary {} (generation {})",
+                entity.value(),
+                entity.generation()
+            );
+            if let Some(transform) = world.get::<ecs::sprite_components::Transform2D>(entity) {
+                let _ = write!(
+                    text,
+                    "\nLocal position ({:.3}, {:.3})",
+                    transform.position.x, transform.position.y
+                );
+            }
+        }
+    }
+    text
+}
+
+fn encode(frame: renderer::CapturedFrame, stamp: String) -> Option<(Attachment, image::RgbaImage)> {
+    let original = frame.into_image()?;
+    let pixels = if original.width() > 1024 || original.height() > 768 {
+        image::DynamicImage::ImageRgba8(original)
+            .thumbnail(1024, 768)
+            .to_rgba8()
+    } else {
+        original
+    };
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    pixels.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
+    let bytes = bytes.into_inner();
+    if bytes.len() > 4 * 1024 * 1024 {
+        return None;
+    }
+    let mut encoded = String::with_capacity(2 * bytes.len());
+    for byte in bytes {
+        write!(encoded, "{byte:02x}").ok()?;
+    }
+    Some((
+        Attachment {
+            summary: format!(
+                "{stamp}\nWindow PNG  {} x {}",
+                pixels.width(),
+                pixels.height()
+            ),
+            png_hex: Some(encoded.into()),
+        },
+        pixels,
+    ))
+}
+
+impl<G: Game> GameRunner<G> {
+    pub(in crate::game) fn draw_harness(&mut self) {
+        let panel = &mut self.harness;
+        if let Some(assets) = &self.asset_manager {
+            panel.bind_project(assets.base_path());
+        }
+        let preview = &mut panel.preview;
+        if panel.chat.attachment.is_none() {
+            if let Some((texture, _)) = preview.texture.take() {
+                if let Some(assets) = self.asset_manager.as_mut() {
+                    self.ui_batcher.forget_preview(texture);
+                    self.render_manager.evict_texture(texture);
+                    assets.unload_texture(texture);
+                }
+            }
+        }
+        if let Some(receiver) = &preview.waiting {
+            match receiver.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    preview.waiting = None;
+                    panel.chat.error = Some("Capture failed. Try a smaller window.");
+                }
+                Ok((attachment, pixels)) => {
+                    preview.waiting = None;
+                    if panel.open {
+                        let texture = self.asset_manager.as_mut().and_then(|assets| {
+                            assets
+                                .create_texture_from_rgba(pixels.width(), pixels.height(), &pixels)
+                                .ok()
+                        });
+                        if let Some(texture) = texture {
+                            preview.texture =
+                                Some((texture, pixels.width() as f32 / pixels.height() as f32));
+                            panel.chat.attachment = Some(attachment);
+                        } else {
+                            panel.chat.error = Some("Preview unavailable. No image attached.");
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(kind) = preview.requested.take() {
+            let timestamp = stamp(self.game_loop_manager.frame_count());
+            match kind {
+                Kind::State => {
+                    let text = summary(
+                        &timestamp,
+                        &self.scene.world,
+                        self.game_loop_manager.delta_time(),
+                        self.game.editor_inspection(),
+                    );
+                    panel.chat.attachment = Some(Attachment {
+                        summary: text,
+                        png_hex: None,
+                    });
+                }
+                Kind::Screenshot => {
+                    if let Some(receiver) = self.render_manager.capture_next_frame() {
+                        let (sender, waiting) = mpsc::channel();
+                        preview.waiting = Some(waiting);
+                        let _ = std::thread::Builder::new().spawn(move || {
+                            if let Ok(frame) = receiver.recv_timeout(Duration::from_secs(5)) {
+                                if let Some(result) = encode(frame, timestamp) {
+                                    let _ = sender.send(result);
+                                }
+                            }
+                        });
+                        // Only this frame omits the overlay. Never capture a later chat frame.
+                        return;
+                    }
+                    panel.chat.error = Some("Window capture unavailable on this surface.");
+                }
+            }
+        }
+        panel.draw(&mut self.ui);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn structured_state_is_bounded_and_omits_arbitrary_entity_data() {
+        let mut world = ecs::World::new();
+        let entity = world
+            .spawn()
+            .with(ecs::sprite_components::Name("/private/path".into()))
+            .id();
+        let text = summary(
+            "test",
+            &world,
+            0.016,
+            Some(crate::EditorInspection {
+                playing: false,
+                paused: false,
+                dirty: true,
+                selected: 1,
+                primary: Some(entity),
+            }),
+        );
+        assert!(text.contains("Scene modified") && text.contains("1 selected"));
+        assert!(!text.contains("private"));
+        assert!(text.is_ascii() && text.len() <= 1024);
+    }
+}

@@ -32,6 +32,8 @@ use audio::AudioManager;
 use input::InputHandler;
 use renderer::sprite::SpriteBatcher;
 
+#[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+mod harness;
 mod app_handler;
 mod context;
 pub(super) use context::build_context;
@@ -188,6 +190,8 @@ pub(crate) struct GameRunner<G: Game> {
     sound_sources: crate::sound_sources::SoundSources,
     /// The scene's sound emitters: what plays, re-mixed and ended in the frame tail.
     sound_emitters: crate::sound_emitters::SoundEmitters,
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    harness: harness::Harness,
     /// Input handling
     input: InputHandler,
     /// Gamepad hardware backend (gilrs); disabled no-op when unavailable.
@@ -318,6 +322,8 @@ impl<G: Game> GameRunner<G> {
             audio_manager,
             sound_sources: crate::sound_sources::SoundSources::new(),
             sound_emitters: crate::sound_emitters::SoundEmitters::new(),
+            #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+            harness: harness::Harness::default(),
             input: InputHandler::new(),
             gamepad_backend: crate::gamepad_backend::GamepadBackend::new_or_disabled(),
             player_input,
@@ -405,6 +411,7 @@ impl<G: Game> GameRunner<G> {
 
         // Update game loop timing
         let delta_time = self.game_loop_manager.update();
+        let wall_delta_seconds = self.game_loop_manager.raw_delta_time();
         let window_size = self.window_size();
 
         // Check if managers are available (audio is optional)
@@ -413,7 +420,16 @@ impl<G: Game> GameRunner<G> {
             return;
         }
 
-        let ui_commands = self.step_frame(delta_time, window_size);
+        let ui_commands = self.step_frame_with_wall_delta(
+            delta_time,
+            wall_delta_seconds,
+            window_size,
+            common::clock::Instant::now(),
+        );
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        if let Some(bookmarks) = &mut self.harness.bookmarks {
+            bookmarks.finish(self.scene.world.entity_count(), self.time_scale);
+        }
 
         // Render frame if ready
         if self.render_manager.is_initialized() {
@@ -421,19 +437,27 @@ impl<G: Game> GameRunner<G> {
         }
     }
 
-    /// The frame between the window's timing and its render: everything
-    /// `update_and_render` does that needs no window and no GPU. The headless
-    /// harness calls it as its whole frame. The UI draw commands are returned,
-    /// not stored: a runner field would borrow against `render_frame`.
-    pub(crate) fn step_frame(&mut self, delta_time: f32, window_size: Vec2) -> Vec<DrawCommand> {
-        self.step_frame_at(delta_time, window_size, common::clock::Instant::now())
-    }
-
-    /// [`step_frame`](Self::step_frame) with an explicit audio clock instant `now`,
-    /// allowing deterministic headless tests to advance the virtual song clock without sleeping.
+    /// The frame between the window's timing and its render with an explicit
+    /// audio clock instant `now`, allowing deterministic headless tests to
+    /// advance the virtual song clock without sleeping.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn step_frame_at(
         &mut self,
         delta_time: f32,
+        window_size: Vec2,
+        now: common::clock::Instant,
+    ) -> Vec<DrawCommand> {
+        self.step_frame_with_wall_delta(delta_time, delta_time, window_size, now)
+    }
+
+    /// The frame between the window's timing and its render: everything
+    /// `update_and_render` does that needs no window and no GPU. The UI draw
+    /// commands are returned, not stored: a runner field would borrow against
+    /// `render_frame`.
+    fn step_frame_with_wall_delta(
+        &mut self,
+        delta_time: f32,
+        wall_delta_seconds: f32,
         window_size: Vec2,
         now: common::clock::Instant,
     ) -> Vec<DrawCommand> {
@@ -450,7 +474,16 @@ impl<G: Game> GameRunner<G> {
         // then process everything FIRST so UI and game logic see fresh state
         // with identical frame semantics across devices.
         self.gamepad_backend.pump(&mut self.input);
+        #[cfg(target_arch = "wasm32")]
+        crate::web::remote_input::drain_remote_input(&mut self.input);
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        if let Some(bookmarks) = &mut self.harness.bookmarks {
+            bookmarks.begin(
+                &self.input, self.game_loop_manager.frame_count(), delta_time, window_size,
+            );
+        }
         self.input.process_queued_events();
+        self.input.advance_remote_timeouts(wall_delta_seconds);
 
         self.audio_manager.update_at(now);
 
@@ -540,6 +573,8 @@ impl<G: Game> GameRunner<G> {
 
     /// End UI frame and return draw commands
     fn update_ui_end(&mut self) -> Vec<DrawCommand> {
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        self.draw_harness();
         self.ui.end_frame();
         self.ui.draw_list().commands().to_vec()
     }

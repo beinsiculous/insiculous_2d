@@ -13,6 +13,17 @@ use super::{build_pickable_entities, EditorGame};
 use crate::panel_renderer;
 
 impl<G: Game> Game for EditorGame<G> {
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    fn editor_inspection(&self) -> Option<engine_core::EditorInspection> {
+        Some(engine_core::EditorInspection {
+            playing: self.editor.is_playing(),
+            paused: self.editor.is_paused(),
+            dirty: self.is_scene_dirty(),
+            selected: self.editor.selection.len(),
+            primary: self.editor.selection.primary(),
+        })
+    }
+
     fn prefers_logical_window_size(&self) -> bool {
         true
     }

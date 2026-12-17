@@ -330,6 +330,8 @@ mod hot_reload_texture_tests;
 #[cfg(test)]
 mod hot_reload_sheet_tests;
 #[cfg(test)]
+mod hot_reload_sheet_undo_tests;
+#[cfg(test)]
 mod hot_reload_sample_tests;
 #[cfg(test)]
 mod hot_reload_song_tests;

@@ -19,7 +19,7 @@ use ecs::sprite_components::Name;
 use ecs::{EntityId, World, WorldHierarchyExt};
 use glam::Vec2;
 
-use crate::commands::{EditorCommand, Rebase};
+use crate::commands::{EditorCommand, Rebase, SheetReloadPatch};
 use crate::stored_component::{
     capture_all_components, registered_component_type_ids, restore_components, StoredComponent,
 };
@@ -272,12 +272,24 @@ impl EditorCommand for SpawnTreeCommand {
         self.display_name
     }
 
+    fn patch_sheet_reload(&mut self, patch: &SheetReloadPatch<'_>) {
+        patch_clipboard_tree(&mut self.tree, patch);
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+}
+
+/// Recursively patch all stored sprites and animations in a captured subtree.
+pub fn patch_clipboard_tree(node: &mut ClipboardEntity, patch: &SheetReloadPatch<'_>) {
+    patch.patch_stored_components(&mut node.components);
+    for child in &mut node.children {
+        patch_clipboard_tree(child, patch);
     }
 }
 
@@ -343,6 +355,10 @@ impl EditorCommand for DeleteTreeCommand {
 
     fn display_name(&self) -> &str {
         "Cut Entity"
+    }
+
+    fn patch_sheet_reload(&mut self, patch: &SheetReloadPatch<'_>) {
+        patch_clipboard_tree(&mut self.tree, patch);
     }
 
     fn as_any(&self) -> &dyn Any {

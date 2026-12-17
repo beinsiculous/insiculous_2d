@@ -59,6 +59,10 @@ impl<G: Game> EditorGame<G> {
         // about to capture, and a macro pushed after Stop's
         // restore would undo against the wrong world.
         self.commit_open_api_batch("Play");
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        {
+            self.api.pending_rename = None;
+        }
         // The Play boundary is taken AFTER the batch commit: the batch's
         // macro belongs to the authored history, not to the session.
         self.command_history.begin_session();
@@ -186,7 +190,7 @@ impl<G: Game> EditorGame<G> {
                     let hot_reload = &self.hot_reload;
                     unapplied = self.command_history.rebase_session_entries(world, |restored| {
                         snapshot.restore(restored);
-                        hot_reload.apply_session_clip_history(restored);
+                        hot_reload.apply_session_sheets_for_rebase(restored);
                     });
                 }
             }

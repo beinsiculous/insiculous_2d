@@ -28,6 +28,8 @@ pub mod behavior_runner;
 pub mod scripting;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
+#[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+mod bookmarks;
 mod game;
 mod glyph_texture_cache;
 mod scene;
@@ -54,6 +56,7 @@ pub mod game_loop_manager;
 pub mod game_config;
 pub mod gamepad_backend;
 pub mod input_settings_io;
+pub mod room_cue;
 pub mod save_store;
 pub mod scores;
 pub mod sound_emitters;
@@ -92,6 +95,16 @@ pub use scripting::{
     ScriptDescriptor, ScriptError, ScriptErrorKind, ScriptErrors, ScriptRegistry, ScriptRunner,
     ScriptView, SelfView, Target,
 };
+#[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+/// Editor status permitted in an explicit development snapshot.
+pub struct EditorInspection {
+    pub playing: bool,
+    pub paused: bool,
+    pub dirty: bool,
+    pub selected: usize,
+    pub primary: Option<ecs::EntityId>,
+}
+
 pub use game::{run_game, sprite_draw_position, Game};
 pub use scene::Scene;
 pub use lifecycle::{Lifecycle, LifecycleManager, LifecycleState};
@@ -130,6 +143,7 @@ pub use menu_panel::{MenuMouse, MenuPanel, MenuStyle};
 pub use title_art::{draw_title_art, title_layout, TitleArt, TitleLayout, TitleMenu};
 pub use pause::{PauseAction, PauseMenu, PauseMenuLabels};
 pub use input_settings_io::{load_or_create as load_input_settings, save as save_input_settings, InputSettingsError};
+pub use room_cue::{emit_room_cue, RoomCue, RoomCueKind, ROOM_CUE_EVENT, ROOM_PROTOCOL_VERSION};
 pub use chaos_mode::ChaosMode;
 pub use scores::{ScoreEntry, Scores, ScoresError, MAX_SCORES_PER_MODE};
 pub use sound_emitters::{spatial_mix, SoundEmitters};

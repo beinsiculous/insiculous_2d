@@ -9,7 +9,8 @@
 //! The input system follows a specific frame lifecycle:
 //!
 //! 1. **Event Collection** (automatic): Window events are queued via `handle_window_event()`
-//! 2. **Event Processing** (start of frame): Call `process_queued_events()` to update input state
+//! 2. **Event Processing** (start of frame): Call `process_queued_events()`, then
+//!    `advance_remote_timeouts(wall_delta_seconds)` when remote controllers are active
 //! 3. **Game Logic**: Read input state via `is_key_pressed()`, `InputMapping::is_active()`, etc.
 //! 4. **State Reset** (end of frame): Call `end_frame()` to clear per-frame state
 //!    (just_pressed/just_released flags, mouse movement and wheel deltas)
@@ -35,6 +36,8 @@ use crate::gamepad::GamepadManager;
 use crate::input_mapping::{InputSource, AXIS_ACTIVATION_THRESHOLD};
 use crate::keyboard::{convert_physical_key, KeyboardState};
 use crate::mouse::MouseState;
+use crate::player::PlayerId;
+use crate::remote::RemotePlayerManager;
 use std::collections::VecDeque;
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::KeyCode;
@@ -51,7 +54,7 @@ const SCROLL_PIXELS_PER_NOTCH: f32 = 100.0;
 /// Uses winit's `KeyCode` and `MouseButton` directly, by decision: no
 /// conversion layer. If another windowing backend ever arrives, the mapping
 /// goes at the boundary in [`InputHandler::handle_window_event`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum InputEvent {
     /// Keyboard key pressed
     KeyPressed(winit::keyboard::KeyCode),
@@ -81,6 +84,19 @@ pub enum InputEvent {
     /// Gamepad disconnected. Drops the pad's state, so all of its sources
     /// read released afterwards — no just-released edge is emitted.
     GamepadDisconnected(u32),
+    /// Remote controller updated a player's held actions and analog movement axes.
+    RemotePlayerUpdated {
+        /// Target player slot.
+        player: PlayerId,
+        /// Bitmask of held actions (`REMOTE_ACTION_*` constants).
+        action_mask: u32,
+        /// Horizontal analog axis in `-1.0..=1.0`.
+        move_x: f32,
+        /// Vertical analog axis in `-1.0..=1.0` (`+1.0` = up).
+        move_y: f32,
+    },
+    /// Remote controller disconnected or left its seat; drops held state immediately.
+    RemotePlayerCleared(PlayerId),
     /// Window lost focus. Clears every held key, mouse button, and gamepad
     /// hold without emitting `just_released` edges, and sets [`InputHandler::focus_lost`]
     /// for the current frame.
@@ -96,6 +112,8 @@ pub struct InputHandler {
     mouse: MouseState,
     /// Gamepad manager
     gamepads: GamepadManager,
+    /// Remote player controller overlay (isolated from local devices and hardware pads)
+    remote_players: RemotePlayerManager,
     /// Event queue for buffering input events
     event_queue: VecDeque<InputEvent>,
     /// The factor from the pixels the window reports the pointer in to the
@@ -114,6 +132,7 @@ impl Default for InputHandler {
             keyboard: KeyboardState::default(),
             mouse: MouseState::default(),
             gamepads: GamepadManager::default(),
+            remote_players: RemotePlayerManager::default(),
             event_queue: VecDeque::new(),
             pointer_scale: (1.0, 1.0),
             focus_lost: false,
@@ -242,6 +261,11 @@ impl InputHandler {
         }
     }
 
+    /// Borrow the pending frame in dispatch order without consuming gameplay input.
+    pub fn queued_events(&self) -> impl ExactSizeIterator<Item = &InputEvent> {
+        self.event_queue.iter()
+    }
+
     /// Process a single input event
     fn process_event(&mut self, event: InputEvent) {
         match event {
@@ -284,10 +308,25 @@ impl InputHandler {
             InputEvent::GamepadDisconnected(id) => {
                 self.gamepads.unregister_gamepad(id);
             }
+            InputEvent::RemotePlayerUpdated {
+                player,
+                action_mask,
+                move_x,
+                move_y,
+            } => {
+                self.remote_players
+                    .update_player(player, action_mask, move_x, move_y);
+            }
+            InputEvent::RemotePlayerCleared(player) => {
+                self.remote_players.clear_player(player);
+            }
             InputEvent::FocusLost => {
                 self.keyboard.clear_held();
                 self.mouse.clear_held();
                 self.gamepads.clear_held();
+                // Remote controllers stay live when the host window loses focus
+                // (for example, clicking chat during a screenshared party game);
+                // dropped connections clear via `RemotePlayerCleared` or timeout.
                 self.focus_lost = true;
             }
         }
@@ -350,6 +389,9 @@ impl InputHandler {
     /// Convenience method that processes events and resets state in one call.
     ///
     /// This is equivalent to calling `process_queued_events()` followed by `end_frame()`.
+    /// It does **not** call [`Self::advance_remote_timeouts`]; hosts using remote
+    /// controllers should drive the two-step lifecycle and call
+    /// `advance_remote_timeouts(wall_delta_seconds)` between them.
     /// Use this for simple applications where you don't need fine-grained control over
     /// when events are processed vs when state is reset.
     ///
@@ -393,7 +435,16 @@ impl InputHandler {
         self.keyboard.clear_frame_state();
         self.mouse.clear_frame_state();
         self.gamepads.clear_frame_state();
+        self.remote_players.clear_frame_state();
         self.focus_lost = false;
+    }
+
+    /// Age silent remote player seats and auto-release any that timed out.
+    ///
+    /// Call once per frame after [`Self::process_queued_events`] so fresh updates
+    /// received on this frame reset their timers before expiry is checked.
+    pub fn advance_remote_timeouts(&mut self, delta_seconds: f32) {
+        self.remote_players.advance_timeouts(delta_seconds);
     }
 
     /// Whether the window lost focus during this frame's event batch.
@@ -408,15 +459,18 @@ impl InputHandler {
         !self.keyboard.just_pressed_keys().is_empty()
             || !self.mouse.just_pressed_buttons().is_empty()
             || self.gamepads.iter().any(|(_, pad)| !pad.just_pressed_buttons().is_empty())
+            || self.remote_players.any_just_activated()
     }
 
     /// Return a frame snapshot with all mouse buttons and wheel delta cleared,
-    /// keeping keyboard, gamepad, pointer coordinates, and focus-loss signal intact.
+    /// keeping keyboard, gamepad, remote player, pointer coordinates, and
+    /// focus-loss signal intact.
     pub fn without_mouse_buttons(&self) -> Self {
         Self {
             keyboard: self.keyboard.clone(),
             mouse: self.mouse.without_buttons(),
             gamepads: self.gamepads.clone(),
+            remote_players: self.remote_players.clone(),
             event_queue: VecDeque::new(),
             pointer_scale: self.pointer_scale,
             focus_lost: self.focus_lost,
@@ -448,6 +502,16 @@ impl InputHandler {
     /// Get a reference to the gamepad manager
     pub fn gamepads(&self) -> &GamepadManager {
         &self.gamepads
+    }
+
+    /// Get a reference to the remote player controller manager.
+    pub fn remote_players(&self) -> &RemotePlayerManager {
+        &self.remote_players
+    }
+
+    /// Get a mutable reference to the remote player controller manager.
+    pub fn remote_players_mut(&mut self) -> &mut RemotePlayerManager {
+        &mut self.remote_players
     }
 
     // ================== Convenience Queries ==================

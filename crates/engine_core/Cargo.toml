@@ -5,6 +5,7 @@ edition = "2021"
 description = "Core functionality for the insiculous_2d game engine"
 
 [features]
+harness = ["renderer/harness"]
 default = ["physics"]
 physics = ["dep:physics"]
 # Exposes `engine_core::test_support` (scene round-trip fixtures, the

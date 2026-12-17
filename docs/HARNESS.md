@@ -1,0 +1,233 @@
+# Native Harness chat
+
+From the engine checkout, run either command with Python 3 and a signed-in
+Codex CLI on PATH. On Windows the launcher expects `python`, elsewhere `python3`.
+
+```sh
+cargo run --features editor,harness --bin editor -- examples
+cargo run --features harness --example hello_world
+```
+
+Press **F8** to open chat and **Enter** to send. Arrow keys, Home, End,
+Backspace and Delete edit the prompt. Page Up and Page Down scroll. Press F9
+to reset the conversation or Escape to close. Closing preserves the draft
+and lets a pending request finish. After an error, edit the draft or press
+Enter to retry. Plain chat attaches no snapshot, screen or audio.
+
+## Preview a single attachment
+
+With chat open, press **F7** for state or **F10** for a window image. Wait for
+the preview, check it, then press Enter with a question. Press the same key
+again to remove the attachment. Choosing the other kind replaces it. Closing
+the panel discards unsent attachments. Closing during a send cannot recall it.
+
+- **State** shows UTC time, frame number, entity count and simulation delta.
+  The editor adds play mode, scene dirty status, selection count and the primary
+  entity's numeric identity and local position when available. No filenames,
+  names, scripts, logs or arbitrary component values are included.
+- **Window** copies one rendered frame without the chat overlay. It includes
+  all other visible editor text and game UI. Check it for private content.
+  The preview uses the same pixels sent to the provider, scaled to fit.
+  Capture requires a copyable RGBA or BGRA surface and at most 64 MiB of
+  padded readback storage. The PNG fits within 1024 by 768 and 4 MiB.
+
+A successful request consumes its attachment. A failed send leaves it ready
+to retry while chat stays open. Attachments are excluded from subsequent
+requests, although the assistant's answer may describe the attachment and
+remain in conversation history. Use F9 to clear that history.
+
+## Select a session or hand off an exchange
+
+Press **F5** in chat to check the project directory and destination. Remove
+attachments and wait for any pending turn first. **F1** switches to the
+other session without sending anything. Each keeps a separate draft and up
+to four completed turns in this window. F9 clears only the selected session.
+A new window starts fresh. There is no terminal session lookup, last-session
+fallback or provider-side resume. If a bridge disconnects, start a fresh
+conversation and type a summary. Switching scenes within a project keeps
+history. Changing the asset base clears both sessions.
+
+Codex starts in the editor project directory. For games the directory is
+the asset base, stripping a final `assets` component. Use trusted projects.
+Codex can read files there and send context to its service.
+
+Claude requires a `claude` executable on PATH with `--safe-mode`. Sign in
+with the Claude CLI or set `ANTHROPIC_API_KEY`. The CLI uses your home
+directory to find its login. Claude may see your account email. Subscription
+chats count toward plan limits and API keys can incur API charges.
+
+Claude receives text only. The bridge runs it in a temporary working
+directory with tools, MCP servers and session persistence disabled. Safe
+mode skips customizations such as CLAUDE.md. Managed policies and managed
+plugin hooks may still apply. The bridge does not copy Codex credentials.
+If unavailable, use F5 then F1 to return to Codex. No automatic retries.
+
+To try a transfer, ask Codex to remember “apricot” and reply OK, using
+plain ASCII. After the reply, press F5 then **F2**. Check the complete
+message for private text, including any secrets quoted by the assistant.
+**Esc** discards it. **F3** sends the preview to a fresh Claude session.
+Ask Claude which word it received. F5 then F1 returns to the Codex draft.
+
+Only the last successful question and answer travel with the displayed
+continuation instruction. No draft, attachment bytes, earlier turns or
+authentication data are copied by the bridge. Text is not redacted.
+The preview normalizes Windows line endings to LF and expands tabs to
+four spaces. A failed handoff stays editable in the Claude draft. Press
+Enter to retry. The input field displays line breaks as spaces.
+The destination must have no history or draft. Reset it first if needed.
+For text outside printable ASCII and line breaks, messages over 8192 bytes or a preview too large to fit,
+switch with F1 and type a short summary instead.
+
+For a game using the path dependency, run `cargo run --features engine_core/harness`
+from its checkout. The overlay uses the game's UI font. The native debug feature
+is off by default and excluded from standard release and WebAssembly builds.
+The keyboard overlay leaves the simulation running. It does not pause gamepads.
+
+## Manual bridge smoke test
+
+Run `python3 scripts/harness_bridge.py` from the same checkout.
+
+With a configured account, paste these lines one at a time into the process.
+Each message invokes the provider and may incur usage. Expect two replies,
+the second recalling "apricot", followed by a reset acknowledgement.
+
+```json
+{"id":1,"message":"Remember the test word apricot. Reply OK."}
+{"id":2,"message":"What was the test word?"}
+{"id":3,"reset":true}
+```
+
+End input to exit. For an offline test run `python3 -B scripts/test_harness_bridge.py`.
+
+## Client contract
+
+Use dedicated UTF-8 JSON Lines pipes on a worker thread. Send one request at
+a time. Each line must fit in 8,454,144 bytes including LF. Supply an unsigned
+32-bit integer id and either a nonblank message (up to 8,192 UTF-8 bytes) or
+a reset. A message can carry an ASCII `context` summary up to 1,024 bytes
+and, with it, an optional `png_hex` string. The bridge writes image bytes to
+a private temporary file for the CLI, removing it when the turn finishes.
+No attachment path is accepted. Unknown fields are rejected. Read exactly one line per request.
+
+- A reply carries the same id and a `reply` string (up to 32,768 bytes before
+  JSON escaping). Display it as text. Never forward it to the editor command API.
+- Reset returns the id and `"reset":true`. It runs in order and cannot cancel a turn.
+- Errors carry an `error` code and the id, or null when the frame or id cannot
+  be read. Check framing for `invalid_request`, `frame_too_large` or
+  `message_too_large`. Check CLI installation for `unavailable`, and sign-in
+  and CLI compatibility for `provider_failed`. Retry explicitly after
+  `timeout`, `empty_reply` or `reply_too_large`. EOF means disconnected.
+
+## Context and limits
+
+Each Codex turn starts a separate ephemeral CLI invocation in the read-only shell
+sandbox with user configuration ignored and apps and plugins disabled. The
+bridge resends the last four successful exchanges held in memory. Reset clears
+that local history. It cannot erase provider records or resume a terminal session.
+The provider can read project files and send context to its service. Only use
+trusted checkouts and prompts appropriate for that service.
+
+The timeout is 120 seconds. On POSIX the bridge stops the launcher's process
+group on timeout or panel process exit. Windows uses `taskkill /T` to stop
+the provider tree. The bridge
+does not stream partial answers or execute editor actions.
+
+## Pin recent gameplay
+
+Enable recording separately in a native debug build. It runs locally without
+Python or a provider account.
+
+```sh
+INSICULOUS_BOOKMARKS=1 cargo run --features harness --example hello_world
+```
+
+Press **F12** during play to pin the last 300 completed frames (about five
+seconds at 60 fps). Play continues. Press **F8** to compare A and B in the
+panel, removing any attachment preview first. Page Up and Page Down scroll.
+A third pin replaces the oldest. Compare frame ranges, simulated duration,
+peak simulation delta, entity counts and input totals. The engine clamps
+simulation delta, so the peak can understate a wall-clock stall.
+
+Remove any pending or visible attachment preview to use these panel controls.
+
+- **F11** saves the available pins under `target/gameplay/` in the original
+  working directory. The engine checkout ignores this folder. Export is
+  synchronous and uses a new file for each save. Non-finite values such as
+  NaN cause an explicit error before any file is written.
+- **F6** in the panel clears both pins and rolling history. Recording resumes
+  immediately. Existing files remain. F9 only resets chat.
+
+The recorder sees gameplay events after chat capture, including physical
+keys, pointer coordinates, gamepad input and focus loss. Keys typed in game
+or editor fields can reveal text. Keep exports private. They are never
+attached to chat automatically, but the CLI can read files in its workspace.
+Each frame includes window size, simulation delta, post-step time scale and
+entity count. At most 64 events per frame are saved. Excess events still
+reach the game and appear in the lost count.
+
+For a trusted local fixture enable both `engine_core/harness` and
+`engine_core/test-support` in a native debug test. With a configured
+`GameHarness`, call `game.replay_bookmark(&bytes, 0)?` for A or use index 1
+for B. It rejects lost input before advancing and returns the frame count
+on success. It drives the same frame and key callbacks as a headless step,
+including repeat flags, with the virtual audio clock advanced by each delta from the last harness step.
+Use a matching starting state, including held controls, bindings, RNG,
+startup cards and prior game state. A rolling window cannot reconstruct
+those or recover the exact ordering of resizes between frames.
+
+On Iroh, a debug run of `cargo test -p engine_core --features harness
+measure_full_window_cost -- --nocapture` averaged 553 ns per capture over
+10,000 warmed frames with 64 mouse moves each, and 162 microseconds per pin
+over 100 pins. Frame and event buffers held 771,264 bytes with both pins
+full. This measures recorder work, excluding allocator overhead, rendering,
+file export and the game's own update.
+
+## Review edits in a terminal
+
+From a trusted engine checkout, run the companion in an interactive terminal.
+It asks before building the native debug editor and opening the project.
+Omit `--edits` for read-only chat and listing. Plain replies always stay text.
+
+```sh
+python3 -B scripts/harness_edits.py examples --edits
+```
+
+The terminal owns a separate Codex conversation. It reads from the engine
+checkout, even for an external scene project. The CLI can send files to its
+service. Only your instructions and the proposal format go into the question.
+The companion keeps four successful exchanges in memory across editor launches.
+Use `/reset` to clear them or `/quit` to exit. The F8 sessions end with the window.
+
+1. Use `/list` to find a live ID. In a saved scene try
+   `/rename 18 suggest a name for the player`, substituting the ID.
+   Check the project, scene, entity, old name and proposed name. Enter the
+   fresh code to approve or press Enter alone to decline. A new scene, Play,
+   an intervening API request or a changed name invalidates the preview.
+   Ctrl+Z in the editor undoes the rename. Save explicitly to keep it.
+2. Close the editor yourself. Find the line containing `let title =` in
+   `src/bin/editor.rs`. Try `/source 52 prefix the window title with Test`
+   using the actual one-based line number. Proposals must be a single
+   printable ASCII JSON string after decoding. Review the escaped byte
+   strings, including indentation. The companion preserves LF and CRLF.
+3. Approving the source preview writes that line, runs the workspace tests,
+   builds and launches the editor for the same project. **These steps run
+   code as you.** Use a trusted single-writer checkout. The companion checks
+   file identity and all bytes before atomic replacement and between stages.
+   There is no filesystem lock against a simultaneous writer. It refuses
+   redirected or hard-linked source. Other files are outside this check.
+4. If testing or building fails, the edit stays on disk and launch stops.
+   Use `/undo` with the editor closed to preview the reverse change and
+   approve the same test and launch steps. Only the most recent source
+   change is reversible and only while this terminal session lives.
+   Ask about your last exchange to check continuity. The editor opens
+   the project's first scene as usual.
+
+Ctrl+C during a command returns to the prompt with chat and source undo
+intact. An editor response has 30 seconds to arrive. A failed startup stops
+that child. If a running editor stops responding or produces malformed
+output, the terminal disconnects and leaves the window open. Check for
+any pending change and save work there before closing it. Quitting the
+terminal also leaves an open editor window alone.
+
+Offline checks use `python3 -B scripts/test_harness_edits.py` and
+`cargo test -p editor_integration --features harness api::approval`.

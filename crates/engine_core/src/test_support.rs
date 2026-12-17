@@ -125,6 +125,8 @@ pub fn frame(input: &mut InputHandler, events: &[InputEvent]) {
 /// Keyboard and mouse events are, and a key event also reaches the game's
 /// `on_key_pressed` / `on_key_released` as the window loop delivers it.
 pub struct GameHarness<G: Game> {
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    last_audio_step: Option<common::clock::Instant>,
     runner: GameRunner<G>,
     window_size: Vec2,
     delta_time: f32,
@@ -157,6 +159,8 @@ impl<G: Game> GameHarness<G> {
     pub fn with_startup_splashes(game: G, config: GameConfig) -> Self {
         let window_size = Vec2::new(config.width as f32, config.height as f32);
         Self {
+            #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+            last_audio_step: None,
             runner: GameRunner::headless(game, config),
             window_size,
             delta_time: 1.0 / 60.0,
@@ -191,7 +195,15 @@ impl<G: Game> GameHarness<G> {
     /// at once — the window loop's order, `init` included: a key before the
     /// first frame runs `init` first, there and here.
     pub fn step(&mut self, delta_time: f32, events: &[InputEvent]) {
-        self.step_at(delta_time, events, common::clock::Instant::now());
+        let now = common::clock::Instant::now();
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        let now = match self.last_audio_step {
+            Some(previous) if previous > now => {
+                previous + std::time::Duration::try_from_secs_f32(delta_time).unwrap_or_default()
+            }
+            _ => now,
+        };
+        self.step_at(delta_time, events, now);
     }
 
     /// [`step`](Self::step) driving the audio manager's virtual clock at `now`
@@ -202,16 +214,58 @@ impl<G: Game> GameHarness<G> {
         events: &[InputEvent],
         now: common::clock::Instant,
     ) {
-        for event in events {
+        self.step_with_repeats(delta_time, events, now, 0);
+    }
+
+    fn step_with_repeats(
+        &mut self,
+        delta_time: f32,
+        events: &[InputEvent],
+        now: common::clock::Instant,
+        repeats: u64,
+    ) {
+        for (index, event) in events.iter().enumerate() {
             self.runner.queue_input_event(event.clone());
             let (key, state) = match *event {
                 InputEvent::KeyPressed(key) => (key, ElementState::Pressed),
                 InputEvent::KeyReleased(key) => (key, ElementState::Released),
                 _ => continue,
             };
-            self.runner.dispatch_key_event(key, state, false, self.window_size);
+            let repeat = index < u64::BITS as usize && repeats & (1 << index) != 0;
+            self.runner.dispatch_key_event(key, state, repeat, self.window_size);
+        }
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        {
+            self.last_audio_step = Some(now);
         }
         self.ui_commands = self.runner.step_frame_at(delta_time, self.window_size, now);
+    }
+
+    /// Replay one trusted local export (A = 0, B = 1) from a matching game and input state.
+    /// Reject a truncated input stream before stepping. Returns the number of frames played.
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    pub fn replay_bookmark(&mut self, json: &[u8], pin: usize) -> Result<usize, String> {
+        let pins: Vec<Vec<crate::bookmarks::Frame>> =
+            serde_json::from_slice(json).map_err(|error| error.to_string())?;
+        let frames = pins.get(pin).ok_or("Missing bookmark")?;
+        for frame in frames {
+            if frame.dropped != 0 || frame.events.len() > u64::BITS as usize {
+                return Err(format!("Incomplete input at frame {}", frame.number));
+            }
+            if !(0.0..=crate::MAX_DELTA_TIME).contains(&frame.delta_seconds) {
+                return Err(format!("Invalid delta at frame {}", frame.number));
+            }
+        }
+        let mut now = self.last_audio_step.unwrap_or_else(common::clock::Instant::now);
+        for frame in frames {
+            let size = Vec2::from_array(frame.size);
+            if self.window_size != size {
+                self.set_window_size(size);
+            }
+            now += std::time::Duration::from_secs_f32(frame.delta_seconds);
+            self.step_with_repeats(frame.delta_seconds, &frame.events, now, frame.repeats);
+        }
+        Ok(frames.len())
     }
 
     /// Deliver a platform auto-repeat for a held key. The callback runs now,

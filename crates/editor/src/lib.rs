@@ -149,7 +149,8 @@ pub use hierarchy::{
     ScriptRowButton, ScriptRowPress, SelectionRowFills, PRIMARY_ACCENT_WIDTH,
 };
 pub use clipboard::{
-    capture_entity_tree, spawn_entity_tree, uncaptured_component_names, ClipboardEntity,
+    capture_entity_tree, patch_clipboard_tree, spawn_entity_tree, uncaptured_component_names,
+    ClipboardEntity,
     DeleteTreeCommand, SpawnTreeCommand,
 };
 pub use grid::{render_grid_overlay, GridColors, GridConfig, GridLineKind, GridRenderer, GridSegment};

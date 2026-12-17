@@ -1,0 +1,197 @@
+use super::Harness;
+use glam::Vec2;
+use ui::{Rect, UIContext, UiLayer};
+
+const SIZE: f32 = 16.0;
+const STEP: f32 = 23.0;
+const PAD: f32 = 16.0;
+
+#[derive(Default)]
+pub(super) struct Layout {
+    width: f32,
+    lines: Vec<String>,
+}
+
+fn wrap(ui: &UIContext, text: &str, width: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    for paragraph in text.lines() {
+        let mut line = String::new();
+        let mut used = 0.0;
+        for character in paragraph.chars() {
+            let advance = ui
+                .measure_text_styled(character.encode_utf8(&mut [0; 4]), SIZE)
+                .x;
+            if used + advance > width && !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+                used = 0.0;
+            }
+            line.push(character);
+            used += advance;
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+impl Harness {
+    pub(in crate::game) fn draw(&mut self, ui: &mut UIContext) {
+        if self.chat.poll() {
+            self.layout = Layout::default();
+            if self.chat.error.is_none() {
+                self.draft = ui::TextEditState::default();
+                self.scroll = 0;
+            }
+        }
+        if !self.open {
+            return;
+        }
+        let window = ui.window_size();
+        let width = window.x.min(540.0);
+        let left = window.x - width;
+        let bounds = Rect::new(left, 0.0, width, window.y);
+        let theme = ui.theme().clone();
+        let ink = theme.text.color;
+        let accent = theme.text_input.focus_ring;
+        let x = left + PAD;
+        let available = (width - 2.0 * PAD).max(1.0);
+        ui.begin_overlay_in(UiLayer::Modal, bounds);
+        ui.push_clip_rect(bounds);
+        ui.rect(bounds, theme.panel.background.with_alpha(1.0));
+        ui.rect(Rect::new(left, 0.0, 2.0, window.y), accent);
+        ui.label_styled("Harness", Vec2::new(x, 34.0), ink, 22.0);
+        ui.label_styled(
+            if self.chat.claude {
+                "Claude    /    F5 sessions    /    Esc close"
+            } else {
+                "Codex    /    F5 sessions    /    Esc close"
+            },
+            Vec2::new(x + 120.0, 33.0),
+            ink,
+            14.0,
+        );
+        ui.rect(Rect::new(x, 49.0, available, 1.0), theme.panel.border);
+        let field = Rect::new(x, window.y - 84.0, available, 42.0);
+        let mut can_send = true;
+        if let Some(attachment) = &self.chat.attachment {
+            let screenshot = attachment.png_hex.is_some();
+            let label = if screenshot {
+                "Window attached    /    F10 to remove"
+            } else {
+                "State attached    /    F7 to remove"
+            };
+            ui.label_styled(label, Vec2::new(x, 80.0), ink, SIZE);
+            let mut top = 110.0;
+            for line in wrap(ui, &attachment.summary, available) {
+                can_send &= ui.measure_text_styled(&line, SIZE).x <= available;
+                ui.label_styled(&line, Vec2::new(x, top), ink, SIZE);
+                top += STEP;
+            }
+            can_send &= top < field.y - 40.0;
+            if let Some((texture, ratio)) = self.preview.texture {
+                let height = (field.y - top - 42.0).min(available / ratio);
+                can_send &= height >= 64.0;
+                if height > 0.0 {
+                    ui.image(
+                        Rect::new(x, top, height * ratio, height),
+                        texture.id,
+                        ui::Color::WHITE,
+                    );
+                }
+            }
+        } else {
+            let visible = ((field.y - 112.0) / STEP).max(0.0) as usize;
+            if self.layout.width != available {
+                let text = if let Some(menu) = &self.sessions.menu {
+                    menu.clone()
+                } else {
+                    let mut text = self
+                        .chat
+                        .transcript
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("\n\n");
+                    if let Some(bookmarks) = &self.bookmarks {
+                        if !text.is_empty() {
+                            text.push_str("\n\n");
+                        }
+                        text.push_str(bookmarks.summary());
+                    }
+                    text
+                };
+                self.layout.lines = wrap(ui, &text, available);
+                self.layout.width = available;
+            }
+            let lines = &self.layout.lines;
+            if self.sessions.menu.is_some() {
+                self.sessions.reviewed = available >= 280.0
+                    && lines.len() <= visible
+                    && lines
+                        .iter()
+                        .all(|line| ui.measure_text_styled(line, SIZE).x <= available);
+            }
+            self.scroll = self.scroll.min(lines.len().saturating_sub(visible));
+            let end = lines.len() - self.scroll;
+            for (index, line) in lines[end.saturating_sub(visible)..end].iter().enumerate() {
+                ui.label_styled(line, Vec2::new(x, 80.0 + index as f32 * STEP), ink, SIZE);
+            }
+            if lines.is_empty() && !self.chat.claude {
+                ui.label_styled("Ask about the project.", Vec2::new(x, 84.0), ink, SIZE);
+                ui.label_styled(
+                    "F7 previews state. F10 previews this window.",
+                    Vec2::new(x, 110.0),
+                    ink,
+                    SIZE,
+                );
+            }
+        }
+        self.preview.visible = can_send;
+        let status = if self.sessions.menu.is_some() {
+            self.menu_status()
+        } else if self.preview.busy() {
+            "Preparing preview..."
+        } else if !can_send {
+            "Enlarge window to review before sending"
+        } else if self.chat.pending {
+            "Waiting for reply..."
+        } else {
+            self.chat.error.unwrap_or("Enter to send or retry")
+        };
+        ui.label_styled(status, Vec2::new(x, field.y - 14.0), ink, 15.0);
+        if self.sessions.menu.is_some() {
+            ui.pop_clip_rect();
+            ui.end_overlay();
+            return;
+        }
+        ui.rect(field, theme.text_input.background_focused);
+        ui.rect_border(field, accent, 2.0, 0.0);
+        ui.push_clip_rect(field);
+        let prefix: String = self.draft.text.chars().take(self.draft.cursor).collect();
+        // A failed transfer remains editable in the single-line field.
+        let display = self.draft.text.replace('\n', " ");
+        let advance = ui.measure_text_styled(&prefix.replace('\n', " "), SIZE).x;
+        let start = x + 10.0 - (advance + 22.0 - available).max(0.0);
+        ui.label_styled(
+            &display,
+            Vec2::new(start, field.y + 27.0),
+            theme.text_input.text_color,
+            SIZE,
+        );
+        if !self.chat.pending {
+            ui.rect(Rect::new(start + advance, field.y + 10.0, 2.0, 22.0), ink);
+        }
+        ui.pop_clip_rect();
+        ui.label_styled(
+            if self.chat.claude {
+                "Text only    PgUp/Dn scroll    F9 reset"
+            } else {
+                "F7 state    F10 window    PgUp/Dn scroll    F9 reset"
+            },
+            Vec2::new(x, window.y - 16.0),
+            ink,
+            14.0,
+        );
+        ui.pop_clip_rect();
+        ui.end_overlay();
+    }
+}
