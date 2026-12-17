@@ -217,7 +217,7 @@ fn decode(line: &str, identifier: u32) -> Answer {
             "timeout" => "Request timed out.",
             "reply_too_large" => "Ask for a shorter reply.",
             "message_too_large" => "Shorten your message.",
-            "claude_unavailable" => "Claude CLI missing. F5 switches sessions.",
+            "claude_unavailable" => "Claude CLI missing. Install it or switch to Codex.",
             "claude_failed" => "Claude failed. Retry or check your login or API key.",
             _ => OFFLINE,
         });
