@@ -59,6 +59,10 @@ impl<G: Game> EditorGame<G> {
         // about to capture, and a macro pushed after Stop's
         // restore would undo against the wrong world.
         self.commit_open_api_batch("Play");
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        {
+            self.api.pending_rename = None;
+        }
         // The Play boundary is taken AFTER the batch commit: the batch's
         // macro belongs to the authored history, not to the session.
         self.command_history.begin_session();

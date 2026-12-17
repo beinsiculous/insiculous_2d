@@ -226,6 +226,10 @@ impl<G: Game> EditorGame<G> {
         // A stale API batch would hold commands referencing the replaced
         // world — drop it before mirroring so the frame reads clean.
         self.api.batch = None;
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        {
+            self.api.pending_rename = None;
+        }
         self.sync_dirty_mirror();
         self.editor.selection.clear();
         self.gizmo_drag = None;

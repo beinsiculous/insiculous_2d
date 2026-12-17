@@ -181,3 +181,53 @@ measure_full_window_cost -- --nocapture` averaged 553 ns per capture over
 over 100 pins. Frame and event buffers held 771,264 bytes with both pins
 full. This measures recorder work, excluding allocator overhead, rendering,
 file export and the game's own update.
+
+## Review edits in a terminal
+
+From a trusted engine checkout, run the companion in an interactive terminal.
+It asks before building the native debug editor and opening the project.
+Omit `--edits` for read-only chat and listing. Plain replies always stay text.
+
+```sh
+python3 -B scripts/harness_edits.py examples --edits
+```
+
+The terminal owns a separate Codex conversation. It reads from the engine
+checkout, even for an external scene project. The CLI can send files to its
+service. Only your instructions and the proposal format go into the question.
+The companion keeps four successful exchanges in memory across editor launches.
+Use `/reset` to clear them or `/quit` to exit. The F8 sessions end with the window.
+
+1. Use `/list` to find a live ID. In a saved scene try
+   `/rename 18 suggest a name for the player`, substituting the ID.
+   Check the project, scene, entity, old name and proposed name. Enter the
+   fresh code to approve or press Enter alone to decline. A new scene, Play,
+   an intervening API request or a changed name invalidates the preview.
+   Ctrl+Z in the editor undoes the rename. Save explicitly to keep it.
+2. Close the editor yourself. Find the line containing `let title =` in
+   `src/bin/editor.rs`. Try `/source 52 prefix the window title with Test`
+   using the actual one-based line number. Proposals must be a single
+   printable ASCII JSON string after decoding. Review the escaped byte
+   strings, including indentation. The companion preserves LF and CRLF.
+3. Approving the source preview writes that line, runs the workspace tests,
+   builds and launches the editor for the same project. **These steps run
+   code as you.** Use a trusted single-writer checkout. The companion checks
+   file identity and all bytes before atomic replacement and between stages.
+   There is no filesystem lock against a simultaneous writer. It refuses
+   redirected or hard-linked source. Other files are outside this check.
+4. If testing or building fails, the edit stays on disk and launch stops.
+   Use `/undo` with the editor closed to preview the reverse change and
+   approve the same test and launch steps. Only the most recent source
+   change is reversible and only while this terminal session lives.
+   Ask about your last exchange to check continuity. The editor opens
+   the project's first scene as usual.
+
+Ctrl+C during a command returns to the prompt with chat and source undo
+intact. An editor response has 30 seconds to arrive. A failed startup stops
+that child. If a running editor stops responding or produces malformed
+output, the terminal disconnects and leaves the window open. Check for
+any pending change and save work there before closing it. Quitting the
+terminal also leaves an open editor window alone.
+
+Offline checks use `python3 -B scripts/test_harness_edits.py` and
+`cargo test -p editor_integration --features harness api::approval`.
