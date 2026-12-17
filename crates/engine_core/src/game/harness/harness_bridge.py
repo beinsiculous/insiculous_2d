@@ -3,6 +3,7 @@
 
 from collections import deque
 import binascii
+from contextlib import nullcontext
 import json
 import os
 import queue
@@ -52,28 +53,43 @@ def stop_provider(process):
             process.kill()
 
 
-def ask_codex(prompt, image=None, *, disconnected=None):
+def ask_codex(prompt, image=None, *, disconnected=None, claude=False):
     """Run a fresh read-only turn in the launch directory, returning only its final text."""
     with tempfile.TemporaryDirectory(prefix="harness-") as directory:
         result = Path(directory) / "answer"
-        executable = shutil.which("codex")
+        executable = shutil.which("claude" if claude else "codex")
         if not executable:
-            raise ProviderError("unavailable")
+            raise ProviderError("claude_unavailable" if claude else "unavailable")
         command = [
             executable, "exec", "--ephemeral", "--sandbox", "read-only",
             "--ignore-user-config", "--disable", "apps", "--disable", "plugins",
             "--output-last-message", str(result), "-",
         ]
-        if image is not None:
+        options = {"env": {key: value for key, value in os.environ.items()
+                           if key.upper() != "ANTHROPIC_API_KEY"}}
+        if claude:
+            if image is not None:
+                raise ProviderError("invalid_image")
+            command = [executable, "--safe-mode", "--print", "--no-session-persistence",
+                       "--tools", "", "--strict-mcp-config", "--output-format", "text"]
+            # Safe mode needs the real profile for CLI login, but the working directory stays empty.
+            allowed = ("PATH", "SystemRoot", "SystemDrive", "COMSPEC", "PATHEXT",
+                       "HOME", "USERPROFILE", "ANTHROPIC_API_KEY")
+            options = dict(cwd=directory, env={
+                **{key: os.environ[key] for key in allowed if key in os.environ},
+                "TEMP": directory, "TMP": directory, "TMPDIR": directory,
+                "APPDATA": directory, "LOCALAPPDATA": directory,
+            })
+        elif image is not None:
             screenshot = Path(directory) / "frame.png"
             screenshot.write_bytes(image)
             command[-1:] = ["--image", str(screenshot), "-"]
         # A file keeps a stalled launcher from blocking the writer on a full stdin pipe.
-        with tempfile.TemporaryFile() as question:
+        with tempfile.TemporaryFile() as question, (result.open("wb") if claude else nullcontext()) as output:
             question.write(prompt.encode())
             question.seek(0)
             with subprocess.Popen(
-                command, stdin=question, stdout=subprocess.DEVNULL,
+                command, stdin=question, stdout=output if claude else subprocess.DEVNULL, **options,
                 stderr=subprocess.DEVNULL, start_new_session=os.name == "posix",
             ) as process:
                 deadline = time.monotonic() + TIMEOUT_SECONDS
@@ -87,7 +103,7 @@ def ask_codex(prompt, image=None, *, disconnected=None):
                     except subprocess.TimeoutExpired:
                         continue
                 if process.returncode:
-                    raise ProviderError("provider_failed")
+                    raise ProviderError("claude_failed" if claude else "provider_failed")
 
         with result.open("rb") as answer:
             data = answer.read(MAX_REPLY_BYTES + 1)
@@ -164,7 +180,7 @@ def frames(source):
             yield frame
 
 
-def serve(source, destination, provider=ask_codex, *, panel=False):
+def serve(source, destination, provider=ask_codex, *, panel=False, claude=False):
     """Panel EOF cancels active work. Standalone input drains before exiting."""
     history = deque(maxlen=HISTORY_TURNS)
     disconnected = threading.Event()
@@ -208,7 +224,7 @@ def serve(source, destination, provider=ask_codex, *, panel=False):
             else:
                 if panel:
                     response = respond(request, history, lambda *args: ask_codex(
-                        *args, disconnected=disconnected))
+                        *args, disconnected=disconnected, claude=claude))
                 else:
                     response = respond(request, history, provider)
         if interrupted or disconnected.is_set():
@@ -222,6 +238,7 @@ if __name__ == "__main__":
         signal.signal(signal.SIGINT, interrupt_panel)
         signal.signal(signal.SIGTERM, interrupt_panel)
         # A blocked daemon must not hold the interpreter's stdin lock on exit.
-        serve(os.fdopen(os.dup(sys.stdin.fileno()), "rb"), sys.stdout.buffer, panel=True)
+        serve(os.fdopen(os.dup(sys.stdin.fileno()), "rb"), sys.stdout.buffer,
+              panel=True, claude="--claude" in sys.argv[1:])
     else:
         serve(sys.stdin.buffer, sys.stdout.buffer)

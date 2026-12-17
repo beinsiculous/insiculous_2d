@@ -60,7 +60,11 @@ impl Harness {
         ui.rect(Rect::new(left, 0.0, 2.0, window.y), accent);
         ui.label_styled("Harness", Vec2::new(x, 34.0), ink, 22.0);
         ui.label_styled(
-            "Read only    /    Esc to close",
+            if self.chat.claude {
+                "Claude    /    F5 sessions    /    Esc close"
+            } else {
+                "Codex    /    F5 sessions    /    Esc close"
+            },
             Vec2::new(x + 120.0, 33.0),
             ink,
             14.0,
@@ -97,23 +101,41 @@ impl Harness {
         } else {
             let visible = ((field.y - 112.0) / STEP).max(0.0) as usize;
             if self.layout.width != available {
-                let mut text = self.chat.transcript.iter().cloned().collect::<Vec<_>>().join("\n\n");
-                if let Some(bookmarks) = &self.bookmarks {
-                    if !text.is_empty() {
-                        text.push_str("\n\n");
+                let text = if let Some(menu) = &self.sessions.menu {
+                    menu.clone()
+                } else {
+                    let mut text = self
+                        .chat
+                        .transcript
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("\n\n");
+                    if let Some(bookmarks) = &self.bookmarks {
+                        if !text.is_empty() {
+                            text.push_str("\n\n");
+                        }
+                        text.push_str(bookmarks.summary());
                     }
-                    text.push_str(bookmarks.summary());
-                }
+                    text
+                };
                 self.layout.lines = wrap(ui, &text, available);
                 self.layout.width = available;
             }
             let lines = &self.layout.lines;
+            if self.sessions.menu.is_some() {
+                self.sessions.reviewed = available >= 280.0
+                    && lines.len() <= visible
+                    && lines
+                        .iter()
+                        .all(|line| ui.measure_text_styled(line, SIZE).x <= available);
+            }
             self.scroll = self.scroll.min(lines.len().saturating_sub(visible));
             let end = lines.len() - self.scroll;
             for (index, line) in lines[end.saturating_sub(visible)..end].iter().enumerate() {
                 ui.label_styled(line, Vec2::new(x, 80.0 + index as f32 * STEP), ink, SIZE);
             }
-            if lines.is_empty() {
+            if lines.is_empty() && !self.chat.claude {
                 ui.label_styled("Ask about the project.", Vec2::new(x, 84.0), ink, SIZE);
                 ui.label_styled(
                     "F7 previews state. F10 previews this window.",
@@ -124,7 +146,9 @@ impl Harness {
             }
         }
         self.preview.visible = can_send;
-        let status = if self.preview.busy() {
+        let status = if self.sessions.menu.is_some() {
+            self.menu_status()
+        } else if self.preview.busy() {
             "Preparing preview..."
         } else if !can_send {
             "Enlarge window to review before sending"
@@ -134,14 +158,21 @@ impl Harness {
             self.chat.error.unwrap_or("Enter to send or retry")
         };
         ui.label_styled(status, Vec2::new(x, field.y - 14.0), ink, 15.0);
+        if self.sessions.menu.is_some() {
+            ui.pop_clip_rect();
+            ui.end_overlay();
+            return;
+        }
         ui.rect(field, theme.text_input.background_focused);
         ui.rect_border(field, accent, 2.0, 0.0);
         ui.push_clip_rect(field);
         let prefix: String = self.draft.text.chars().take(self.draft.cursor).collect();
-        let advance = ui.measure_text_styled(&prefix, SIZE).x;
+        // A failed transfer remains editable in the single-line field.
+        let display = self.draft.text.replace('\n', " ");
+        let advance = ui.measure_text_styled(&prefix.replace('\n', " "), SIZE).x;
         let start = x + 10.0 - (advance + 22.0 - available).max(0.0);
         ui.label_styled(
-            &self.draft.text,
+            &display,
             Vec2::new(start, field.y + 27.0),
             theme.text_input.text_color,
             SIZE,
@@ -151,7 +182,11 @@ impl Harness {
         }
         ui.pop_clip_rect();
         ui.label_styled(
-            "F7 state    F10 window    PgUp/Dn scroll    F9 reset",
+            if self.chat.claude {
+                "Text only    PgUp/Dn scroll    F9 reset"
+            } else {
+                "F7 state    F10 window    PgUp/Dn scroll    F9 reset"
+            },
             Vec2::new(x, window.y - 16.0),
             ink,
             14.0,

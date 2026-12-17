@@ -41,6 +41,8 @@ impl Question {
 /// One pending question at a time. A failed turn leaves the draft available to retry.
 #[derive(Default)]
 pub(super) struct Chat {
+    pub project: Option<std::path::PathBuf>,
+    pub claude: bool,
     pub draft: String,
     pub attachment: Option<Attachment>,
     pub transcript: std::collections::VecDeque<String>,
@@ -56,7 +58,11 @@ impl Chat {
         }
         if reset {
             // Dropping the idle pipe also discards the provider history, even if offline.
-            *self = Self::default();
+            *self = Self {
+                project: self.project.take(),
+                claude: self.claude,
+                ..Self::default()
+            };
             return;
         }
         if self.draft.trim().is_empty() {
@@ -84,7 +90,7 @@ impl Chat {
         };
         self.bridge = None;
         self.transcript.clear();
-        match Bridge::start() {
+        match Bridge::start(self.project.clone(), self.claude) {
             Ok(bridge) if bridge.requests.send(question).is_ok() => {
                 self.bridge = Some(bridge);
                 self.pending = true;
@@ -135,13 +141,21 @@ struct Bridge {
 }
 
 impl Bridge {
-    fn start() -> Result<Self, &'static str> {
+    fn start(project: Option<std::path::PathBuf>, claude: bool) -> Result<Self, &'static str> {
+        let mut command = Command::new(if cfg!(windows) { "python" } else { "python3" });
+        command.args(["-I", "-c", SCRIPT, "--panel"]);
+        if let Some(root) = project {
+            command.current_dir(root);
+        }
+        if claude {
+            command.arg("--claude");
+        }
         let (requests, incoming) = mpsc::channel();
         let (outgoing, answers) = mpsc::channel();
         std::thread::Builder::new()
             .name("harness".into())
             .spawn(move || {
-                if run(incoming, &outgoing).is_err() {
+                if run(command, incoming, &outgoing).is_err() {
                     let _ = outgoing.send(Err(DISCONNECTED));
                 }
             })
@@ -158,9 +172,12 @@ impl Bridge {
     }
 }
 
-fn run(incoming: Receiver<Question>, outgoing: &Sender<Answer>) -> std::io::Result<()> {
-    let mut child = Command::new(if cfg!(windows) { "python" } else { "python3" })
-        .args(["-I", "-c", SCRIPT, "--panel"])
+fn run(
+    mut command: Command,
+    incoming: Receiver<Question>,
+    outgoing: &Sender<Answer>,
+) -> std::io::Result<()> {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -200,6 +217,8 @@ fn decode(line: &str, identifier: u32) -> Answer {
             "timeout" => "Request timed out.",
             "reply_too_large" => "Ask for a shorter reply.",
             "message_too_large" => "Shorten your message.",
+            "claude_unavailable" => "Claude CLI missing. F5 switches sessions.",
+            "claude_failed" => "Claude failed. Retry or check your login or API key.",
             _ => OFFLINE,
         });
     }

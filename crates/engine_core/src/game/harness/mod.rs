@@ -3,6 +3,7 @@
 mod attachment;
 mod bridge;
 mod panel;
+mod sessions;
 
 use bridge::Chat;
 use input::InputHandler;
@@ -20,6 +21,7 @@ pub(super) struct Harness {
     captured: HashSet<PhysicalKey>,
     draft: TextEditState,
     chat: Chat,
+    sessions: sessions::Sessions,
     preview: attachment::Preview,
     scroll: usize,
     layout: panel::Layout,
@@ -92,6 +94,9 @@ impl Harness {
 
     fn press(&mut self, key: PhysicalKey, text: Option<&str>, repeat: bool) {
         use KeyCode::*;
+        if self.session_key(key, repeat) {
+            return;
+        }
         if let (Some(bookmarks), PhysicalKey::Code(code)) = (&mut self.bookmarks, key) {
             match code {
                 F12 if !repeat => bookmarks.pin(),
@@ -128,9 +133,15 @@ impl Harness {
             PhysicalKey::Code(PageDown) => self.scroll = self.scroll.saturating_sub(4),
             _ if self.chat.pending => {}
             PhysicalKey::Code(Enter | NumpadEnter | F9) if self.preview.busy() => {}
+            PhysicalKey::Code(F7 | F10) if self.chat.claude => {
+                self.chat.error = Some("Claude accepts text only.");
+            }
             PhysicalKey::Code(F7) if !repeat => self.toggle(attachment::Kind::State),
             PhysicalKey::Code(F10) if !repeat => self.toggle(attachment::Kind::Screenshot),
             PhysicalKey::Code(Enter | NumpadEnter) if !repeat => {
+                if !self.project_ready() {
+                    return;
+                }
                 if !self.draft.text.trim().is_empty()
                     && (self.chat.attachment.is_none() || self.preview.visible)
                 {

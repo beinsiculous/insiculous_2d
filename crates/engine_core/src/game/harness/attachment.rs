@@ -144,6 +144,9 @@ fn encode(frame: renderer::CapturedFrame, stamp: String) -> Option<(Attachment, 
 impl<G: Game> GameRunner<G> {
     pub(in crate::game) fn draw_harness(&mut self) {
         let panel = &mut self.harness;
+        if let Some(assets) = &self.asset_manager {
+            panel.bind_project(assets.base_path());
+        }
         let preview = &mut panel.preview;
         if panel.chat.attachment.is_none() {
             if let Some((texture, _)) = preview.texture.take() {

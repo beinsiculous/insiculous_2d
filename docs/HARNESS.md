@@ -36,9 +36,47 @@ to retry while chat stays open. Attachments are excluded from subsequent
 requests, although the assistant's answer may describe the attachment and
 remain in conversation history. Use F9 to clear that history.
 
-The CLI works from the process launch directory, which may differ from the
-project opened in the editor. Use trusted checkouts. It can read files there
-and send context to the provider. Switching scenes does not reset history.
+## Select a session or hand off an exchange
+
+Press **F5** in chat to check the project directory and destination. Remove
+attachments and wait for any pending turn first. **F1** switches to the
+other session without sending anything. Each keeps a separate draft and up
+to four completed turns in this window. F9 clears only the selected session.
+A new window starts fresh. There is no terminal session lookup, last-session
+fallback or provider-side resume. If a bridge disconnects, start a fresh
+conversation and type a summary. Switching scenes within a project keeps
+history. Changing the asset base clears both sessions.
+
+Codex starts in the editor project directory. For games the directory is
+the asset base, stripping a final `assets` component. Use trusted projects.
+Codex can read files there and send context to its service.
+
+Claude requires a `claude` executable on PATH with `--safe-mode`. Sign in
+with the Claude CLI or set `ANTHROPIC_API_KEY`. The CLI uses your home
+directory to find its login. Claude may see your account email. Subscription
+chats count toward plan limits and API keys can incur API charges.
+
+Claude receives text only. The bridge runs it in a temporary working
+directory with tools, MCP servers and session persistence disabled. Safe
+mode skips customizations such as CLAUDE.md. Managed policies and managed
+plugin hooks may still apply. The bridge does not copy Codex credentials.
+If unavailable, use F5 then F1 to return to Codex. No automatic retries.
+
+To try a transfer, ask Codex to remember “apricot” and reply OK, using
+plain ASCII. After the reply, press F5 then **F2**. Check the complete
+message for private text, including any secrets quoted by the assistant.
+**Esc** discards it. **F3** sends the preview to a fresh Claude session.
+Ask Claude which word it received. F5 then F1 returns to the Codex draft.
+
+Only the last successful question and answer travel with the displayed
+continuation instruction. No draft, attachment bytes, earlier turns or
+authentication data are copied by the bridge. Text is not redacted.
+The preview normalizes Windows line endings to LF and expands tabs to
+four spaces. A failed handoff stays editable in the Claude draft. Press
+Enter to retry. The input field displays line breaks as spaces.
+The destination must have no history or draft. Reset it first if needed.
+For text outside printable ASCII and line breaks, messages over 8192 bytes or a preview too large to fit,
+switch with F1 and type a short summary instead.
 
 For a game using the path dependency, run `cargo run --features engine_core/harness`
 from its checkout. The overlay uses the game's UI font. The native debug feature
@@ -82,7 +120,7 @@ No attachment path is accepted. Unknown fields are rejected. Read exactly one li
 
 ## Context and limits
 
-Each turn starts a separate ephemeral CLI invocation in the read-only shell
+Each Codex turn starts a separate ephemeral CLI invocation in the read-only shell
 sandbox with user configuration ignored and apps and plugins disabled. The
 bridge resends the last four successful exchanges held in memory. Reset clears
 that local history. It cannot erase provider records or resume a terminal session.

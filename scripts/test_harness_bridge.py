@@ -126,6 +126,40 @@ class ConversationTests(unittest.TestCase):
                 with self.assertRaises(ProcessLookupError):
                     os.kill(int(marker.read_text()), 0)
 
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_second_provider_uses_login_or_key_without_tools_or_project_context(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "claude"
+            executable.write_text("""#!/bin/sh
+test "$HOME" = "$(dirname "$0")" && test "$USERPROFILE" = "$HOME" || exit 1
+test "$PWD" = "$TMPDIR" && test "$PWD" != "$HOME" && test ! -e .git || exit 1
+test -z "$OPENAI_API_KEY" && test -z "$CODEX_HOME" || exit 1
+test "$1 $2 $3" = '--safe-mode --print --no-session-persistence' || exit 1
+test "$4" = --tools && test -z "$5" && test "$6" = --strict-mcp-config || exit 1
+echo "${ANTHROPIC_API_KEY:-login}"
+cat
+""")
+            executable.chmod(0o700)
+            with patch.dict(os.environ, PATH=directory + os.pathsep + os.defpath,
+                            HOME=directory, USERPROFILE=directory, CODEX_HOME="private",
+                            OPENAI_API_KEY="private", clear=True):
+                self.assertEqual(bridge.ask_codex("preview", claude=True), "login\npreview")
+                os.environ["ANTHROPIC_API_KEY"] = "own"
+                self.assertEqual(bridge.ask_codex("preview", claude=True), "own\npreview")
+                with self.assertRaisesRegex(bridge.ProviderError, "invalid_image"):
+                    bridge.ask_codex("preview", PIXEL, claude=True)
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_missing_recipient_and_failed_turn_are_distinct(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, PATH=directory):
+            with self.assertRaisesRegex(bridge.ProviderError, "claude_unavailable"):
+                bridge.ask_codex("preview", claude=True)
+            executable = Path(directory) / "claude"
+            executable.write_text("#!/bin/sh\nexit 1\n")
+            executable.chmod(0o700)
+            with self.assertRaisesRegex(bridge.ProviderError, "claude_failed"):
+                bridge.ask_codex("preview", claude=True)
+
     def test_missing_cli_is_reported(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, PATH=directory):
             self.assertEqual(exchange(message(1, "hello"), bridge.ask_codex),
