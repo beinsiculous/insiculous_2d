@@ -1,4 +1,5 @@
 //! One client per connection. Only the worker touches sockets or child pipes.
+use crate::SceneEdit;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -14,6 +15,7 @@ pub(super) struct Answer {
     pub version: u32,
     pub reply: String,
     pub position: Option<[f32; 2]>,
+    pub edit: Option<SceneEdit>,
 }
 
 pub(super) fn ask(executable: PathBuf, request: Value) -> mpsc::Receiver<Option<Answer>> {
@@ -64,7 +66,7 @@ pub(super) mod external {
     };
 
     pub(in super::super) struct Request {
-        pub proposal: Option<(Value, [f32; 2])>,
+        pub proposal: Option<(Value, SceneEdit)>,
         pub channel: mpsc::Sender<Value>,
         pub connected: Arc<AtomicBool>,
     }
@@ -120,6 +122,12 @@ pub(super) mod external {
     enum Operation {
         #[serde(rename = "inspect_selection")]
         Inspect { version: u32 },
+        #[serde(rename = "propose_edit")]
+        Edit {
+            version: u32,
+            snapshot: u64,
+            edit: SceneEdit,
+        },
         #[serde(rename = "propose_move")]
         Move {
             version: u32,
@@ -164,8 +172,15 @@ pub(super) mod external {
                     version: 1,
                     snapshot,
                     position,
+                }) if snapshot == sequence && previous.is_some() => previous
+                    .take()
+                    .map(|before| (before, SceneEdit::Move { position })),
+                Ok(Operation::Edit {
+                    version: 1,
+                    snapshot,
+                    edit,
                 }) if snapshot == sequence && previous.is_some() => {
-                    previous.take().map(|before| (before, position))
+                    previous.take().map(|before| (before, edit))
                 }
                 _ => {
                     writeln!(

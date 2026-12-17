@@ -31,6 +31,10 @@ pub mod web;
 #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
 mod bookmarks;
 mod game;
+#[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+mod scene_edit;
+#[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+pub use scene_edit::SceneEdit;
 mod glyph_texture_cache;
 mod scene;
 pub mod lifecycle;

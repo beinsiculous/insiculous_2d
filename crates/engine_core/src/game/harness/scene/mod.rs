@@ -2,7 +2,7 @@
 mod transport;
 
 use super::{panel::Layout, Chat, Harness, KeyCode, PhysicalKey, TextEditState};
-use crate::Game;
+use crate::{Game, SceneEdit};
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
@@ -19,7 +19,7 @@ struct Turn {
 
 struct Proposal {
     before: Value,
-    position: [f32; 2],
+    edit: SceneEdit,
     #[cfg(unix)]
     remote: Option<transport::external::Request>,
 }
@@ -43,9 +43,15 @@ impl Proposal {
 
     fn preview(&self) -> String {
         let entity = &self.before["entity"];
-        format!("{} proposes a local move\nScene {}\nEntity {} / generation {}\nName {}\nFrom {}\nTo {}\n\nF3 apply once    Esc reject",
-            self.source(), self.before["scene"].to_string().escape_default(), entity["id"], entity["generation"],entity["name"].to_string().escape_default(),
-            entity["components"]["Transform2D"]["position"],json!(self.position))
+        let change = self.edit.preview(&self.before).unwrap_or_default();
+        let label = |value: &Value| {
+            value
+                .as_str()
+                .map(|text| text.escape_default().to_string())
+                .unwrap_or_else(|| "(unnamed)".into())
+        };
+        format!("{} proposal\nScene {}\nSelection {} / generation {}\nName {}\n{change}\n\nF3 apply once    Esc reject",
+            self.source(),label(&self.before["scene"]),entity["id"],entity["generation"],label(&entity["name"]))
     }
 }
 
@@ -210,10 +216,19 @@ impl Harness {
             } else if game.tool_selection(world).as_ref() != Some(&proposal.before) {
                 json!({"error":STALE})
             } else if decision == Some(true) {
-                if game.tool_move(world, &proposal.before, proposal.position) {
-                    json!({"applied":true,"selection":game.tool_selection(world)})
+                if game.tool_edit(world, &proposal.before, &proposal.edit) {
+                    let mut applied =
+                        json!({"applied":true,"selection":game.tool_selection(world)});
+                    if matches!(
+                        proposal.edit,
+                        SceneEdit::Rename { .. } | SceneEdit::CreateSprite { .. }
+                    ) && applied["selection"]["name_warning"].is_string()
+                    {
+                        applied["warning"] = applied["selection"]["name_warning"].clone();
+                    }
+                    applied
                 } else {
-                    json!({"error":"Move refused"})
+                    json!({"error":"Edit refused"})
                 }
             } else {
                 self.tools.proposal = Some(proposal);
@@ -222,8 +237,12 @@ impl Harness {
             self.tools.visible = false;
             let message = outcome["error"]
                 .as_str()
-                .unwrap_or("Moved. Ctrl+Z undoes after closing chat.");
-            self.tool_message(format!("{}: {message}", proposal.source()));
+                .unwrap_or("Applied. Ctrl+Z undoes after closing chat.");
+            let warning = outcome["warning"]
+                .as_str()
+                .map(|text| format!("\nWarning: {text}"))
+                .unwrap_or_default();
+            self.tool_message(format!("{}: {message}{warning}", proposal.source()));
             #[cfg(unix)]
             if let Some(remote) = proposal.remote {
                 let _ = remote.channel.send(outcome);
@@ -249,18 +268,27 @@ impl Harness {
                 Err(TryRecvError::Empty) => self.tools.turn = Some(turn),
                 Ok(Some(answer)) if answer.version == 1 => {
                     self.tool_message(format!("Adapter\n{}", answer.reply));
-                    if let (Some(before), Some(position)) = (turn.before, answer.position) {
+                    let edit = match (answer.position, answer.edit) {
+                        (Some(position), None) => SceneEdit::Move { position },
+                        (None, Some(edit)) => edit,
+                        (None, None) => return,
+                        _ => {
+                            self.tool_message("Expected only one edit.".into());
+                            return;
+                        }
+                    };
+                    if let Some(before) = turn.before {
                         self.offer(
                             game,
                             world,
                             Proposal {
                                 before,
-                                position,
+                                edit,
                                 #[cfg(unix)]
                                 remote: None,
                             },
                         );
-                    } else if answer.position.is_some() {
+                    } else {
                         self.tool_message(UNAVAILABLE.into());
                     }
                 }
@@ -275,13 +303,13 @@ impl Harness {
             .as_ref()
             .and_then(|listener| listener.incoming.try_recv().ok())
         {
-            if let Some((before, position)) = remote.proposal.take() {
+            if let Some((before, edit)) = remote.proposal.take() {
                 self.offer(
                     game,
                     world,
                     Proposal {
                         before,
-                        position,
+                        edit,
                         remote: Some(remote),
                     },
                 );
@@ -296,14 +324,11 @@ impl Harness {
     }
 
     fn offer<G: Game>(&mut self, game: &G, world: &ecs::World, proposal: Proposal) {
-        let previous = &proposal.before["entity"]["components"]["Transform2D"]["position"];
         if !proposal.connected()
             || game.tool_selection(world).as_ref() != Some(&proposal.before)
-            || !previous.is_array()
-            || *previous == json!(proposal.position)
-            || !proposal.position.iter().all(|number| number.is_finite())
+            || proposal.edit.preview(&proposal.before).is_none()
         {
-            let error = "Stale or invalid move. Inspect again.";
+            let error = "Stale or invalid edit. Inspect again.";
             #[cfg(unix)]
             if let Some(remote) = proposal.remote {
                 let _ = remote.channel.send(json!({"error":error}));

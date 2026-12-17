@@ -3,12 +3,24 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import sys
 import threading
 
 VERSION = "2025-06-18"
+PAIR = {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}
+NAME = {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~](?:[ -~]{0,126}[!-~])?$"}
+EDITS = {
+    "move": {"position": PAIR},
+    "scale": {"scale": PAIR},
+    "rotate": {"radians": {"type": "number"}},
+    "rename": {"name": NAME},
+    "visibility": {"visible": {"type": "boolean"}},
+    "create_sprite": {"name": NAME, "position": PAIR},
+    "delete": {},
+}
 TOOLS = [
     {
         "name": "inspect_selection",
@@ -22,9 +34,26 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "snapshot": {"type": "integer", "minimum": 1},
-                "position": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                "position": PAIR,
             },
             "required": ["snapshot", "position"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "propose_edit",
+        "description": "Propose one local edit against the selected entity. Scale is absolute. Creation selects a new root sprite. Delete requires deletable. Review with F8 then F4. Never saves.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "snapshot": {"type": "integer", "minimum": 1},
+                "edit": {"oneOf": [
+                    {"type": "object", "properties": {"kind": {"const": kind}, **fields},
+                     "required": ["kind", *fields], "additionalProperties": False}
+                    for kind, fields in EDITS.items()
+                ]},
+            },
+            "required": ["snapshot", "edit"],
             "additionalProperties": False,
         },
     },
@@ -38,6 +67,15 @@ def tool_request(params):
         raise ValueError("Expected arguments object")
     if name == "inspect_selection" and not arguments:
         return {"version": 1, "tool": name}
+    if name == "propose_edit" and set(arguments) == {"snapshot", "edit"}:
+        edit = arguments["edit"]
+        kind = edit.get("kind") if isinstance(edit, dict) else None
+        if isinstance(edit, dict) and "name" in edit:
+            if not isinstance(edit["name"], str) or not re.fullmatch(NAME["pattern"], edit["name"]):
+                raise ValueError("Use 1–128 printable ASCII characters without outer spaces")
+        if (type(arguments["snapshot"]) is int and arguments["snapshot"] > 0
+                and isinstance(kind, str) and kind in EDITS and set(edit) == {"kind", *EDITS[kind]}):
+            return {"version": 1, "tool": name, **arguments}
     if name == "propose_move" and set(arguments) == {"snapshot", "position"}:
         position = arguments["position"]
         if (type(arguments["snapshot"]) is int and arguments["snapshot"] > 0

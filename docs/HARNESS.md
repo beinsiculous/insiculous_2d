@@ -236,8 +236,8 @@ Offline checks use `python3 -B scripts/test_harness_edits.py` and
 
 Use a trusted checkout. Build with `cargo build --features editor,harness --bin editor`.
 Neither option below needs the general-purpose `--api` pipe. Both are off by default.
-The editor only accepts an absolute local position for one selected entity in
-a saved scene while editing. It checks the scene, selection, generation and
+Start with one selected entity in a saved scene while editing. Each proposal
+records at most one undo step. It checks the scene, selection, generation and
 component values again on approval. Save explicitly to keep changes.
 
 ### Try the local adapter
@@ -260,11 +260,42 @@ previous result and prompt to a service. Review these before opting in.
 
 Each turn runs a new process. Read one UTF-8 JSON line on stdin. The version 1
 object carries `message`, `selection` (null or an object containing scene, epoch,
-entity with component values) and `last_result` (null or the last move outcome).
+entity with component values) and `last_result` (null or the last edit outcome).
 Reply on stdout within 90 seconds with one JSON object up to 32768 bytes.
 `{"version":1,"reply":"Hello"}` is text only. Add `"position":[140,50]` to
 request a preview. No chat history, screenshot or vendor session is forwarded.
 The application shows the result and includes it in the next turn.
+
+### Propose one change
+
+For other edits return a single `edit` object alongside `version` and `reply`.
+Do not combine it with the original top-level `position`. The same objects work
+as the `edit` argument of the external `propose_edit` tool.
+
+| Offline prompt | Example edit | Effect |
+|---|---|---|
+| right | `{"kind":"move","position":[140,50]}` | Set local position. The demo calculates 40 units right. |
+| scale | `{"kind":"scale","scale":[2,2]}` | Set local scale factors at or above the inspected minimum. |
+| rotate | `{"kind":"rotate","radians":1.5707963}` | Set the local angle in radians. |
+| rename Mint | `{"kind":"rename","name":"Mint"}` | Rename the selected entity. |
+| hide or show | `{"kind":"visibility","visible":false}` | Change Sprite visibility. |
+| create | `{"kind":"create_sprite","name":"Star","position":[50,50]}` | Add and select a root sprite using editor defaults. |
+| delete | `{"kind":"delete"}` | Delete only if the selection reports `deletable`. |
+
+Names are 1–128 printable ASCII characters with no leading or trailing spaces.
+The MCP client rejects padded names before consuming the snapshot. A duplicate
+name is allowed. When a rename or creation makes the name ambiguous, the
+chat displays a warning and the response includes a `warning` string.
+Creation uses the current selection as a guard and leaves that entity intact.
+Deletion refuses parents and entities with components undo cannot capture.
+The editor checks that each registered dynamic component can be captured and
+reconstructed before deleting. After deletion the response has a null selection. Select another entity before
+requesting the next edit. A missing component or unchanged value has no effect.
+
+Scaling an entity with a collider uses the gizmo’s shape rules. The ratio of
+new to old scale changes the absolute collision dimensions and local offset.
+One undo restores both transform and collider. Invalid ratios and dimensions
+that overflow are refused before mutation.
 
 ### Connect an external chat on Unix
 
@@ -282,7 +313,8 @@ the selection through this socket. A crash can leave the directory behind.
 Choose a fresh name on restart.
 
 One client at a time. Call `inspect_selection` with an empty object, then
-`propose_move` with the returned integer `snapshot` and `position` pair. Press
+`propose_edit` with the returned integer `snapshot` and one `edit` object. The
+original `propose_move` still accepts a `snapshot` and `position` pair. Press
 F8 then F4 in that editor to review. Allow up to 120 seconds for the decision.
 After a timeout check the scene before retrying. Keep the editor visible so
 frames continue. No auto-save, file access verbs or raw command forwarding.
@@ -294,7 +326,7 @@ the sample snapshot with the one returned on that connection.
 
 ```json
 {"version":1,"tool":"inspect_selection"}
-{"version":1,"tool":"propose_move","snapshot":1,"position":[140,50]}
+{"version":1,"tool":"propose_edit","snapshot":1,"edit":{"kind":"rename","name":"Mint"}}
 ```
 
 A reply contains `selection` and `snapshot` for inspection, `applied` and

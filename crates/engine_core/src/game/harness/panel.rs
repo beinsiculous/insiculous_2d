@@ -159,7 +159,7 @@ impl Harness {
         let status = if self.tools.active {
             self.tools.status()
         } else if self.tools.reviewing() && self.sessions.menu.is_none() {
-            "F4 review move (clear attachments first)"
+            "F4 review edit (clear attachments first)"
         } else if self.sessions.menu.is_some() {
             self.menu_status()
         } else if self.preview.busy() {

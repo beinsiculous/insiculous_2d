@@ -27,6 +27,15 @@ pub trait Game: Sized + 'static {
         None
     }
 
+    /// Apply a single reviewed proposal against the inspected selection.
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    fn tool_edit(&mut self, world: &mut ecs::World, before: &serde_json::Value, edit: &crate::SceneEdit) -> bool {
+        match edit {
+            crate::SceneEdit::Move { position } => self.tool_move(world, before, *position),
+            _ => false,
+        }
+    }
+
     /// Recheck a locally approved snapshot before recording one position edit.
     #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
     fn tool_move(&mut self, _world: &mut ecs::World, _before: &serde_json::Value, _position: [f32; 2]) -> bool {

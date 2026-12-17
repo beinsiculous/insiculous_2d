@@ -52,9 +52,36 @@ class Clients(unittest.TestCase):
             )
             self.assertEqual(json.loads(reply).get("position"), expected)
 
+    def test_edit_schema_matches_the_offline_examples(self):
+        import scene_adapter
+        target = {"entity": {"display": "coin", "components": {}}}
+        kinds = set()
+        for message in ("scale", "rotate", "rename Mint", "hide", "show", "create", "delete"):
+            reply = scene_adapter.respond({"version": 1, "selection": target, "message": message})
+            arguments = {"snapshot": 2, "edit": reply["edit"]}
+            request = scene_mcp.tool_request({"name": "propose_edit", "arguments": arguments})
+            kinds.add(request["edit"]["kind"])
+        self.assertEqual(kinds, set(scene_mcp.EDITS) - {"move"})
+
+    def test_name_boundaries_are_checked_before_sending_a_snapshot(self):
+        for kind in ("rename", "create_sprite"):
+            edit = {"kind": kind}
+            if kind == "create_sprite":
+                edit["position"] = [1, 2]
+            params = {"name": "propose_edit", "arguments": {"snapshot": 7, "edit": edit}}
+            for name in (" Mint", "Mint ", "", "a" * 129, "Mi\nnt", 2):
+                edit["name"] = name
+                with self.assertRaises(ValueError):
+                    scene_mcp.tool_request(params)
+            for name in ("Z", "Mint Star", "a" * 128):
+                edit["name"] = name
+                self.assertEqual(scene_mcp.tool_request(params)["snapshot"], 7)
+
     def test_no_raw_command_or_argument_override(self):
         for params in [
             {"name": "save"},
+            {"name": "propose_edit", "arguments": {"snapshot": 1, "edit": {"kind": "delete", "id": 2}}},
+            {"name": "propose_edit", "arguments": {"snapshot": 1, "edit": {"kind": "save"}}},
             {"name": "inspect_selection", "arguments": {"tool": "delete"}},
             {"name": "propose_move", "arguments": {"snapshot": True, "position": [1, 2]}},
             {"name": "propose_move", "arguments": {"snapshot": 1, "position": [1, 2], "version": 2}},
