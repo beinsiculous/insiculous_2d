@@ -1,0 +1,187 @@
+//! Native development chat. Capture keystrokes before either input dispatch path.
+
+mod attachment;
+mod bridge;
+mod panel;
+
+use bridge::Chat;
+use input::InputHandler;
+use std::collections::HashSet;
+use ui::TextEditState;
+use winit::event::{ElementState, WindowEvent};
+use winit::keyboard::{KeyCode, PhysicalKey};
+
+#[derive(Default)]
+pub(super) struct Harness {
+    open: bool,
+    captured: HashSet<PhysicalKey>,
+    draft: TextEditState,
+    chat: Chat,
+    preview: attachment::Preview,
+    scroll: usize,
+    layout: panel::Layout,
+}
+
+impl Harness {
+    pub(super) fn capture(&mut self, event: &WindowEvent, input: &InputHandler) -> bool {
+        match event {
+            WindowEvent::Focused(false) => self.captured.clear(),
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => {
+                let key = event.physical_key;
+                if !self.owns(key, event.state, event.repeat, input) {
+                    return false;
+                }
+                if !is_synthetic && event.state == ElementState::Pressed && self.open_or_toggle(key)
+                {
+                    self.press(key, event.text.as_deref(), event.repeat);
+                }
+                return true;
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            }
+            | WindowEvent::MouseWheel { .. }
+                if self.open =>
+            {
+                return true
+            }
+            _ => {}
+        }
+        false
+    }
+
+    fn open_or_toggle(&self, key: PhysicalKey) -> bool {
+        self.open || key == PhysicalKey::Code(KeyCode::F8)
+    }
+
+    fn owns(
+        &mut self,
+        key: PhysicalKey,
+        state: ElementState,
+        repeat: bool,
+        input: &InputHandler,
+    ) -> bool {
+        if state == ElementState::Released {
+            return self.captured.remove(&key);
+        }
+        if repeat && self.captured.contains(&key) {
+            return true;
+        }
+        if !self.open_or_toggle(key) {
+            return false;
+        }
+        // Repeats and releases for a key held before opening still belong to the game.
+        if let PhysicalKey::Code(code) = key {
+            if input.key_down_with_queued_events(code) {
+                return false;
+            }
+        }
+        self.captured.insert(key);
+        true
+    }
+
+    fn press(&mut self, key: PhysicalKey, text: Option<&str>, repeat: bool) {
+        use KeyCode::*;
+        match key {
+            PhysicalKey::Code(F8 | Escape) if !repeat => {
+                self.open = !self.open;
+                if !self.open {
+                    self.chat.attachment = None;
+                    self.preview.cancel();
+                }
+            }
+            PhysicalKey::Code(PageUp) => self.scroll = self.scroll.saturating_add(4),
+            PhysicalKey::Code(PageDown) => self.scroll = self.scroll.saturating_sub(4),
+            _ if self.chat.pending => {}
+            PhysicalKey::Code(Enter | NumpadEnter | F9) if self.preview.busy() => {}
+            PhysicalKey::Code(F7) if !repeat => self.toggle(attachment::Kind::State),
+            PhysicalKey::Code(F10) if !repeat => self.toggle(attachment::Kind::Screenshot),
+            PhysicalKey::Code(Enter | NumpadEnter) if !repeat => {
+                if !self.draft.text.trim().is_empty()
+                    && (self.chat.attachment.is_none() || self.preview.visible)
+                {
+                    self.chat.draft.clone_from(&self.draft.text);
+                    self.chat.send(false);
+                }
+            }
+            PhysicalKey::Code(F9) if !repeat => {
+                self.chat.send(true);
+                self.draft = TextEditState::default();
+                self.layout = panel::Layout::default();
+                self.scroll = 0;
+            }
+            PhysicalKey::Code(Backspace) => self.draft.backspace(),
+            PhysicalKey::Code(Delete) => self.draft.delete(),
+            PhysicalKey::Code(ArrowLeft) => self.draft.move_left(false),
+            PhysicalKey::Code(ArrowRight) => self.draft.move_right(false),
+            PhysicalKey::Code(Home) => self.draft.home(false),
+            PhysicalKey::Code(End) => self.draft.end(false),
+            _ => {
+                for character in text
+                    .unwrap_or_default()
+                    .chars()
+                    .filter(|value| !value.is_control())
+                {
+                    if self.draft.text.len() + character.len_utf8() <= 8192 {
+                        self.draft.insert_char(character);
+                    } else {
+                        self.chat.error = Some("Message limit reached.");
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_draft_survives_capture_but_enter_cannot_race_the_preview() {
+        let mut panel = Harness::default();
+        panel.press(PhysicalKey::Code(KeyCode::F8), None, false);
+        panel.press(PhysicalKey::Code(KeyCode::F10), None, false);
+        panel.press(PhysicalKey::Code(KeyCode::KeyA), Some("a"), false);
+        panel.press(PhysicalKey::Code(KeyCode::Enter), None, false);
+        assert!(panel.preview.busy() && !panel.chat.pending);
+        panel.press(PhysicalKey::Code(KeyCode::Escape), None, false);
+        assert!(!panel.preview.busy());
+        assert_eq!(panel.draft.text, "a");
+    }
+
+    #[test]
+    fn choosing_the_same_attachment_again_removes_it() {
+        let mut panel = Harness::default();
+        panel.chat.attachment = Some(bridge::Attachment {
+            summary: "state".into(),
+            png_hex: None,
+        });
+        panel.press(PhysicalKey::Code(KeyCode::F7), None, false);
+        assert!(panel.chat.attachment.is_none() && !panel.preview.busy());
+    }
+
+    #[test]
+    fn opening_and_closing_mid_press_preserves_release_ownership() {
+        let mut input = InputHandler::new();
+        let mut harness = Harness::default();
+        let held = PhysicalKey::Code(KeyCode::KeyA);
+        input.queue_event(input::InputEvent::KeyPressed(KeyCode::KeyA));
+        harness.press(PhysicalKey::Code(KeyCode::F8), None, false);
+        assert!(!harness.owns(held, ElementState::Released, false, &input));
+        let typed = PhysicalKey::Code(KeyCode::KeyS);
+        assert!(harness.owns(typed, ElementState::Pressed, false, &input));
+        harness.press(typed, Some("s"), false);
+        harness.press(PhysicalKey::Code(KeyCode::Escape), None, false);
+        assert!(harness.owns(typed, ElementState::Pressed, true, &input));
+        assert!(harness.owns(typed, ElementState::Released, false, &input));
+        assert!(!harness.owns(typed, ElementState::Pressed, false, &input));
+        assert_eq!(harness.draft.text, "s");
+    }
+}

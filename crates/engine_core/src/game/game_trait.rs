@@ -15,6 +15,12 @@ use super::render;
 ///
 /// Only `update` is required - all other methods have default implementations.
 pub trait Game: Sized + 'static {
+    /// Called only when the developer requests a scene summary.
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    fn editor_inspection(&self) -> Option<crate::EditorInspection> {
+        None
+    }
+
     /// Keep the native window in display points even when sprites use pixel snapping.
     /// The editor opts in so its chrome keeps the same usable size across displays.
     fn prefers_logical_window_size(&self) -> bool {

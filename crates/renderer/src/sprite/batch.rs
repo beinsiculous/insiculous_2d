@@ -280,6 +280,12 @@ impl SpriteBatcher {
         self.current_clip = None;
     }
 
+    /// Discard all clip batches for a retired, single-use preview texture.
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    pub fn forget_preview(&mut self, handle: TextureHandle) {
+        self.batches.retain(|(texture, _), _| *texture != handle);
+    }
+
     /// Total instances across every texture and clip batch.
     pub fn sprite_count(&self) -> usize {
         self.batches.values().map(|batch| batch.len()).sum()

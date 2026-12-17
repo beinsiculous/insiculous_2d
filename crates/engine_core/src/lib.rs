@@ -92,6 +92,16 @@ pub use scripting::{
     ScriptDescriptor, ScriptError, ScriptErrorKind, ScriptErrors, ScriptRegistry, ScriptRunner,
     ScriptView, SelfView, Target,
 };
+#[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+/// Editor status permitted in an explicit development snapshot.
+pub struct EditorInspection {
+    pub playing: bool,
+    pub paused: bool,
+    pub dirty: bool,
+    pub selected: usize,
+    pub primary: Option<ecs::EntityId>,
+}
+
 pub use game::{run_game, sprite_draw_position, Game};
 pub use scene::Scene;
 pub use lifecycle::{Lifecycle, LifecycleManager, LifecycleState};

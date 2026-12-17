@@ -354,6 +354,11 @@ impl<G: Game> ApplicationHandler<WakeUp> for GameRunner<G> {
             return;
         }
 
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        if self.harness.capture(&event, &self.input) {
+            return;
+        }
+
         // Forward to input handler
         self.input.handle_window_event(&event);
 

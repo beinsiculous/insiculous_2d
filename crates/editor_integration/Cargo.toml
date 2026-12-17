@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2021"
 description = "Editor integration layer for insiculous_2d - wraps Game with editor UI"
 
+[features]
+harness = ["engine_core/harness"]
+
 [dependencies]
 # Internal crates
 # The song types and the conductor's sample rate the preview's playhead converts by.

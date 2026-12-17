@@ -32,6 +32,8 @@ use audio::AudioManager;
 use input::InputHandler;
 use renderer::sprite::SpriteBatcher;
 
+#[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+mod harness;
 mod app_handler;
 mod context;
 pub(super) use context::build_context;
@@ -188,6 +190,8 @@ pub(crate) struct GameRunner<G: Game> {
     sound_sources: crate::sound_sources::SoundSources,
     /// The scene's sound emitters: what plays, re-mixed and ended in the frame tail.
     sound_emitters: crate::sound_emitters::SoundEmitters,
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    harness: harness::Harness,
     /// Input handling
     input: InputHandler,
     /// Gamepad hardware backend (gilrs); disabled no-op when unavailable.
@@ -318,6 +322,8 @@ impl<G: Game> GameRunner<G> {
             audio_manager,
             sound_sources: crate::sound_sources::SoundSources::new(),
             sound_emitters: crate::sound_emitters::SoundEmitters::new(),
+            #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+            harness: harness::Harness::default(),
             input: InputHandler::new(),
             gamepad_backend: crate::gamepad_backend::GamepadBackend::new_or_disabled(),
             player_input,
@@ -540,6 +546,8 @@ impl<G: Game> GameRunner<G> {
 
     /// End UI frame and return draw commands
     fn update_ui_end(&mut self) -> Vec<DrawCommand> {
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        self.draw_harness();
         self.ui.end_frame();
         self.ui.draw_list().commands().to_vec()
     }

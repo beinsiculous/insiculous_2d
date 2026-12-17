@@ -163,6 +163,11 @@ impl RenderManager {
         log::info!("RenderManager initialized");
     }
 
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    pub(crate) fn capture_next_frame(&mut self) -> Option<std::sync::mpsc::Receiver<renderer::CapturedFrame>> {
+        self.renderer.as_mut()?.capture_next_frame()
+    }
+
     /// Check if the renderer is initialized.
     pub fn is_initialized(&self) -> bool {
         self.renderer.is_some()
