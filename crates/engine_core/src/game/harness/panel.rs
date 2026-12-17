@@ -60,7 +60,9 @@ impl Harness {
         ui.rect(Rect::new(left, 0.0, 2.0, window.y), accent);
         ui.label_styled("Harness", Vec2::new(x, 34.0), ink, 22.0);
         ui.label_styled(
-            if self.chat.claude {
+            if self.tools.active {
+                "Scene tools    /    F4 return"
+            } else if self.chat.claude {
                 "Claude    /    F5 sessions    /    Esc close"
             } else {
                 "Codex    /    F5 sessions    /    Esc close"
@@ -101,7 +103,9 @@ impl Harness {
         } else {
             let visible = ((field.y - 112.0) / STEP).max(0.0) as usize;
             if self.layout.width != available {
-                let text = if let Some(menu) = &self.sessions.menu {
+                let text = if self.tools.active && self.tools.reviewing() {
+                    self.tools.text().unwrap_or_default()
+                } else if let Some(menu) = &self.sessions.menu {
                     menu.clone()
                 } else {
                     let mut text = self
@@ -111,7 +115,7 @@ impl Harness {
                         .cloned()
                         .collect::<Vec<_>>()
                         .join("\n\n");
-                    if let Some(bookmarks) = &self.bookmarks {
+                    if let Some(bookmarks) = self.bookmarks.as_ref().filter(|_| !self.tools.active) {
                         if !text.is_empty() {
                             text.push_str("\n\n");
                         }
@@ -123,6 +127,10 @@ impl Harness {
                 self.layout.width = available;
             }
             let lines = &self.layout.lines;
+            if self.tools.active && self.tools.reviewing() {
+                self.tools.visible = available >= 280.0 && lines.len() <= visible
+                    && lines.iter().all(|line|ui.measure_text_styled(line,SIZE).x<=available);
+            }
             if self.sessions.menu.is_some() {
                 self.sessions.reviewed = available >= 280.0
                     && lines.len() <= visible
@@ -135,7 +143,9 @@ impl Harness {
             for (index, line) in lines[end.saturating_sub(visible)..end].iter().enumerate() {
                 ui.label_styled(line, Vec2::new(x, 80.0 + index as f32 * STEP), ink, SIZE);
             }
-            if lines.is_empty() && !self.chat.claude {
+            if lines.is_empty() && self.tools.active {
+                ui.label_styled("Select one entity in a saved scene.", Vec2::new(x,84.0),ink,SIZE);
+            } else if lines.is_empty() && !self.chat.claude {
                 ui.label_styled("Ask about the project.", Vec2::new(x, 84.0), ink, SIZE);
                 ui.label_styled(
                     "F7 previews state. F10 previews this window.",
@@ -146,7 +156,11 @@ impl Harness {
             }
         }
         self.preview.visible = can_send;
-        let status = if self.sessions.menu.is_some() {
+        let status = if self.tools.active {
+            self.tools.status()
+        } else if self.tools.reviewing() && self.sessions.menu.is_none() {
+            "F4 review move (clear attachments first)"
+        } else if self.sessions.menu.is_some() {
             self.menu_status()
         } else if self.preview.busy() {
             "Preparing preview..."
@@ -158,7 +172,7 @@ impl Harness {
             self.chat.error.unwrap_or("Enter to send or retry")
         };
         ui.label_styled(status, Vec2::new(x, field.y - 14.0), ink, 15.0);
-        if self.sessions.menu.is_some() {
+        if self.sessions.menu.is_some() || (self.tools.active && self.tools.reviewing()) {
             ui.pop_clip_rect();
             ui.end_overlay();
             return;
@@ -182,7 +196,13 @@ impl Harness {
         }
         ui.pop_clip_rect();
         ui.label_styled(
-            if self.chat.claude {
+            if self.tools.active {
+                "F4 return    PgUp/Dn scroll    F9 reset"
+            } else if self.tools.enabled() && self.chat.claude {
+                "F4 scene tools    Text only    F9 reset"
+            } else if self.tools.enabled() {
+                "F4 scene tools    F7 state    F10 window    F9 reset"
+            } else if self.chat.claude {
                 "Text only    PgUp/Dn scroll    F9 reset"
             } else {
                 "F7 state    F10 window    PgUp/Dn scroll    F9 reset"

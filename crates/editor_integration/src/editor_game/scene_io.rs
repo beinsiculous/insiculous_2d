@@ -229,6 +229,7 @@ impl<G: Game> EditorGame<G> {
         #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
         {
             self.api.pending_rename = None;
+            self.api.scene_epoch += 1;
         }
         self.sync_dirty_mirror();
         self.editor.selection.clear();

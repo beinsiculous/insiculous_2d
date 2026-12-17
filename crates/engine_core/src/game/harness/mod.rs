@@ -4,6 +4,7 @@ mod attachment;
 mod bridge;
 mod panel;
 mod sessions;
+mod scene;
 
 use bridge::Chat;
 use input::InputHandler;
@@ -17,6 +18,7 @@ const REMOVE_PREVIEW: &str = "Remove the preview before exporting or clearing pi
 #[derive(Default)]
 pub(super) struct Harness {
     pub(super) bookmarks: Option<crate::bookmarks::Bookmarks>,
+    tools: scene::Tools,
     open: bool,
     captured: HashSet<PhysicalKey>,
     draft: TextEditState,
@@ -94,7 +96,7 @@ impl Harness {
 
     fn press(&mut self, key: PhysicalKey, text: Option<&str>, repeat: bool) {
         use KeyCode::*;
-        if self.session_key(key, repeat) {
+        if self.tool_key(key, repeat) || self.session_key(key, repeat) {
             return;
         }
         if let (Some(bookmarks), PhysicalKey::Code(code)) = (&mut self.bookmarks, key) {

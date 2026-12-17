@@ -231,3 +231,74 @@ terminal also leaves an open editor window alone.
 
 Offline checks use `python3 -B scripts/test_harness_edits.py` and
 `cargo test -p editor_integration --features harness api::approval`.
+
+## Third-party scene tools (native debug editor)
+
+Use a trusted checkout. Build with `cargo build --features editor,harness --bin editor`.
+Neither option below needs the general-purpose `--api` pipe. Both are off by default.
+The editor only accepts an absolute local position for one selected entity in
+a saved scene while editing. It checks the scene, selection, generation and
+component values again on approval. Save explicitly to keep changes.
+
+### Try the local adapter
+
+On Unix, from the engine root with Python 3 available, run
+
+```sh
+INSICULOUS_SCENE_ADAPTER="$PWD/scripts/scene_adapter.py" target/debug/editor examples
+```
+
+Select coin_1 in the hierarchy. Press F8, then F4. Enter `right`. Wait for the
+entire preview. Esc rejects it. Try again and press F3 to apply. Close the
+panel with Esc and use Ctrl+Z. F4 switches back to the previous chat and draft.
+F9 clears the local conversation. The included example uses no network or account.
+
+The adapter is a trusted executable running as you with inherited environment
+and working directory. Approval protects editor operations only. Use an absolute
+path you control. An adapter can forward the entire selection, scene path,
+previous result and prompt to a service. Review these before opting in.
+
+Each turn runs a new process. Read one UTF-8 JSON line on stdin. The version 1
+object carries `message`, `selection` (null or an object containing scene, epoch,
+entity with component values) and `last_result` (null or the last move outcome).
+Reply on stdout within 90 seconds with one JSON object up to 32768 bytes.
+`{"version":1,"reply":"Hello"}` is text only. Add `"position":[140,50]` to
+request a preview. No chat history, screenshot or vendor session is forwarded.
+The application shows the result and includes it in the next turn.
+
+### Connect an external chat on Unix
+
+Choose a new, absolute directory under a private parent for each window.
+The editor creates it with mode 0700. For example on Linux use
+
+```sh
+INSICULOUS_SCENE_DIR="$XDG_RUNTIME_DIR/demo-scene" target/debug/editor examples
+```
+
+Configure an MCP stdio client to launch `python3 -I /absolute/path/to/scripts/scene_mcp.py /absolute/path/to/demo-scene`.
+Use the same expanded directory as the editor. Both environment options can
+be set together. Trust local processes running as your account. They can read
+the selection through this socket. A crash can leave the directory behind.
+Choose a fresh name on restart.
+
+One client at a time. Call `inspect_selection` with an empty object, then
+`propose_move` with the returned integer `snapshot` and `position` pair. Press
+F8 then F4 in that editor to review. Allow up to 120 seconds for the decision.
+After a timeout check the scene before retrying. Keep the editor visible so
+frames continue. No auto-save, file access verbs or raw command forwarding.
+
+A client without MCP can open `editor.sock` in that directory and exchange
+UTF-8 JSON lines in order, one outstanding request per connection. Each
+request fits in 4096 bytes including LF. Example requests follow. Replace
+the sample snapshot with the one returned on that connection.
+
+```json
+{"version":1,"tool":"inspect_selection"}
+{"version":1,"tool":"propose_move","snapshot":1,"position":[140,50]}
+```
+
+A reply contains `selection` and `snapshot` for inspection, `applied` and
+`selection` for success, or `error`. Inspect again after a proposal.
+
+Run `python3 -B scripts/test_scene_tools.py` for offline adapter and MCP checks.
+On Unix the client test needs permission to bind a temporary private socket.

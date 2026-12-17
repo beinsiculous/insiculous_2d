@@ -216,6 +216,7 @@ impl<G: Game> GameRunner<G> {
                 }
             }
         }
+        panel.tool_frame(&mut self.game, &mut self.scene.world);
         panel.draw(&mut self.ui);
     }
 }

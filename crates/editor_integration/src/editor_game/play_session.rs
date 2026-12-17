@@ -33,6 +33,10 @@ impl<G: Game> EditorGame<G> {
     /// Start a new play session: capture world snapshot, save editing camera,
     /// switch to Playing state. Reached only from the armed Play's next frame.
     pub(super) fn start_play_session(&mut self, world: &mut ecs::World) {
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        {
+            self.api.scene_epoch += 1;
+        }
         // Cancel any in-progress gizmo drag (state only — the
         // world already holds the dragged values; Play snapshots
         // them and Stop restores)
