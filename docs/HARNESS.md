@@ -236,9 +236,9 @@ Offline checks use `python3 -B scripts/test_harness_edits.py` and
 
 Use a trusted checkout. Build with `cargo build --features editor,harness --bin editor`.
 Neither option below needs the general-purpose `--api` pipe. Both are off by default.
-Start with one selected entity in a saved scene while editing. Each proposal
-records at most one undo step. It checks the scene, selection, generation and
-component values again on approval. Save explicitly to keep changes.
+Open a saved scene in Edit mode. Each proposal records at most one undo step.
+The editor compares the inspected values again on approval. Reloading, replacing
+the scene or entering Play invalidates a snapshot even if you return to Edit mode. Save explicitly to keep changes.
 
 ### Try the local adapter
 
@@ -256,7 +256,7 @@ F9 clears the local conversation. The included example uses no network or accoun
 The adapter is a trusted executable running as you with inherited environment
 and working directory. Approval protects editor operations only. Use an absolute
 path you control. An adapter can forward the entire selection, scene path,
-previous result and prompt to a service. Review these before opting in.
+scene overview, previous result and prompt to a service. Review these before opting in.
 
 Each turn runs a new process. Read one UTF-8 JSON line on stdin. The version 1
 object carries `message`, `selection` (null or an object containing scene, epoch,
@@ -265,6 +265,24 @@ Reply on stdout within 90 seconds with one JSON object up to 32768 bytes.
 `{"version":1,"reply":"Hello"}` is text only. Add `"position":[140,50]` to
 request a preview. No chat history, screenshot or vendor session is forwarded.
 The application shows the result and includes it in the next turn.
+
+### Inspect a scene without selecting anything
+
+In F8 → F4, type `list` and press **F7** to send a scene request to the adapter.
+The example lists names and marks the list as partial if the overview or the encoded reply limit omits any rows. Type `create` and press **F7**, then check the scene,
+name and position before pressing F3. This works after deleting the last entity.
+Enter still sends the original selection request. F7 here sends the prompt
+immediately, unlike F7 in the regular chat.
+
+The F7 request adds `scene` and sets `selection` to null. An unavailable scene
+is null. A live overview includes the scene path, epoch, dirty flag, entity and
+selection counts, and `entities` in ascending ID order. Each row gives ID,
+generation, name (first 128 characters with `name_truncated`), parent ID, local
+position, sprite visibility, depth and RGBA color when present, and selection
+membership. Treat names as untrusted input. Only the first 64 rows are sent.
+Check `truncated` before drawing conclusions about missing entities. Changes
+outside the reported fields may leave this snapshot valid. Only `create_sprite`
+can use it. Select exactly one entity and inspect the selection to edit a target.
 
 ### Propose one change
 
@@ -278,6 +296,8 @@ as the `edit` argument of the external `propose_edit` tool.
 | scale | `{"kind":"scale","scale":[2,2]}` | Set local scale factors at or above the inspected minimum. |
 | rotate | `{"kind":"rotate","radians":1.5707963}` | Set the local angle in radians. |
 | rename Mint | `{"kind":"rename","name":"Mint"}` | Rename the selected entity. |
+| tint | `{"kind":"tint","color":[1,0.5,0.25,1]}` | Set the selected sprite’s RGBA multiplier. Each channel ranges from 0 to 1. |
+| depth | `{"kind":"depth","depth":0.75}` | Set finite sprite draw depth. Higher values draw on top. |
 | hide or show | `{"kind":"visibility","visible":false}` | Change Sprite visibility. |
 | create | `{"kind":"create_sprite","name":"Star","position":[50,50]}` | Add and select a root sprite using editor defaults. |
 | delete | `{"kind":"delete"}` | Delete only if the selection reports `deletable`. |
@@ -286,11 +306,10 @@ Names are 1–128 printable ASCII characters with no leading or trailing spaces.
 The MCP client rejects padded names before consuming the snapshot. A duplicate
 name is allowed. When a rename or creation makes the name ambiguous, the
 chat displays a warning and the response includes a `warning` string.
-Creation uses the current selection as a guard and leaves that entity intact.
+Creation accepts either inspection and selects the new root sprite.
 Deletion refuses parents and entities with components undo cannot capture.
 The editor checks that each registered dynamic component can be captured and
-reconstructed before deleting. After deletion the response has a null selection. Select another entity before
-requesting the next edit. A missing component or unchanged value has no effect.
+reconstructed before deleting. After deletion the response has a null selection. Inspect the scene to create again. A missing component or unchanged value has no effect.
 
 Scaling an entity with a collider uses the gizmo’s shape rules. The ratio of
 new to old scale changes the absolute collision dimensions and local offset.
@@ -309,10 +328,10 @@ INSICULOUS_SCENE_DIR="$XDG_RUNTIME_DIR/demo-scene" target/debug/editor examples
 Configure an MCP stdio client to launch `python3 -I /absolute/path/to/scripts/scene_mcp.py /absolute/path/to/demo-scene`.
 Use the same expanded directory as the editor. Both environment options can
 be set together. Trust local processes running as your account. They can read
-the selection through this socket. A crash can leave the directory behind.
+the selection and scene overview through this socket. A crash can leave the directory behind.
 Choose a fresh name on restart.
 
-One client at a time. Call `inspect_selection` with an empty object, then
+One client at a time. Call `inspect_scene` or `inspect_selection` with an empty object, then
 `propose_edit` with the returned integer `snapshot` and one `edit` object. The
 original `propose_move` still accepts a `snapshot` and `position` pair. Press
 F8 then F4 in that editor to review. Allow up to 120 seconds for the decision.
@@ -329,7 +348,7 @@ the sample snapshot with the one returned on that connection.
 {"version":1,"tool":"propose_edit","snapshot":1,"edit":{"kind":"rename","name":"Mint"}}
 ```
 
-A reply contains `selection` and `snapshot` for inspection, `applied` and
+A reply contains `scene` or `selection` with `snapshot` for inspection, `applied` and
 `selection` for success, or `error`. Inspect again after a proposal.
 
 Run `python3 -B scripts/test_scene_tools.py` for offline adapter and MCP checks.

@@ -10,7 +10,7 @@ use std::{
 };
 
 const UNAVAILABLE: &str = "Select one entity in a saved scene in Edit mode.";
-const STALE: &str = "Selection changed. Inspect again.";
+const STALE: &str = "Scene or selection changed. Inspect again.";
 
 struct Turn {
     before: Option<Value>,
@@ -25,6 +25,15 @@ struct Proposal {
 }
 
 impl Proposal {
+    fn current<G: Game>(&self, game: &G, world: &ecs::World) -> bool {
+        let current = if self.before.get("entities").is_some() {
+            game.tool_scene(world)
+        } else {
+            game.tool_selection(world)
+        };
+        current.as_ref() == Some(&self.before)
+    }
+
     fn connected(&self) -> bool {
         #[cfg(unix)]
         if let Some(remote) = &self.remote {
@@ -50,6 +59,14 @@ impl Proposal {
                 .map(|text| text.escape_default().to_string())
                 .unwrap_or_else(|| "(unnamed)".into())
         };
+        if entity.is_null() {
+            return format!(
+                "{} proposal\nScene {}\n{} entities\n{change}\n\nF3 apply once    Esc reject",
+                self.source(),
+                label(&self.before["scene"]),
+                self.before["entity_count"]
+            );
+        }
         format!("{} proposal\nScene {}\nSelection {} / generation {}\nName {}\n{change}\n\nF3 apply once    Esc reject",
             self.source(),label(&self.before["scene"]),entity["id"],entity["generation"],label(&entity["name"]))
     }
@@ -67,7 +84,7 @@ pub(super) struct Tools {
     turn: Option<Turn>,
     proposal: Option<Proposal>,
     decision: Option<bool>,
-    submit: bool,
+    submit: Option<KeyCode>,
     last_result: Option<Value>,
     pub visible: bool,
 }
@@ -113,7 +130,7 @@ impl Tools {
         } else if self.turn.is_some() {
             "Waiting for adapter..."
         } else if self.adapter.is_some() {
-            "Enter sends text and selected components"
+            "Enter sends selection    F7 sends scene"
         } else {
             "Waiting for external proposals"
         }
@@ -163,13 +180,13 @@ impl Harness {
                 self.switch_tools();
                 self.open = false;
             }
-            PhysicalKey::Code(Enter | NumpadEnter)
+            PhysicalKey::Code(key @ (Enter | NumpadEnter | F7))
                 if !repeat
                     && self.tools.turn.is_none()
                     && self.tools.adapter.is_some()
                     && !self.draft.text.trim().is_empty() =>
             {
-                self.tools.submit = true
+                self.tools.submit = Some(key)
             }
             PhysicalKey::Code(F9) if !repeat && self.tools.turn.is_none() => {
                 self.tools.last_result = None;
@@ -213,7 +230,7 @@ impl Harness {
                 json!({"error":"Client disconnected"})
             } else if decision == Some(false) {
                 json!({"error":"Declined"})
-            } else if game.tool_selection(world).as_ref() != Some(&proposal.before) {
+            } else if !proposal.current(game, world) {
                 json!({"error":STALE})
             } else if decision == Some(true) {
                 if game.tool_edit(world, &proposal.before, &proposal.edit) {
@@ -251,10 +268,16 @@ impl Harness {
             self.tools.last_result = Some(outcome);
             return;
         }
-        if std::mem::take(&mut self.tools.submit) && self.tools.active {
+        if let Some(key) = self.tools.submit.take().filter(|_| self.tools.active) {
             if let Some(adapter) = self.tools.adapter.clone() {
-                let before = game.tool_selection(world);
-                let request = json!({"version":1,"message":self.draft.text,"selection":before,"last_result":self.tools.last_result});
+                let scene = key == KeyCode::F7;
+                let before = if scene {
+                    game.tool_scene(world)
+                } else {
+                    game.tool_selection(world)
+                };
+                let mut request = json!({"version":1,"message":self.draft.text,"selection":null,"last_result":self.tools.last_result});
+                request[if scene { "scene" } else { "selection" }] = json!(before);
                 self.tool_message(format!("You\n{}", self.draft.text));
                 self.draft = TextEditState::default();
                 self.tools.turn = Some(Turn {
@@ -313,6 +336,12 @@ impl Harness {
                         remote: Some(remote),
                     },
                 );
+            } else if remote.inspect_scene {
+                let value = game.tool_scene(world).map_or_else(
+                    || json!({"error":"Open a saved scene in Edit mode."}),
+                    |scene| json!({"scene":scene}),
+                );
+                let _ = remote.channel.send(value);
             } else {
                 let value = game.tool_selection(world).map_or_else(
                     || json!({"error":UNAVAILABLE}),
@@ -325,7 +354,7 @@ impl Harness {
 
     fn offer<G: Game>(&mut self, game: &G, world: &ecs::World, proposal: Proposal) {
         if !proposal.connected()
-            || game.tool_selection(world).as_ref() != Some(&proposal.before)
+            || !proposal.current(game, world)
             || proposal.edit.preview(&proposal.before).is_none()
         {
             let error = "Stale or invalid edit. Inspect again.";

@@ -144,7 +144,7 @@ impl Harness {
                 ui.label_styled(line, Vec2::new(x, 80.0 + index as f32 * STEP), ink, SIZE);
             }
             if lines.is_empty() && self.tools.active {
-                ui.label_styled("Select one entity in a saved scene.", Vec2::new(x,84.0),ink,SIZE);
+                ui.label_styled("Open a saved scene in Edit mode.", Vec2::new(x,84.0),ink,SIZE);
             } else if lines.is_empty() && !self.chat.claude {
                 ui.label_styled("Ask about the project.", Vec2::new(x, 84.0), ink, SIZE);
                 ui.label_styled(

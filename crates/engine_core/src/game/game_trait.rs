@@ -27,7 +27,13 @@ pub trait Game: Sized + 'static {
         None
     }
 
-    /// Apply a single reviewed proposal against the inspected selection.
+    /// Capture a saved scene overview independently of the selection.
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    fn tool_scene(&self, _world: &ecs::World) -> Option<serde_json::Value> {
+        None
+    }
+
+    /// Apply a single reviewed proposal against the inspected snapshot.
     #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
     fn tool_edit(&mut self, world: &mut ecs::World, before: &serde_json::Value, edit: &crate::SceneEdit) -> bool {
         match edit {
