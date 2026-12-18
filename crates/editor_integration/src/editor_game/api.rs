@@ -17,6 +17,8 @@ use editor::command_api::{
 
 #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
 mod approval;
+#[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+mod scene_tools;
 
 use super::EditorGame;
 use crate::entity_ops;
@@ -26,6 +28,8 @@ use crate::entity_ops;
 pub(super) struct ApiSession {
     #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
     pub(super) pending_rename: Option<approval::Target>,
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    pub(super) scene_epoch: u64,
     /// Request lines, fed by the transport (the `--api` stdin thread in the
     /// editor binary) and drained once per frame.
     pub receiver: Option<std::sync::mpsc::Receiver<String>>,

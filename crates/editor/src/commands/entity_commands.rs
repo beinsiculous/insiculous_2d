@@ -100,6 +100,7 @@ impl EditorCommand for CreateEntityCommand {
 
 /// Command for deleting an entity.
 pub struct DeleteEntityCommand {
+    keep_capture: bool,
     entity: EntityId,
     components: Vec<StoredComponent>,
     parent: Option<EntityId>,
@@ -107,11 +108,33 @@ pub struct DeleteEntityCommand {
 }
 
 impl DeleteEntityCommand {
+    /// Prepare a leaf deletion with a complete, validated undo image. Execute
+    /// immediately on the same frame, retaining the checked values across redo.
+    pub fn capture_leaf(world: &World, entity: EntityId) -> Option<Self> {
+        use crate::stored_component::dynamic;
+        if !entity_is_alive(world, entity)
+            || world.get_children(entity).is_some_and(|children| !children.is_empty())
+            || !crate::uncaptured_component_names(world, entity).is_empty()
+        {
+            return None;
+        }
+        let components = capture_all_components(world, entity);
+        // Best-effort snapshot capture omits dynamic values that fail JSON extraction.
+        // Every present dynamic type must also accept its captured payload on restore.
+        for name in dynamic::dynamic_components_on(world, entity) {
+            let stored = components.iter().find(|component| component.type_name() == name)?;
+            let StoredComponent::Dynamic { value, .. } = stored else { return None };
+            dynamic::stored_dynamic_from_json(&name, value.clone()).ok()?;
+        }
+        Some(Self { components, keep_capture: true, ..Self::new(entity) })
+    }
+
     /// Create a delete command. Components are captured when executed.
     pub fn new(entity: EntityId) -> Self {
         Self {
             entity,
             components: Vec::new(),
+            keep_capture: false,
             parent: None,
             children: Vec::new(),
         }
@@ -121,7 +144,9 @@ impl DeleteEntityCommand {
 impl EditorCommand for DeleteEntityCommand {
     fn execute(&mut self, world: &mut World) {
         // Capture component data and hierarchy before removal.
-        self.components = capture_all_components(world, self.entity);
+        if !self.keep_capture {
+            self.components = capture_all_components(world, self.entity);
+        }
         self.parent = world.get_parent(self.entity);
         self.children = world
             .get_children(self.entity)

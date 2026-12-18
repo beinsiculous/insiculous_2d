@@ -24,6 +24,21 @@ impl<G: Game> Game for EditorGame<G> {
         })
     }
 
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    fn tool_selection(&self, world: &ecs::World) -> Option<serde_json::Value> {
+        self.inspect_selected(world)
+    }
+
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    fn tool_move(&mut self, world: &mut ecs::World, before: &serde_json::Value, position: [f32; 2]) -> bool {
+        self.tool_edit(world, before, &engine_core::SceneEdit::Move { position })
+    }
+
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    fn tool_edit(&mut self, world: &mut ecs::World, before: &serde_json::Value, edit: &engine_core::SceneEdit) -> bool {
+        self.edit_selected(world, before, edit)
+    }
+
     fn prefers_logical_window_size(&self) -> bool {
         true
     }
