@@ -9,7 +9,8 @@ cargo run --features harness --example hello_world
 ```
 
 Press **F8** to open chat and **Enter** to send. Arrow keys, Home, End,
-Backspace and Delete edit the prompt. Page Up and Page Down scroll. Press F9
+Backspace and Delete edit the prompt. Scroll with the wheel, a trackpad,
+or Page Up and Page Down. Long transcripts show the visible line range. Press F9
 to reset the conversation or Escape to close. Closing preserves the draft
 and lets a pending request finish. After an error, edit the draft or press
 Enter to retry. Plain chat attaches no snapshot, screen or audio.

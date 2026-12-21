@@ -10,6 +10,21 @@ const PAD: f32 = 16.0;
 pub(super) struct Layout {
     width: f32,
     lines: Vec<String>,
+    fractional_lines: f64,
+}
+
+impl Layout {
+    pub(super) fn wheel_lines(&mut self, delta: &winit::event::MouseScrollDelta) -> isize {
+        use winit::event::MouseScrollDelta;
+        // Trackpads often send less than one text row per event.
+        self.fractional_lines += match delta {
+            MouseScrollDelta::LineDelta(_, vertical) => f64::from(*vertical),
+            MouseScrollDelta::PixelDelta(position) => position.y / f64::from(STEP),
+        };
+        let lines = self.fractional_lines.trunc() as isize;
+        self.fractional_lines = self.fractional_lines.fract();
+        lines
+    }
 }
 
 fn wrap(ui: &UIContext, text: &str, width: f32) -> Vec<String> {
@@ -140,7 +155,17 @@ impl Harness {
             }
             self.scroll = self.scroll.min(lines.len().saturating_sub(visible));
             let end = lines.len() - self.scroll;
-            for (index, line) in lines[end.saturating_sub(visible)..end].iter().enumerate() {
+            let start = end.saturating_sub(visible);
+            if visible > 0 && lines.len() > visible && self.showing_transcript() {
+                let range = format!(
+                    "Lines {}-{} of {}    Wheel or PgUp/Dn",
+                    start + 1,
+                    end,
+                    lines.len()
+                );
+                ui.label_styled(&range, Vec2::new(x, field.y - 35.0), ink, 14.0);
+            }
+            for (index, line) in lines[start..end].iter().enumerate() {
                 ui.label_styled(line, Vec2::new(x, 80.0 + index as f32 * STEP), ink, SIZE);
             }
             if lines.is_empty() && self.tools.active {

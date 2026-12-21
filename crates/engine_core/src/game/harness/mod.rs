@@ -51,15 +51,23 @@ impl Harness {
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 ..
-            }
-            | WindowEvent::MouseWheel { .. }
-                if self.open =>
-            {
-                return true
+            } if self.open => return true,
+            WindowEvent::MouseWheel { delta, .. } if self.open => {
+                if self.showing_transcript() {
+                    let lines = self.layout.wheel_lines(delta);
+                    self.scroll = self.scroll.saturating_add_signed(lines);
+                }
+                return true;
             }
             _ => {}
         }
         false
+    }
+
+    fn showing_transcript(&self) -> bool {
+        self.chat.attachment.is_none()
+            && self.sessions.menu.is_none()
+            && !(self.tools.active && self.tools.reviewing())
     }
 
     fn open_or_toggle(&self, key: PhysicalKey) -> bool {
@@ -227,6 +235,33 @@ mod tests {
         });
         panel.press(PhysicalKey::Code(KeyCode::F7), None, false);
         assert!(panel.chat.attachment.is_none() && !panel.preview.busy());
+    }
+
+    #[test]
+    fn wheel_belongs_to_open_chat_and_accumulates_partial_rows() {
+        use winit::dpi::PhysicalPosition;
+        use winit::event::{DeviceId, MouseScrollDelta, TouchPhase};
+        let input = InputHandler::new();
+        let mut panel = Harness::default();
+        let wheel = |delta| WindowEvent::MouseWheel {
+            device_id: DeviceId::dummy(),
+            delta,
+            phase: TouchPhase::Moved,
+        };
+        let up = wheel(MouseScrollDelta::LineDelta(0.0, 1.5));
+        let down = wheel(MouseScrollDelta::LineDelta(0.0, -4.0));
+        assert!(!panel.capture(&up, &input));
+        panel.press(PhysicalKey::Code(KeyCode::F8), None, false);
+        assert!(panel.capture(&up, &input));
+        assert_eq!(panel.scroll, 1);
+        let pixels = wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 12.0)));
+        assert!(panel.capture(&pixels, &input));
+        assert_eq!(panel.scroll, 2);
+        assert!(panel.capture(&down, &input));
+        assert_eq!(panel.scroll, 0);
+        panel.sessions.menu = Some("Choose".into());
+        assert!(panel.capture(&up, &input));
+        assert_eq!(panel.scroll, 0);
     }
 
     #[test]
