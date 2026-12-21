@@ -86,7 +86,7 @@ Engine status, test counts, and per-system capability detail live in
 | I | Deployment (site live at beinsiculous.com, all 6 games playable) | I1/I2 ☑ Aug 19 2026; rest on board | #15 (itch.io), #16 (Steam checklist), #80 (paid-path purge gate), #13 (WebGL2 review). Site: `../insiculous_web/` (Mily's repo `milyramic`, Astro 5 on Cloudflare Workers; drop-in convention `public/games/<slug>/v1/`) |
 | J | Mobile and the stores — mobile web, native builds, the six as free store apps, then the paid Insiculous Arcade | OUTLINE ONLY (below); next, Phase K being done | This file § Phase J |
 | K | Conductor — shared MIDI parts, custom instruments and in-editor composition | ☑ COMPLETE Oct 26 2026 — fifteen batches over seven days (Oct 20–26): the song core and the conductor, the audio seam, sample instruments, scene sounds, the composer and its web playground, and the six games' music (Tong, the Food Pyramid, Bratdog, Toast Busters, Meatieroids, Chicken Coop, each with a public-domain song sequenced through the composer's API and a FluidR3 subset under 4 MiB); the follow-ups are on the board | `coordination/conductor/plan.md` (the plan, every batch's done note, the rulings), `reviewer-comparison.md` (the scorecard), `log_archive.md` § Conductor; the review record at `review/_archive/conductor/` (untracked) |
-| L | Party Rooms & Browser Multiplayer — host-in-browser rooms, phone/keyboard web controllers, 4–8P expansions and party games | OUTLINE (queued next, Dec 17 2026) | This file § Phase L; `insiculous/wiki/games/multiplayer.md`; #309, `insiculous_web#119`, `insiculous_web#120`, `pong#12` |
+| L | Party Rooms & Browser Multiplayer — host-in-browser rooms, phone/keyboard web controllers, 4–8P expansions and party games | L1 ☑ Dec 17 2026 (all 6 games on `jesse`); L2/L3 on board | This file § Phase L; `insiculous/wiki/games/multiplayer.md`; L1 closed (#309, `insiculous_web#119`, `insiculous_web#120`, `pong#12`), open: `insiculous_web#121`, `insiculous_web#122`, `pong#13`, `snake#8`, `#312` |
 | C/D | Games 7–20 | PAUSED until Phase G and J1 are done (below) | This file § Paused phases |
 
 **Oct 26 2026 (Jesse): composition leaves the engine for MIDI Evil.** The music maker is
@@ -168,13 +168,13 @@ Note: "arcade scaffolding" in engine_core docs (`MenuInput`,
 `spawn_background`, …) is unrelated engine vocabulary predating this product
 name — leave it.
 
-## Phase L — Party Rooms & Browser Multiplayer — OUTLINE
+## Phase L — Party Rooms & Browser Multiplayer
 
 Added Dec 17 2026 (Jesse). Privacy-first, browser-hosted multiplayer rooms for
 virtual happy hours, online play with friends, and couch party nights — **zero
 persistent storage and zero accounts** (`insiculous/wiki/games/multiplayer.md`).
 
-1. **L1 — Host Screen + Web Controllers (Stage 1, vertical slice queued):**
+1. **L1 — Host Screen + Web Controllers (Stage 1) ☑ Dec 17 2026 (`jesse`):**
    One host runs the `insiculous_2d` WebGPU game in their browser (shared on
    Zoom/Teams/Discord or plugged into a TV). Friends join via a short room code,
    invite link or QR code on a lightweight, WCAG 2.2 AA `/join/` HTML controller
@@ -184,14 +184,14 @@ persistent storage and zero accounts** (`insiculous/wiki/games/multiplayer.md`).
    VPNs/NATs). Tiny `GameAction` packets drop straight into a remote-player
    overlay on `InputHandler` / `InputSettings` for any `PlayerId(u8)` slot
    (#309, `insiculous_web#119`, `insiculous_web#120`), proved end-to-end on Tong
-   (`pong#12`) so all six existing 2P games work online without determinism or
-   gameplay rewrites.
-2. **L2 — 4–8 Player Expansions & Original Party Games:**
-   Expand existing arcade games where fun (e.g. 4-wall Tong, 4–8P Bratdog
-   arena, multi-player Chicken Coop/Meatieroids) using `InputSettings::ensure_players(n)`,
-   and build original 4–8 player Deion-world party games tuned for screenshare
-   and couch play.
-3. **L3 — Host-Authoritative Remote Viewing & Private Screens (Stage 2):**
+   (`pong#12`) and rolled out across all six arcade games. Live deploy & real-phone
+   smoke test tracked in `insiculous_web#121`; automated E2E promotion in `insiculous_web#122`.
+2. **L2 — 4–8 Player Expansions & Original Party Games (on board):**
+   Expand existing arcade games where fun — 4-wall Tong (`pong#13`), 4–8P Bratdog
+   arena (`snake#8`), multi-player Chicken Coop/Meatieroids — using
+   `InputSettings::ensure_players(n)`, and build original 4–8 player Deion-world
+   party games tuned for screenshare and couch play.
+3. **L3 — Host-Authoritative Remote Viewing & Private Screens (Stage 2, `#312`):**
    Reuse the same versioned wire envelope (`v: 1`) and room transport to stream
    compact host-authoritative render/HUD/SFX snapshots (~20–30 Hz) for zero-lag
    remote play without screensharing, plus per-seat private payloads for
