@@ -8,6 +8,8 @@ Agents: append entries here after pushing successfully. Most recent at top.
 
 ## Completed Tasks
 
+[2026-12-21] claude | External-tool spawn tests | The tests that write a shell script and run it no longer fail with "Text file busy". The scripts are written by a child process, so this one never holds a write descriptor for another test's fork to inherit. Looping the module at 32 threads: 9 failures in 400 runs before, none in 400 after.
+
 [2026-12-09] codex | Game HUD bounds | Exposed the editor’s visible scene panel to the game’s UI pass. Toast Busters draws each score and its life icons in one screen-space layout. Browser captures confirm they stay together when the panel narrows or the camera zooms, including at 125% device scale.
 
 [2026-12-07] codex | Native editor exit | File → Exit and window close prompt for the scene, then the song. The prompts hold the running simulation, Save asks the user to Stop Play first, and the game's close veto still applies. Headless tests cover both entry points, cancellation, save failure and disk conflicts.
