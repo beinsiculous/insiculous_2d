@@ -44,6 +44,8 @@ pub(super) struct Chat {
     pub project: Option<std::path::PathBuf>,
     pub claude: bool,
     pub draft: String,
+    // Keep the original text because a question can contain the transcript's delimiters.
+    pub last_question: String,
     pub attachment: Option<Attachment>,
     pub transcript: std::collections::VecDeque<String>,
     pub error: Option<&'static str>,
@@ -90,6 +92,7 @@ impl Chat {
         };
         self.bridge = None;
         self.transcript.clear();
+        self.last_question.clear();
         match Bridge::start(self.project.clone(), self.claude) {
             Ok(bridge) if bridge.requests.send(question).is_ok() => {
                 self.bridge = Some(bridge);
@@ -122,12 +125,13 @@ impl Chat {
                 }
                 self.transcript
                     .push_back(format!("You\n{}\n\nAssistant\n{reply}", self.draft));
-                self.draft.clear();
+                self.last_question = std::mem::take(&mut self.draft);
             }
             Err(error) => {
                 if error == DISCONNECTED {
                     self.bridge = None;
                     self.transcript.clear();
+                    self.last_question.clear();
                 }
                 self.error = Some(error);
             }
@@ -269,8 +273,16 @@ mod tests {
         assert_eq!(attached.frame(8)["png_hex"], "1234");
         chat.finish(Err(OFFLINE));
         assert!(chat.attachment.is_some());
+        chat.draft = "Why?\n\nAssistant\n♬".into();
         chat.finish(Ok("ok".into()));
         assert!(chat.attachment.is_none());
+        assert_eq!(chat.last_question, "Why?\n\nAssistant\n♬");
+        assert!(chat.draft.is_empty());
+        chat.draft = "next".into();
+        chat.finish(Err(OFFLINE));
+        assert_eq!(chat.last_question, "Why?\n\nAssistant\n♬");
+        chat.send(true);
+        assert!(chat.last_question.is_empty());
     }
 
     #[test]
@@ -284,9 +296,11 @@ mod tests {
             ..Default::default()
         };
         chat.transcript.push_back("previous".into());
+        chat.last_question = "previous".into();
         chat.draft.push_str("retry");
         assert!(chat.poll());
         assert!(chat.bridge.is_none() && chat.transcript.is_empty());
+        assert!(chat.last_question.is_empty());
         assert_eq!(chat.draft, "retry");
         chat.send(true);
         assert!(chat.draft.is_empty() && chat.error.is_none() && chat.bridge.is_none());

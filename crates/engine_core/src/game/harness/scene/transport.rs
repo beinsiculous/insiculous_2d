@@ -66,6 +66,7 @@ pub(super) mod external {
     };
 
     pub(in super::super) struct Request {
+        pub inspect_scene: bool,
         pub proposal: Option<(Value, SceneEdit)>,
         pub channel: mpsc::Sender<Value>,
         pub connected: Arc<AtomicBool>,
@@ -120,6 +121,8 @@ pub(super) mod external {
     #[derive(Deserialize)]
     #[serde(tag = "tool", deny_unknown_fields)]
     enum Operation {
+        #[serde(rename = "inspect_scene")]
+        Scene { version: u32 },
         #[serde(rename = "inspect_selection")]
         Inspect { version: u32 },
         #[serde(rename = "propose_edit")]
@@ -166,7 +169,10 @@ pub(super) mod external {
             if !line.ends_with('\n') || line.len() > 4096 {
                 break;
             }
-            let proposal = match serde_json::from_str::<Operation>(&line) {
+            let operation = serde_json::from_str::<Operation>(&line);
+            let inspect_scene = matches!(operation, Ok(Operation::Scene { version: 1 }));
+            let proposal = match operation {
+                Ok(Operation::Scene { version: 1 }) => None,
                 Ok(Operation::Inspect { version: 1 }) => None,
                 Ok(Operation::Move {
                     version: 1,
@@ -196,6 +202,7 @@ pub(super) mod external {
             let (channel, answer) = mpsc::channel();
             if sender
                 .try_send(Request {
+                    inspect_scene,
                     proposal,
                     channel,
                     connected: connected.clone(),
@@ -209,7 +216,9 @@ pub(super) mod external {
             let mut value = result?;
             if inspecting {
                 sequence = NEXT.fetch_add(1, Ordering::Relaxed);
-                previous = value.get("selection").cloned();
+                previous = value
+                    .get(if inspect_scene { "scene" } else { "selection" })
+                    .cloned();
                 if previous.is_some() {
                     value["snapshot"] = json!(sequence);
                 }
