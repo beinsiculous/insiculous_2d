@@ -157,6 +157,10 @@ impl Harness {
                 self.layout = panel::Layout::default();
                 self.scroll = 0;
             }
+            PhysicalKey::Code(ArrowUp) if !repeat && self.draft.text.is_empty() => {
+                self.draft.text.clone_from(&self.chat.last_question);
+                self.draft.end(false);
+            }
             PhysicalKey::Code(Backspace) => self.draft.backspace(),
             PhysicalKey::Code(Delete) => self.draft.delete(),
             PhysicalKey::Code(ArrowLeft) => self.draft.move_left(false),
@@ -184,6 +188,22 @@ impl Harness {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recall_only_fills_an_empty_idle_draft_and_leaves_the_cursor_at_the_end() {
+        let mut panel = Harness::default();
+        panel.chat.last_question = "café".into();
+        let recall = PhysicalKey::Code(KeyCode::ArrowUp);
+        panel.chat.pending = true;
+        panel.press(recall, None, false);
+        assert!(panel.draft.text.is_empty());
+        panel.chat.pending = false;
+        panel.press(recall, None, false);
+        panel.press(PhysicalKey::Code(KeyCode::KeyA), Some("!"), false);
+        panel.press(recall, None, false);
+        assert_eq!(panel.draft.text, "café!");
+        assert!(!panel.chat.pending && panel.chat.attachment.is_none());
+    }
 
     #[test]
     fn the_draft_survives_capture_but_enter_cannot_race_the_preview() {

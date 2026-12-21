@@ -169,7 +169,13 @@ impl Harness {
         } else if self.chat.pending {
             "Waiting for reply..."
         } else {
-            self.chat.error.unwrap_or("Enter to send or retry")
+            self.chat.error.unwrap_or(
+                if self.draft.text.is_empty() && !self.chat.last_question.is_empty() {
+                    "Up to edit last question"
+                } else {
+                    "Enter to send or retry"
+                },
+            )
         };
         ui.label_styled(status, Vec2::new(x, field.y - 14.0), ink, 15.0);
         if self.sessions.menu.is_some() || (self.tools.active && self.tools.reviewing()) {
