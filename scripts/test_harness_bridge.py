@@ -211,17 +211,27 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
             self.assertEqual(prompt, {"question": "next", "history": turns})
 
     def test_oversized_claude_events_and_invalid_unicode_have_bounded_output(self):
-        events = bridge.queue.Queue()
-        events.put(None)
-        events.put(b"")
         with self.assertRaisesRegex(bridge.ProviderError, "reply_too_large"):
-            bridge.consume_stream(events, True, self.fail, lambda: None)
-        events.put(None)
-        events.put(br'{"type":"item.completed","item":{"type":"agent_message","text":"a\ud800"}}')
-        events.put(b"")
+            bridge.consume_stream([None], True, self.fail)
+        event = br'{"type":"item.completed","item":{"type":"agent_message","text":"a\ud800"}}'
         pieces = []
-        bridge.consume_stream(events, False, pieces.append, lambda: None)
+        bridge.consume_stream([None, event], False, pieces.append)
         self.assertEqual(pieces, ["a?"])
+
+    @unittest.skipUnless(os.name == "posix", "uses a shell provider with a background helper")
+    def test_inherited_stdout_cannot_turn_a_successful_exit_into_a_timeout(self):
+        providers = {
+            "codex": 'while [ "$1" != --output-last-message ]; do shift || exit 1; done\necho done > "$2"',
+            "claude": """echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'""",
+        }
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, PATH=directory), \
+                patch.object(bridge, "TIMEOUT_SECONDS", 2):
+            for name, script in providers.items():
+                executable = Path(directory) / name
+                executable.write_text("#!/bin/sh\n" + script + "\n/bin/sleep 5 &\nexit 0\n")
+                executable.chmod(0o700)
+                answer = bridge.ask_codex("ask", claude=name == "claude", emit=self.fail)
+                self.assertEqual(answer, "done")
 
     def test_full_backlog_releases_reader_when_the_consumer_quits(self):
         pipe = io.BytesIO(b"one\ntwo\nthree\n")
@@ -255,6 +265,13 @@ done
                 child.stdin.close()
                 self.assertEqual(child.wait(timeout=3), 0)
                 self.assertEqual(child.stderr.read(), b"")
+
+    def test_stream_rejects_a_fifth_history_turn_with_the_request_id(self):
+        history = [dict(question="first", answer="ok")] * 5
+        request = dict(id=2, message="next", history=history)
+        with patch.object(bridge, "ask_codex", side_effect=self.fail):
+            self.assertEqual(bridge.stream_turn(request, io.BytesIO(), None, False),
+                             {"id": 2, "error": "invalid_history"})
 
     def test_stream_rejects_attachment_in_history(self):
         history = [dict(question="first", answer="ok", context="secret")]

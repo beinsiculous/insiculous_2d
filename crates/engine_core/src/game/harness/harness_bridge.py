@@ -23,6 +23,7 @@ MAX_MESSAGE_BYTES = 8192
 MAX_REPLY_BYTES = 32768
 HISTORY_TURNS = 4
 TIMEOUT_SECONDS = 120
+DRAIN_SECONDS = 0.5
 interrupted = False
 
 
@@ -73,13 +74,33 @@ def provider_events(pipe, events, stopped):
             enqueue(b"")
 
 
+def stream_lines(process, events, check):
+    """A helper inheriting stdout must not hold a completed turn open."""
+    drain_until = None
+    while True:
+        check()
+        if drain_until is None and process.poll() is not None:
+            drain_until = time.monotonic() + DRAIN_SECONDS
+        if drain_until is not None and time.monotonic() >= drain_until:
+            if os.name == "posix":
+                stop_provider(process)
+            return
+        try:
+            line = events.get(timeout=0.1)
+        except queue.Empty:
+            continue
+        if line == b"":
+            return
+        yield line
+
+
 def read_stream(process, claude, emit, check):
     events = queue.Queue(maxsize=2)
     stopped = threading.Event()
     pipe = os.fdopen(os.dup(process.stdout.fileno()), "rb")
     threading.Thread(target=provider_events, args=(pipe, events, stopped), daemon=True).start()
     try:
-        return consume_stream(events, claude, emit, check)
+        return consume_stream(stream_lines(process, events, check), claude, emit)
     finally:
         stopped.set()
 
@@ -89,21 +110,12 @@ def display_text(text):
     return text.encode(errors="replace").decode()
 
 
-def consume_stream(events, claude, emit, check):
+def consume_stream(lines, claude, emit):
     """Only surface main assistant text. Final output remains authoritative."""
     oversized = False
     remaining = MAX_REPLY_BYTES
     result = None
-    while True:
-        check()
-        try:
-            line = events.get(timeout=0.1)
-        except queue.Empty:
-            continue
-        if line == b"":
-            if claude and result is None and oversized:
-                raise ProviderError("reply_too_large")
-            return result
+    for line in lines:
         if line is None:
             oversized = True
             continue
@@ -139,6 +151,9 @@ def consume_stream(events, claude, emit, check):
             remaining -= len(text.encode())
             if remaining >= 0:
                 emit(text)
+    if claude and result is None and oversized:
+        raise ProviderError("reply_too_large")
+    return result
 
 
 def ask_codex(prompt, image=None, *, disconnected=None, claude=False, emit=None):
