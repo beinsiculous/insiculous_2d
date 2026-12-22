@@ -1,3 +1,4 @@
+mod markup;
 use super::{
     replies::{blocks, Block},
     Harness,
@@ -12,6 +13,7 @@ pub(super) const PAD: f32 = 16.0;
 #[derive(Default)]
 pub(super) struct Layout {
     pub(super) confirm_visible: bool,
+    markup: markup::Markup,
     width: f32,
     lines: Vec<String>,
     fractional_lines: f64,
@@ -21,6 +23,11 @@ pub(super) struct Layout {
 }
 
 impl Layout {
+    pub(super) fn invalidate_hits(&mut self) {
+        self.confirm_visible = false;
+        self.markup.visible.clear();
+    }
+
     fn text(&mut self, ui: &UIContext, text: &str) {
         self.lines
             .extend(wrap(ui, &text.replace('\t', "    "), self.width));
@@ -28,12 +35,13 @@ impl Layout {
 
     fn answer(&mut self, ui: &UIContext, answer: &str) {
         self.render(ui, blocks(answer));
+        self.references(ui, answer);
     }
 
     fn render(&mut self, ui: &UIContext, blocks: Vec<Block<'_>>) {
         for block in blocks {
             match block {
-                Block::Prose(text) => self.text(ui, text),
+                Block::Prose(text) => self.prose(ui, text),
                 Block::Code { language, text } => {
                     let start = self.lines.len();
                     let width = (self.width - PAD).max(1.0);
@@ -160,6 +168,7 @@ impl Harness {
     pub(in crate::game) fn draw(&mut self, ui: &mut UIContext) {
         self.poll_paste();
         if self.chat.poll_library() {
+            self.scroll = 0;
             self.layout = Layout::default();
         }
         if self.chat.poll() {
@@ -172,6 +181,7 @@ impl Harness {
         if !self.open {
             return;
         }
+        self.layout.markup.visible.clear();
         let window = ui.window_size();
         let width = self.composer.width(window.x);
         let left = window.x - width;
@@ -309,14 +319,15 @@ impl Harness {
             let start = end.saturating_sub(visible);
             if visible > 0 && lines.len() > visible && self.showing_transcript() {
                 let range = format!(
-                    "Lines {}-{} of {}    Wheel or PgUp/Dn",
+                    "Rows {}-{} of {}    Wheel or PgUp/Dn",
                     start + 1,
                     end,
                     lines.len()
                 );
                 ui.label_styled(&range, Vec2::new(x, field.y - 35.0), ink, 14.0);
             }
-            for (index, line) in lines[start..end].iter().enumerate() {
+            for row in start..end {
+                let index = row - start;
                 let baseline = 80.0 + index as f32 * STEP;
                 let mut left = x;
                 if self.layout.code_lines.contains(&(start + index)) {
@@ -328,16 +339,30 @@ impl Harness {
                     ui.rect(Rect::new(x, top, 2.0, STEP), accent);
                     left += PAD * 0.5;
                 }
-                ui.label_styled(line, Vec2::new(left, baseline), ink, SIZE);
+                self.layout.decorate(
+                    ui,
+                    row,
+                    Vec2::new(left, baseline),
+                    !self.chat.pending
+                        && !self.tools.active
+                        && !self.preview.busy()
+                        && self.chat.attachment.is_none(),
+                );
+                ui.label_styled(
+                    &self.layout.lines[row],
+                    Vec2::new(left, baseline),
+                    ink,
+                    SIZE,
+                );
             }
-            if lines.is_empty() && self.tools.active {
+            if self.layout.lines.is_empty() && self.tools.active {
                 ui.label_styled(
                     "Open a saved scene in Edit mode.",
                     Vec2::new(x, 84.0),
                     ink,
                     SIZE,
                 );
-            } else if lines.is_empty() && !self.chat.claude {
+            } else if self.layout.lines.is_empty() && !self.chat.claude {
                 ui.label_styled("Ask about the project.", Vec2::new(x, 84.0), ink, SIZE);
                 ui.label_styled(
                     "F7 previews state. F10 previews this window.",
@@ -350,7 +375,9 @@ impl Harness {
         self.preview.visible = can_send && !self.chat.pending;
         let hint;
         let status = if let Some(library) = &self.chat.library {
-            hint = if matches!(library, super::library::Library::Find(_)) {
+            hint = if matches!(library, super::library::Library::Source(_)) {
+                "Left/Right file    Enter open    Up/Down page    Esc back".into()
+            } else if matches!(library, super::library::Library::Find(_)) {
                 "Type to find    F1-F4 open reply    Esc back".to_owned()
             } else if library.busy() {
                 "Working…".to_owned()

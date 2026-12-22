@@ -6,6 +6,7 @@ use super::{
 use std::sync::mpsc::Receiver;
 
 pub(super) enum Library {
+    Source(super::source::Viewer),
     Find(String),
     History {
         scope: Scope,
@@ -27,6 +28,7 @@ impl Library {
 
     pub fn instructions(&self) -> String {
         match self {
+            Self::Source(viewer) => format!("{}\n\n{}", viewer.title(), viewer.body()),
             Self::Find(query) => format!("Find in questions and answers\n{query}"),
             Self::History {
                 scope,
@@ -71,7 +73,7 @@ impl Library {
 
     pub fn controls(&self) -> &'static [&'static str] {
         match self {
-            Self::Find(_) => &[],
+            Self::Find(_) | Self::Source(_) => &[],
             Self::History {
                 worker: Some(_), ..
             } => &[],
@@ -94,6 +96,9 @@ impl Library {
     }
 
     pub fn busy(&self) -> bool {
+        if let Self::Source(viewer) = self {
+            return viewer.busy();
+        }
         matches!(
             self,
             Self::History {
@@ -217,6 +222,9 @@ impl Chat {
     }
 
     pub fn poll_library(&mut self) -> bool {
+        if let Some(Library::Source(viewer)) = &mut self.library {
+            return viewer.poll();
+        }
         let Some(Library::History {
             worker,
             confirm,

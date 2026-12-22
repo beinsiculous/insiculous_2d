@@ -49,6 +49,22 @@ cycles through nonempty fenced code blocks and back to the whole answer.
 **F2** copies the current view. A code copy keeps the original whitespace
 including any final newline and omits the fences. Use Command on macOS.
 
+Completed answers style headings, standalone bold titles, bullets, quotes and
+fenced code. Copying a reply preserves its original Markdown. For local files
+like `src/main.rs:12` or `[startup](src/main.rs#L12)`, click **Open** below
+the answer. Compiler columns and line ranges open at the first line.
+**Ctrl+L** (Command+L on macOS) browses references in the current
+reply or the full transcript, newest answer first. Select with Left and Right,
+press Enter to open, then use Up and Down for 32-line sections and Page Up or
+Page Down to scroll. Escape returns to the conversation.
+
+The viewer reads relative source and documentation paths under the active project directory.
+Use trusted projects on Linux, macOS or Windows. The viewer skips fenced examples, hidden paths, parent traversal,
+URLs, symlinks and unsupported extensions. Each answer contributes up to 16
+distinct references. Files must be UTF-8 text up to 512 KiB. Long lines show
+512 characters and an ellipsis. The preview stays local and read-only.
+It never becomes an attachment or part of saved or sent chat.
+
 **Ctrl+J** opens local history in idle chat without attachments.
 Choose **F1 Save**, **F2 Restore** or **F3 Delete**, then **F6** to confirm.
 **Esc** returns to chat. Saving replaces one plaintext snapshot per assistant

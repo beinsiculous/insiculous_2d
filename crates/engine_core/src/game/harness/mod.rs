@@ -2,15 +2,18 @@
 
 mod attachment;
 mod bridge;
+mod checked_file;
 mod clipboard;
 mod composer;
 mod library;
 mod library_keys;
+mod markdown;
 mod panel;
 mod replies;
 mod scene;
 mod sessions;
 mod snapshot;
+mod source;
 
 use bridge::{Chat, MAX_MESSAGE_BYTES as PROMPT_BYTES};
 use input::InputHandler;
@@ -55,7 +58,7 @@ impl Harness {
                 self.modifiers = Default::default();
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                self.layout.confirm_visible = false
+                self.layout.invalidate_hits()
             }
             WindowEvent::CursorLeft { .. } => self.composer.forget_pointer(),
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
@@ -91,6 +94,7 @@ impl Harness {
                     glam::Vec2::new(position.x as f32, position.y as f32),
                     &mut self.draft,
                 ) {
+                    self.layout.invalidate_hits();
                     self.preview.visible = false;
                 }
             }
@@ -99,23 +103,7 @@ impl Harness {
                 state,
                 ..
             } if self.open => {
-                if *state == ElementState::Released {
-                    self.composer.cancel();
-                } else {
-                    self.clipboard.cancel();
-                    self.clipboard_notice = None;
-                    if self.chat.library.is_none()
-                        && self.sessions.menu.is_none()
-                        && !self.tools.active
-                        && !self.chat.pending
-                        && self
-                            .composer
-                            .press(&mut self.draft, self.modifiers.shift_key())
-                    {
-                        self.chat.recall_depth = 0;
-                    }
-                    return true;
-                }
+                return self.mouse_button(*state);
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -148,6 +136,9 @@ impl Harness {
         } else {
             lines_up
         };
+        if change != 0 {
+            self.layout.invalidate_hits();
+        }
         self.scroll = self.scroll.saturating_add_signed(change);
     }
 
@@ -229,6 +220,7 @@ impl Harness {
                     return;
                 }
                 PhysicalKey::Code(code @ (Minus | Equal | Digit0)) => {
+                    self.layout.invalidate_hits();
                     self.composer.resize(match code {
                         Minus => -64.0,
                         Equal => 64.0,

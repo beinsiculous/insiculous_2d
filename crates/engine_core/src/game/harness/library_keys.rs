@@ -9,7 +9,35 @@ impl Harness {
         repeat: bool,
     ) -> bool {
         use KeyCode::*;
-        if self.chat.library.is_some() {
+        if let Some(Library::Source(viewer)) = &mut self.chat.library {
+            let changed = match key {
+                PhysicalKey::Code(Escape | F8) if !repeat => {
+                    self.scroll = self.chat.close_source();
+                    self.layout = Layout::default();
+                    if key == PhysicalKey::Code(F8) {
+                        self.press_chat_key(key, None, false)
+                    }
+                    return true;
+                }
+                PhysicalKey::Code(ArrowLeft) => viewer.select(-1),
+                PhysicalKey::Code(ArrowRight) => viewer.select(1),
+                PhysicalKey::Code(ArrowUp) => viewer.page(false),
+                PhysicalKey::Code(ArrowDown) => viewer.page(true),
+                PhysicalKey::Code(Enter | NumpadEnter) if !repeat => viewer.open(),
+                PhysicalKey::Code(PageUp) => {
+                    self.scroll_by(4);
+                    return true;
+                }
+                PhysicalKey::Code(PageDown) => {
+                    self.scroll_by(-4);
+                    return true;
+                }
+                _ => return true,
+            };
+            if !changed {
+                return true;
+            }
+        } else if self.chat.library.is_some() {
             match key {
                 PhysicalKey::Code(Escape | F8) if !repeat => {
                     self.chat.library = None;
@@ -63,6 +91,13 @@ impl Harness {
                 return false;
             }
             match key {
+                PhysicalKey::Code(KeyL) if self.modifiers == clipboard::COMMAND => {
+                    if repeat || self.chat.code.is_some() {
+                        return true;
+                    }
+                    self.chat
+                        .sources(self.chat.project.clone(), None, self.scroll);
+                }
                 PhysicalKey::Code(KeyF | KeyJ) if self.modifiers == clipboard::COMMAND => {
                     if repeat {
                         return true;
@@ -102,6 +137,36 @@ impl Harness {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn source_keys_preserve_the_reader_scroll_and_draft() {
+        use KeyCode::*;
+        let mut panel = Harness::default();
+        let press = |panel: &mut Harness, code| panel.press(PhysicalKey::Code(code), None, false);
+        press(&mut panel, F8);
+        panel.chat.record("q".into(), "src/main.rs:8 Cargo.toml");
+        panel.draft.text = "draft".into();
+        panel.modifiers = clipboard::COMMAND;
+        press(&mut panel, PageUp);
+        panel.scroll = 9;
+        press(&mut panel, KeyL);
+        panel.modifiers = Default::default();
+        for key in [F3, F4, F7, F9, ArrowRight, Enter] {
+            press(&mut panel, key)
+        }
+        assert!(panel
+            .chat
+            .library
+            .as_ref()
+            .unwrap()
+            .instructions()
+            .contains("Cargo.toml"));
+        press(&mut panel, Escape);
+        assert_eq!(panel.scroll, 9);
+        assert_eq!(panel.chat.reading, Some(0));
+        assert_eq!(panel.draft.text, "draft");
+        assert!(panel.chat.attachment.is_none() && !panel.chat.pending);
+    }
+
     #[test]
     fn find_consumes_send_reset_and_tool_keys_without_touching_the_selection() {
         use KeyCode::*;

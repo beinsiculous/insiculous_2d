@@ -176,6 +176,10 @@ impl Composer {
         self.selecting = false;
     }
 
+    pub(super) fn pointer(&self) -> Option<Vec2> {
+        self.pointer_known.then_some(self.pointer)
+    }
+
     pub(super) fn forget_pointer(&mut self) {
         self.pointer_known = false;
         self.cancel();
