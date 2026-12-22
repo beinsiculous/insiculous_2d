@@ -5,7 +5,7 @@ edition = "2021"
 description = "Core functionality for the insiculous_2d game engine"
 
 [features]
-harness = ["renderer/harness"]
+harness = ["renderer/harness", "dep:arboard"]
 default = ["physics"]
 physics = ["dep:physics"]
 # Exposes `engine_core::test_support` (scene round-trip fixtures, the
@@ -38,6 +38,7 @@ rhai = { version = "1.26", default-features = false, features = ["std", "f32_flo
 # pollster only blocks at the native outer edge (render_manager init);
 # blocking is impossible on the browser main thread.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+arboard = { workspace = true, optional = true }
 pollster = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

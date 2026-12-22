@@ -57,6 +57,7 @@ fn question_hint(depth: usize, count: usize) -> String {
 
 impl Harness {
     pub(in crate::game) fn draw(&mut self, ui: &mut UIContext) {
+        self.poll_paste();
         if self.chat.poll() {
             self.layout = Layout::default();
             if self.chat.error.is_none() {
@@ -145,7 +146,7 @@ impl Harness {
                     }
                     text
                 };
-                self.layout.lines = wrap(ui, &text, available);
+                self.layout.lines = wrap(ui, &text.replace('\t', "    "), available);
                 self.layout.width = available;
             }
             let lines = &self.layout.lines;
@@ -203,13 +204,17 @@ impl Harness {
             "Waiting for reply..."
         } else if let Some(error) = self.chat.error {
             error
+        } else if let Some(notice) = self.clipboard_notice {
+            notice
         } else if self.chat.recall_depth > 0 {
             hint = question_hint(self.chat.recall_depth, self.chat.questions.len());
             &hint
         } else if self.draft.text.is_empty() && !self.chat.questions.is_empty() {
             "Up to edit last question"
+        } else if cfg!(target_os = "macos") {
+            "Enter send    Cmd+V paste    Cmd+C copy"
         } else {
-            "Enter to send or retry"
+            "Enter send    Ctrl+V paste    Ctrl+C copy"
         };
         ui.label_styled(status, Vec2::new(x, field.y - 14.0), ink, 15.0);
         if self.sessions.menu.is_some() || (self.tools.active && self.tools.reviewing()) {
@@ -221,9 +226,9 @@ impl Harness {
         ui.rect_border(field, accent, 2.0, 0.0);
         ui.push_clip_rect(field);
         let prefix: String = self.draft.text.chars().take(self.draft.cursor).collect();
-        // A failed transfer remains editable in the single-line field.
-        let display = self.draft.text.replace('\n', " ");
-        let advance = ui.measure_text_styled(&prefix.replace('\n', " "), SIZE).x;
+        // Show pasted and transferred text on one line without changing what gets sent.
+        let display = self.draft.text.replace(['\n', '\t'], " ");
+        let advance = ui.measure_text_styled(&prefix.replace(['\n', '\t'], " "), SIZE).x;
         let start = x + 10.0 - (advance + 22.0 - available).max(0.0);
         ui.label_styled(
             &display,

@@ -29,6 +29,7 @@ lto = true
 strip = "debuginfo"
 
 [workspace.dependencies]
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 # Internal crates
 common = { path = "crates/common" }
 

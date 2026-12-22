@@ -2,6 +2,7 @@
 
 mod attachment;
 mod bridge;
+mod clipboard;
 mod panel;
 mod sessions;
 mod scene;
@@ -13,6 +14,7 @@ use ui::TextEditState;
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
+const PROMPT_BYTES: usize = 8192;
 const REMOVE_PREVIEW: &str = "Remove the preview before exporting or clearing pins.";
 
 #[derive(Default)]
@@ -20,6 +22,9 @@ pub(super) struct Harness {
     pub(super) bookmarks: Option<crate::bookmarks::Bookmarks>,
     tools: scene::Tools,
     open: bool,
+    clipboard: clipboard::Clipboard,
+    modifiers: winit::keyboard::ModifiersState,
+    clipboard_notice: Option<&'static str>,
     captured: HashSet<PhysicalKey>,
     draft: TextEditState,
     chat: Chat,
@@ -32,7 +37,13 @@ pub(super) struct Harness {
 impl Harness {
     pub(super) fn capture(&mut self, event: &WindowEvent, input: &InputHandler) -> bool {
         match event {
-            WindowEvent::Focused(false) => self.captured.clear(),
+            WindowEvent::Focused(false) => {
+                self.captured.clear();
+                self.clipboard.cancel();
+                self.clipboard_notice = None;
+                self.modifiers = Default::default();
+            }
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic,
@@ -44,7 +55,9 @@ impl Harness {
                 }
                 if !is_synthetic && event.state == ElementState::Pressed && self.open_or_toggle(key)
                 {
-                    self.press(key, event.text.as_deref(), event.repeat);
+                    if let Some(action) = clipboard::shortcut(key, &event.logical_key, self.modifiers) {
+                        self.press(action, event.text.as_deref(), event.repeat);
+                    }
                 }
                 return true;
             }
@@ -104,7 +117,17 @@ impl Harness {
 
     fn press(&mut self, key: PhysicalKey, text: Option<&str>, repeat: bool) {
         use KeyCode::*;
+        if self.clipboard.cancel() && matches!(key, PhysicalKey::Code(Enter | NumpadEnter)) {
+            self.clipboard_notice = Some("Paste cancelled. Check the draft before sending.");
+            return;
+        }
+        if !repeat {
+            self.clipboard_notice = None;
+        }
         if self.tool_key(key, repeat) || self.session_key(key, repeat) {
+            return;
+        }
+        if self.clipboard_key(key, repeat) {
             return;
         }
         if let (Some(bookmarks), PhysicalKey::Code(code)) = (&mut self.bookmarks, key) {
@@ -191,10 +214,10 @@ impl Harness {
                     .chars()
                     .filter(|value| !value.is_control())
                 {
-                    if self.draft.text.len() + character.len_utf8() <= 8192 {
+                    if self.draft.text.len() + character.len_utf8() <= PROMPT_BYTES {
                         self.draft.insert_char(character);
                     } else {
-                        self.chat.error = Some("Message limit reached.");
+                        self.clipboard_notice = Some("Message limit reached.");
                         break;
                     }
                 }
