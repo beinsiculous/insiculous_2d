@@ -4,7 +4,7 @@ use ui::{Rect, UIContext, UiLayer};
 
 const SIZE: f32 = 16.0;
 const STEP: f32 = 23.0;
-const PAD: f32 = 16.0;
+pub(super) const PAD: f32 = 16.0;
 
 #[derive(Default)]
 pub(super) struct Layout {
@@ -69,7 +69,7 @@ impl Harness {
             return;
         }
         let window = ui.window_size();
-        let width = window.x.min(540.0);
+        let width = self.composer.width(window.x);
         let left = window.x - width;
         let bounds = Rect::new(left, 0.0, width, window.y);
         let theme = ui.theme().clone();
@@ -95,7 +95,15 @@ impl Harness {
             14.0,
         );
         ui.rect(Rect::new(x, 49.0, available, 1.0), theme.panel.border);
-        let field = Rect::new(x, window.y - 84.0, available, 42.0);
+        let hidden = self.sessions.menu.is_some() || (self.tools.active && self.tools.reviewing());
+        let field = self.composer.field(ui, &self.draft, x, available, hidden);
+        if !hidden && !self.tools.active && !self.chat.pending {
+            ui.rect_rounded(
+                Rect::new(left + 4.0, window.y * 0.5 - 22.0, 4.0, 44.0),
+                accent,
+                2.0,
+            );
+        }
         let mut can_send = true;
         if let Some(attachment) = &self.chat.attachment {
             let screenshot = attachment.png_hex.is_some();
@@ -138,7 +146,8 @@ impl Harness {
                         .cloned()
                         .collect::<Vec<_>>()
                         .join("\n\n");
-                    if let Some(bookmarks) = self.bookmarks.as_ref().filter(|_| !self.tools.active) {
+                    if let Some(bookmarks) = self.bookmarks.as_ref().filter(|_| !self.tools.active)
+                    {
                         if !text.is_empty() {
                             text.push_str("\n\n");
                         }
@@ -151,8 +160,11 @@ impl Harness {
             }
             let lines = &self.layout.lines;
             if self.tools.active && self.tools.reviewing() {
-                self.tools.visible = available >= 280.0 && lines.len() <= visible
-                    && lines.iter().all(|line|ui.measure_text_styled(line,SIZE).x<=available);
+                self.tools.visible = available >= 280.0
+                    && lines.len() <= visible
+                    && lines
+                        .iter()
+                        .all(|line| ui.measure_text_styled(line, SIZE).x <= available);
             }
             if self.sessions.menu.is_some() {
                 self.sessions.reviewed = available >= 280.0
@@ -177,7 +189,12 @@ impl Harness {
                 ui.label_styled(line, Vec2::new(x, 80.0 + index as f32 * STEP), ink, SIZE);
             }
             if lines.is_empty() && self.tools.active {
-                ui.label_styled("Open a saved scene in Edit mode.", Vec2::new(x,84.0),ink,SIZE);
+                ui.label_styled(
+                    "Open a saved scene in Edit mode.",
+                    Vec2::new(x, 84.0),
+                    ink,
+                    SIZE,
+                );
             } else if lines.is_empty() && !self.chat.claude {
                 ui.label_styled("Ask about the project.", Vec2::new(x, 84.0), ink, SIZE);
                 ui.label_styled(
@@ -212,12 +229,12 @@ impl Harness {
         } else if self.draft.text.is_empty() && !self.chat.questions.is_empty() {
             "Up to edit last question"
         } else if cfg!(target_os = "macos") {
-            "Enter send    Cmd+V paste    Cmd+C copy"
+            "Enter send    Shift+Enter newline    Cmd+V paste"
         } else {
-            "Enter send    Ctrl+V paste    Ctrl+C copy"
+            "Enter send    Shift+Enter newline    Ctrl+V paste"
         };
         ui.label_styled(status, Vec2::new(x, field.y - 14.0), ink, 15.0);
-        if self.sessions.menu.is_some() || (self.tools.active && self.tools.reviewing()) {
+        if hidden {
             ui.pop_clip_rect();
             ui.end_overlay();
             return;
@@ -225,20 +242,8 @@ impl Harness {
         ui.rect(field, theme.text_input.background_focused);
         ui.rect_border(field, accent, 2.0, 0.0);
         ui.push_clip_rect(field);
-        let prefix: String = self.draft.text.chars().take(self.draft.cursor).collect();
-        // Show pasted and transferred text on one line without changing what gets sent.
-        let display = self.draft.text.replace(['\n', '\t'], " ");
-        let advance = ui.measure_text_styled(&prefix.replace(['\n', '\t'], " "), SIZE).x;
-        let start = x + 10.0 - (advance + 22.0 - available).max(0.0);
-        ui.label_styled(
-            &display,
-            Vec2::new(start, field.y + 27.0),
-            theme.text_input.text_color,
-            SIZE,
-        );
-        if !self.chat.pending {
-            ui.rect(Rect::new(start + advance, field.y + 10.0, 2.0, 22.0), ink);
-        }
+        self.composer
+            .draw(ui, &self.draft, self.chat.pending, self.tools.active);
         ui.pop_clip_rect();
         ui.label_styled(
             if self.tools.active {
@@ -263,8 +268,20 @@ impl Harness {
 
 #[test]
 fn history_hints_show_only_available_moves_and_warn_before_returning_to_blank() {
-    assert_eq!(question_hint(1, 1), "Question 1 of 1   Down blank / Enter send");
-    assert_eq!(question_hint(1, 4), "Question 4 of 4   Up older / Down blank / Enter send");
-    assert_eq!(question_hint(2, 4), "Question 3 of 4   Up older / Down newer / Enter send");
-    assert_eq!(question_hint(4, 4), "Question 1 of 4   Down newer / Enter send");
+    assert_eq!(
+        question_hint(1, 1),
+        "Question 1 of 1   Down blank / Enter send"
+    );
+    assert_eq!(
+        question_hint(1, 4),
+        "Question 4 of 4   Up older / Down blank / Enter send"
+    );
+    assert_eq!(
+        question_hint(2, 4),
+        "Question 3 of 4   Up older / Down newer / Enter send"
+    );
+    assert_eq!(
+        question_hint(4, 4),
+        "Question 1 of 4   Down newer / Enter send"
+    );
 }

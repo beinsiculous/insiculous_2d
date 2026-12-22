@@ -180,6 +180,9 @@ impl Harness {
                 self.switch_tools();
                 self.open = false;
             }
+            PhysicalKey::Code(Enter | NumpadEnter) if self.modifiers.shift_key() => {
+                return self.tools.turn.is_some();
+            }
             PhysicalKey::Code(key @ (Enter | NumpadEnter | F7))
                 if !repeat
                     && self.tools.turn.is_none()

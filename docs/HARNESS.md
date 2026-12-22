@@ -21,19 +21,34 @@ blank prompt after the newest question. Editing stops browsing so the arrows
 cannot overwrite your draft. Only the text returns. Check any current preview
 before pressing Enter. F9 clears recall along with the conversation.
 
+## Edit a multiline question
+
+**Shift+Enter** adds a line without sending. The field wraps to the panel width
+and grows to six visible rows when space permits. The cursor stays in view.
+Up and Down move between visual rows once you start editing. Home and End
+move to the ends of the whole prompt.
+
+Drag across the prompt or hold Shift while moving the cursor to select text.
+**Ctrl+A** selects the whole draft. Type or paste to replace the selection.
+Backspace and Delete remove the selected text.
+
+Drag the left edge to resize the panel. **Ctrl+-** narrows it, **Ctrl+=**
+widens it, and **Ctrl+0** restores the default width. The width lasts for
+the window. Wrapping never inserts line breaks into the message.
+
 ## Copy and paste text
 
 Use these shortcuts in an idle F8 conversation. On macOS use Command in
 place of Ctrl. The scene tools and session chooser have separate controls.
 
 - **Ctrl+V** inserts clipboard text at the cursor. Review it before pressing
-  Enter, especially when an attachment is ready. Tabs and line breaks appear
-  as spaces in the single-line prompt. Sending preserves tabs and uses LF
+  Enter, especially when an attachment is ready. Tabs display as four spaces.
+  Sending preserves tabs and uses LF
   for line breaks. If the result would exceed 8192 UTF-8 bytes, the entire
   paste is refused and the draft stays intact.
   The clipboard is read in the background. Wait for confirmation before sending.
   Changing the draft, switching sessions or losing focus cancels a pending paste.
-- **Ctrl+C** copies the entire draft. With an empty prompt it copies the
+- **Ctrl+C** copies selected text or the entire draft. With an empty prompt it copies the
   active assistant’s latest completed reply.
 - **Ctrl+Shift+C** copies that reply even when a draft is present. The
   draft and any attachment stay in place. The reply can quote earlier context.

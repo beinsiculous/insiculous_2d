@@ -2,7 +2,7 @@
 use super::{bridge::Chat, Harness, PROMPT_BYTES};
 use winit::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey};
 
-const COMMAND: ModifiersState = if cfg!(target_os = "macos") {
+pub(super) const COMMAND: ModifiersState = if cfg!(target_os = "macos") {
     ModifiersState::SUPER
 } else {
     ModifiersState::CONTROL
@@ -29,10 +29,20 @@ pub(super) fn shortcut(
         Key::Character(letter) if letter.eq_ignore_ascii_case("a") => {
             Some(PhysicalKey::Code(KeyCode::KeyA))
         }
+        Key::Character(symbol) if symbol == "-" => Some(PhysicalKey::Code(KeyCode::Minus)),
+        Key::Character(symbol) if symbol == "=" => Some(PhysicalKey::Code(KeyCode::Equal)),
+        Key::Character(symbol) if symbol == "0" => Some(PhysicalKey::Code(KeyCode::Digit0)),
         Key::Character(_)
             if matches!(
                 key,
-                PhysicalKey::Code(KeyCode::KeyC | KeyCode::KeyV | KeyCode::KeyA)
+                PhysicalKey::Code(
+                    KeyCode::KeyC
+                        | KeyCode::KeyV
+                        | KeyCode::KeyA
+                        | KeyCode::Minus
+                        | KeyCode::Equal
+                        | KeyCode::Digit0
+                )
             ) =>
         {
             None
@@ -135,7 +145,14 @@ impl Harness {
 
     fn copy(&mut self, reply_only: bool) -> Result<&'static str, &'static str> {
         let (text, notice) = if !reply_only && !self.draft.text.is_empty() {
-            (self.draft.text.as_str(), "Draft copied.")
+            if self.draft.selected_range().is_some() {
+                (
+                    &self.draft.text[self.selection_bytes()],
+                    "Selection copied.",
+                )
+            } else {
+                (self.draft.text.as_str(), "Draft copied.")
+            }
         } else {
             (
                 latest_reply(&self.chat).ok_or("No completed reply to copy.")?,
@@ -150,7 +167,8 @@ impl Harness {
     }
 
     fn insert_paste(&mut self, text: &str) -> Result<(), &'static str> {
-        let remaining = PROMPT_BYTES.saturating_sub(self.draft.text.len());
+        let remaining =
+            PROMPT_BYTES.saturating_sub(self.draft.text.len() - self.selection_bytes().len());
         // Even all CRLF pairs cannot shrink by more than half.
         if text.len() > remaining * 2 {
             return Err(TOO_LONG);
@@ -163,18 +181,9 @@ impl Harness {
         {
             return Err("Paste requires plain text.");
         }
-        if text.len() > remaining {
+        if !self.replace_selection(&text) {
             return Err(TOO_LONG);
         }
-        let offset = self
-            .draft
-            .text
-            .char_indices()
-            .nth(self.draft.cursor)
-            .map_or(self.draft.text.len(), |(offset, _)| offset);
-        self.draft.text.insert_str(offset, &text);
-        self.draft.cursor += text.chars().count();
-        self.chat.recall_depth = 0;
         Ok(())
     }
 }
@@ -265,14 +274,18 @@ mod tests {
     fn held_shortcuts_and_pending_turns_do_not_paste_or_type_letters() {
         let mut panel = Harness::default();
         let input = input::InputHandler::new();
-        panel.capture(&WindowEvent::ModifiersChanged(COMMAND.into()), &input);
+        panel.capture(
+            &WindowEvent::ModifiersChanged(COMMAND.into()),
+            &input,
+            &ui::UIContext::new(),
+        );
         let paste = PhysicalKey::Code(KeyCode::KeyV);
         panel.press(paste, Some("v"), true);
         panel.chat.pending = true;
         panel.press(paste, Some("v"), false);
         assert!(panel.clipboard.handle.is_none() && panel.draft.text.is_empty());
         panel.chat.pending = false;
-        panel.capture(&WindowEvent::Focused(false), &input);
+        panel.capture(&WindowEvent::Focused(false), &input, &ui::UIContext::new());
         panel.press(paste, Some("v"), false);
         assert_eq!(panel.draft.text, "v");
     }

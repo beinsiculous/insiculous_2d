@@ -3,9 +3,10 @@
 mod attachment;
 mod bridge;
 mod clipboard;
+mod composer;
 mod panel;
-mod sessions;
 mod scene;
+mod sessions;
 
 use bridge::Chat;
 use input::InputHandler;
@@ -23,6 +24,7 @@ pub(super) struct Harness {
     tools: scene::Tools,
     open: bool,
     clipboard: clipboard::Clipboard,
+    composer: composer::Composer,
     modifiers: winit::keyboard::ModifiersState,
     clipboard_notice: Option<&'static str>,
     captured: HashSet<PhysicalKey>,
@@ -35,14 +37,21 @@ pub(super) struct Harness {
 }
 
 impl Harness {
-    pub(super) fn capture(&mut self, event: &WindowEvent, input: &InputHandler) -> bool {
+    pub(super) fn capture(
+        &mut self,
+        event: &WindowEvent,
+        input: &InputHandler,
+        ui: &ui::UIContext,
+    ) -> bool {
         match event {
             WindowEvent::Focused(false) => {
                 self.captured.clear();
                 self.clipboard.cancel();
                 self.clipboard_notice = None;
+                self.composer.forget_pointer();
                 self.modifiers = Default::default();
             }
+            WindowEvent::CursorLeft { .. } => self.composer.forget_pointer(),
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::KeyboardInput {
                 event,
@@ -55,11 +64,51 @@ impl Harness {
                 }
                 if !is_synthetic && event.state == ElementState::Pressed && self.open_or_toggle(key)
                 {
-                    if let Some(action) = clipboard::shortcut(key, &event.logical_key, self.modifiers) {
+                    if let Some(action) =
+                        clipboard::shortcut(key, &event.logical_key, self.modifiers)
+                    {
+                        // Several edit events may precede the next redraw.
+                        if matches!(
+                            action,
+                            PhysicalKey::Code(KeyCode::ArrowUp | KeyCode::ArrowDown)
+                        ) {
+                            let width = self.composer.width(ui.window_size().x) - 2.0 * panel::PAD;
+                            self.composer.refresh_rows(ui, &self.draft, width);
+                        }
                         self.press(action, event.text.as_deref(), event.repeat);
                     }
                 }
                 return true;
+            }
+            WindowEvent::CursorMoved { position, .. } if self.open => {
+                if self.composer.motion(
+                    glam::Vec2::new(position.x as f32, position.y as f32),
+                    &mut self.draft,
+                ) {
+                    self.preview.visible = false;
+                }
+            }
+            WindowEvent::MouseInput {
+                button: winit::event::MouseButton::Left,
+                state,
+                ..
+            } if self.open => {
+                if *state == ElementState::Released {
+                    self.composer.cancel();
+                } else {
+                    self.clipboard.cancel();
+                    self.clipboard_notice = None;
+                    if self.sessions.menu.is_none()
+                        && !self.tools.active
+                        && !self.chat.pending
+                        && self
+                            .composer
+                            .press(&mut self.draft, self.modifiers.shift_key())
+                    {
+                        self.chat.recall_depth = 0;
+                    }
+                    return true;
+                }
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -122,10 +171,30 @@ impl Harness {
             return;
         }
         if !repeat {
+            self.composer.cancel();
             self.clipboard_notice = None;
         }
         if self.tool_key(key, repeat) || self.session_key(key, repeat) {
             return;
+        }
+        if self.modifiers == clipboard::COMMAND && !self.tools.active {
+            match key {
+                PhysicalKey::Code(KeyA) if !self.chat.pending => {
+                    self.chat.recall_depth = 0;
+                    self.draft.select_all();
+                    return;
+                }
+                PhysicalKey::Code(code @ (Minus | Equal | Digit0)) => {
+                    self.composer.resize(match code {
+                        Minus => -64.0,
+                        Equal => 64.0,
+                        _ => 0.0,
+                    });
+                    self.preview.visible = false;
+                    return;
+                }
+                _ => {}
+            }
         }
         if self.clipboard_key(key, repeat) {
             return;
@@ -151,8 +220,10 @@ impl Harness {
 
     fn press_chat_key(&mut self, key: PhysicalKey, text: Option<&str>, repeat: bool) {
         use KeyCode::*;
+        let shift = self.modifiers.shift_key();
         match key {
             PhysicalKey::Code(F8 | Escape) if !repeat => {
+                self.composer.forget_pointer();
                 self.open = !self.open;
                 if !self.open {
                     if self.chat.error == Some(REMOVE_PREVIEW) {
@@ -171,6 +242,11 @@ impl Harness {
             }
             PhysicalKey::Code(F7) if !repeat => self.toggle(attachment::Kind::State),
             PhysicalKey::Code(F10) if !repeat => self.toggle(attachment::Kind::Screenshot),
+            PhysicalKey::Code(Enter | NumpadEnter) if shift => {
+                if !repeat && !self.replace_selection("\n") {
+                    self.clipboard_notice = Some("Message limit reached.");
+                }
+            }
             PhysicalKey::Code(Enter | NumpadEnter) if !repeat => {
                 if !self.project_ready() {
                     return;
@@ -189,7 +265,15 @@ impl Harness {
                 self.scroll = 0;
             }
             PhysicalKey::Code(direction @ (ArrowUp | ArrowDown)) => {
-                if repeat || (self.chat.recall_depth == 0 && !self.draft.text.is_empty()) {
+                if shift {
+                    self.chat.recall_depth = 0;
+                }
+                if shift || (self.chat.recall_depth == 0 && !self.draft.text.is_empty()) {
+                    self.composer
+                        .vertical(&mut self.draft, direction == ArrowDown, shift);
+                    return;
+                }
+                if repeat {
                     return;
                 }
                 let depth = if direction == ArrowUp {
@@ -204,24 +288,25 @@ impl Harness {
             }
             PhysicalKey::Code(Backspace) => self.draft.backspace(),
             PhysicalKey::Code(Delete) => self.draft.delete(),
-            PhysicalKey::Code(ArrowLeft) => self.draft.move_left(false),
-            PhysicalKey::Code(ArrowRight) => self.draft.move_right(false),
-            PhysicalKey::Code(Home) => self.draft.home(false),
-            PhysicalKey::Code(End) => self.draft.end(false),
+            PhysicalKey::Code(ArrowLeft) => self.draft.move_left(shift),
+            PhysicalKey::Code(ArrowRight) => self.draft.move_right(shift),
+            PhysicalKey::Code(Home) => self.draft.home(shift),
+            PhysicalKey::Code(End) => self.draft.end(shift),
             _ => {
                 for character in text
                     .unwrap_or_default()
                     .chars()
                     .filter(|value| !value.is_control())
                 {
-                    if self.draft.text.len() + character.len_utf8() <= PROMPT_BYTES {
-                        self.draft.insert_char(character);
-                    } else {
+                    if !self.replace_selection(character.encode_utf8(&mut [0; 4])) {
                         self.clipboard_notice = Some("Message limit reached.");
                         break;
                     }
                 }
             }
+        }
+        if self.draft.selected_range().is_some() {
+            self.chat.recall_depth = 0;
         }
         if self.chat.recall_depth > 0
             && self
@@ -240,6 +325,20 @@ impl Harness {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selecting_a_recalled_question_enters_editing_before_the_next_arrow() {
+        let mut panel = Harness::default();
+        panel.chat.questions.push_back("old".into());
+        panel.chat.questions.push_back("current".into());
+        panel.press(PhysicalKey::Code(KeyCode::ArrowUp), None, false);
+        panel.modifiers = clipboard::COMMAND;
+        panel.press(PhysicalKey::Code(KeyCode::KeyA), None, false);
+        panel.modifiers = Default::default();
+        panel.press(PhysicalKey::Code(KeyCode::ArrowDown), None, false);
+        assert_eq!(panel.draft.text, "current");
+        assert_eq!(panel.chat.recall_depth, 0);
+    }
 
     #[test]
     fn recall_only_fills_an_empty_idle_draft_and_leaves_the_cursor_at_the_end() {
@@ -303,17 +402,19 @@ mod tests {
         };
         let up = wheel(MouseScrollDelta::LineDelta(0.0, 1.5));
         let down = wheel(MouseScrollDelta::LineDelta(0.0, -4.0));
-        assert!(!panel.capture(&up, &input));
+        assert!(!panel.capture(&up, &input, &ui::UIContext::new()));
         panel.press(PhysicalKey::Code(KeyCode::F8), None, false);
-        assert!(panel.capture(&up, &input));
+        assert!(panel.capture(&up, &input, &ui::UIContext::new()));
         assert_eq!(panel.scroll, 1);
-        let pixels = wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 12.0)));
-        assert!(panel.capture(&pixels, &input));
+        let pixels = wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+            0.0, 12.0,
+        )));
+        assert!(panel.capture(&pixels, &input, &ui::UIContext::new()));
         assert_eq!(panel.scroll, 2);
-        assert!(panel.capture(&down, &input));
+        assert!(panel.capture(&down, &input, &ui::UIContext::new()));
         assert_eq!(panel.scroll, 0);
         panel.sessions.menu = Some("Choose".into());
-        assert!(panel.capture(&up, &input));
+        assert!(panel.capture(&up, &input, &ui::UIContext::new()));
         assert_eq!(panel.scroll, 0);
     }
 

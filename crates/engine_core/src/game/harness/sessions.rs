@@ -48,6 +48,7 @@ impl Harness {
         }
         let project = project_root(assets);
         if self.sessions.assets.is_some() || self.chat.project.is_some() {
+            self.composer.clear_project();
             self.clipboard.cancel();
             self.clipboard_notice = None;
             self.tools = super::scene::Tools::default();
