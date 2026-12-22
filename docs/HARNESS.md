@@ -15,9 +15,11 @@ to reset the conversation or Escape to close. Closing preserves the draft
 and lets a pending request finish. After an error, edit the draft or press
 Enter to retry. Plain chat attaches no snapshot, screen or audio.
 
-With an empty prompt, press **Up** to edit this assistant’s last successfully
-answered question. Only the text returns. Check any current preview before
-pressing Enter. F9 clears recall along with the conversation.
+With an empty prompt, press **Up** to browse this assistant’s last four
+answered questions, newest first. **Down** moves forward and returns to a
+blank prompt after the newest question. Editing stops browsing so the arrows
+cannot overwrite your draft. Only the text returns. Check any current preview
+before pressing Enter. F9 clears recall along with the conversation.
 
 ## Preview a single attachment
 

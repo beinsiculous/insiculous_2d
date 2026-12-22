@@ -195,7 +195,9 @@ impl Harness {
             "Waiting for reply..."
         } else {
             self.chat.error.unwrap_or(
-                if self.draft.text.is_empty() && !self.chat.last_question.is_empty() {
+                if self.chat.recall_depth > 0 {
+                    "Up older / Down newer / Enter send"
+                } else if self.draft.text.is_empty() && !self.chat.questions.is_empty() {
                     "Up to edit last question"
                 } else {
                     "Enter to send or retry"

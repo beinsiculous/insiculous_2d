@@ -165,9 +165,19 @@ impl Harness {
                 self.layout = panel::Layout::default();
                 self.scroll = 0;
             }
-            PhysicalKey::Code(ArrowUp) if !repeat && self.draft.text.is_empty() => {
-                self.draft.text.clone_from(&self.chat.last_question);
-                self.draft.end(false);
+            PhysicalKey::Code(direction @ (ArrowUp | ArrowDown)) => {
+                if repeat || (self.chat.recall_depth == 0 && !self.draft.text.is_empty()) {
+                    return;
+                }
+                let depth = if direction == ArrowUp {
+                    self.chat.recall_depth + 1
+                } else {
+                    self.chat.recall_depth.saturating_sub(1)
+                };
+                if let Some(question) = self.chat.recall(depth) {
+                    self.draft.text = question;
+                    self.draft.end(false);
+                }
             }
             PhysicalKey::Code(Backspace) => self.draft.backspace(),
             PhysicalKey::Code(Delete) => self.draft.delete(),
@@ -190,6 +200,17 @@ impl Harness {
                 }
             }
         }
+        if self.chat.recall_depth > 0
+            && self
+                .chat
+                .questions
+                .iter()
+                .rev()
+                .nth(self.chat.recall_depth - 1)
+                != Some(&self.draft.text)
+        {
+            self.chat.recall_depth = 0;
+        }
     }
 }
 
@@ -200,14 +221,23 @@ mod tests {
     #[test]
     fn recall_only_fills_an_empty_idle_draft_and_leaves_the_cursor_at_the_end() {
         let mut panel = Harness::default();
-        panel.chat.last_question = "café".into();
+        panel.chat.questions.push_back("older".into());
+        panel.chat.questions.push_back("café".into());
         let recall = PhysicalKey::Code(KeyCode::ArrowUp);
         panel.chat.pending = true;
         panel.press(recall, None, false);
         assert!(panel.draft.text.is_empty());
         panel.chat.pending = false;
         panel.press(recall, None, false);
+        let newer = PhysicalKey::Code(KeyCode::ArrowDown);
+        panel.press(newer, None, false);
+        assert!(panel.draft.text.is_empty());
+        panel.press(recall, None, false);
+        panel.press(recall, None, false);
+        assert_eq!(panel.draft.text, "older");
+        panel.press(newer, None, false);
         panel.press(PhysicalKey::Code(KeyCode::KeyA), Some("!"), false);
+        panel.press(newer, None, false);
         panel.press(recall, None, false);
         assert_eq!(panel.draft.text, "café!");
         assert!(!panel.chat.pending && panel.chat.attachment.is_none());

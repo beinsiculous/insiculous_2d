@@ -45,7 +45,8 @@ pub(super) struct Chat {
     pub claude: bool,
     pub draft: String,
     // Keep the original text because a question can contain the transcript's delimiters.
-    pub last_question: String,
+    pub questions: std::collections::VecDeque<String>,
+    pub recall_depth: usize,
     pub attachment: Option<Attachment>,
     pub transcript: std::collections::VecDeque<String>,
     pub error: Option<&'static str>,
@@ -54,6 +55,20 @@ pub(super) struct Chat {
 }
 
 impl Chat {
+    /// Depth zero restores the empty prompt. Only unedited recalls may be replaced.
+    pub fn recall(&mut self, depth: usize) -> Option<String> {
+        if self.pending || depth > self.questions.len() || depth == self.recall_depth {
+            return None;
+        }
+        self.recall_depth = depth;
+        Some(
+            self.questions
+                .get(self.questions.len() - depth)
+                .cloned()
+                .unwrap_or_default(),
+        )
+    }
+
     pub fn send(&mut self, reset: bool) {
         if self.pending {
             return;
@@ -74,6 +89,7 @@ impl Chat {
             self.error = Some("Shorten your message to 8192 bytes.");
             return;
         }
+        self.recall_depth = 0;
         self.error = None;
         let question = Question {
             text: self.draft.clone(),
@@ -92,7 +108,7 @@ impl Chat {
         };
         self.bridge = None;
         self.transcript.clear();
-        self.last_question.clear();
+        self.questions.clear();
         match Bridge::start(self.project.clone(), self.claude) {
             Ok(bridge) if bridge.requests.send(question).is_ok() => {
                 self.bridge = Some(bridge);
@@ -122,16 +138,17 @@ impl Chat {
             Ok(reply) => {
                 if self.transcript.len() == 4 {
                     self.transcript.pop_front();
+                    self.questions.pop_front();
                 }
                 self.transcript
                     .push_back(format!("You\n{}\n\nAssistant\n{reply}", self.draft));
-                self.last_question = std::mem::take(&mut self.draft);
+                self.questions.push_back(std::mem::take(&mut self.draft));
             }
             Err(error) => {
                 if error == DISCONNECTED {
                     self.bridge = None;
                     self.transcript.clear();
-                    self.last_question.clear();
+                    self.questions.clear();
                 }
                 self.error = Some(error);
             }
@@ -238,6 +255,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recall_keeps_only_the_four_most_recent_answers_and_returns_to_blank() {
+        let mut chat = Chat::default();
+        for number in 1..=5 {
+            chat.draft = number.to_string();
+            chat.finish(Ok("answer".into()));
+        }
+        assert_eq!(chat.recall(1).as_deref(), Some("5"));
+        assert_eq!(chat.recall(4).as_deref(), Some("2"));
+        assert_eq!(chat.recall(5), None);
+        assert_eq!(chat.recall(0).as_deref(), Some(""));
+        assert_eq!(chat.transcript.len(), 4);
+    }
+
+    #[test]
     fn a_failure_preserves_the_draft_and_reset_forgets_the_conversation() {
         let mut chat = Chat::default();
         chat.draft.push_str("question");
@@ -276,13 +307,13 @@ mod tests {
         chat.draft = "Why?\n\nAssistant\n♬".into();
         chat.finish(Ok("ok".into()));
         assert!(chat.attachment.is_none());
-        assert_eq!(chat.last_question, "Why?\n\nAssistant\n♬");
+        assert_eq!(chat.questions.back().unwrap(), "Why?\n\nAssistant\n♬");
         assert!(chat.draft.is_empty());
         chat.draft = "next".into();
         chat.finish(Err(OFFLINE));
-        assert_eq!(chat.last_question, "Why?\n\nAssistant\n♬");
+        assert_eq!(chat.questions.back().unwrap(), "Why?\n\nAssistant\n♬");
         chat.send(true);
-        assert!(chat.last_question.is_empty());
+        assert!(chat.questions.is_empty());
     }
 
     #[test]
@@ -296,11 +327,11 @@ mod tests {
             ..Default::default()
         };
         chat.transcript.push_back("previous".into());
-        chat.last_question = "previous".into();
+        chat.questions.push_back("previous".into());
         chat.draft.push_str("retry");
         assert!(chat.poll());
         assert!(chat.bridge.is_none() && chat.transcript.is_empty());
-        assert!(chat.last_question.is_empty());
+        assert!(chat.questions.is_empty());
         assert_eq!(chat.draft, "retry");
         chat.send(true);
         assert!(chat.draft.is_empty() && chat.error.is_none() && chat.bridge.is_none());
