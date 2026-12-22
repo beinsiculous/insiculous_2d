@@ -409,6 +409,8 @@ impl Harness {
                 "Left/Right file   Enter open   F2 attach   F3 edit".into()
             } else if matches!(library, super::library::Library::Find(_)) {
                 "Type to find    F1-F4 open reply    Esc back".to_owned()
+            } else if matches!(library, super::library::Library::Tests(_)) && library.busy() {
+                library.controls().join(" ")
             } else if library.busy() {
                 "Working…".to_owned()
             } else if library.confirming() && !self.layout.confirm_visible {
@@ -467,9 +469,9 @@ impl Harness {
                 "Up edit    Ctrl+PgUp read    Ctrl+F find    Ctrl+J history"
             }
         } else if cfg!(target_os = "macos") {
-            "Enter send    Shift+Enter newline    Cmd+J history"
+            "Enter send    Shift+Enter newline    Cmd+T tests"
         } else {
-            "Enter send    Shift+Enter newline    Ctrl+J history"
+            "Enter send    Shift+Enter newline    Ctrl+T tests"
         };
         ui.label_styled(status, Vec2::new(x, field.y - 14.0), ink, 15.0);
         if hidden {
@@ -493,6 +495,12 @@ impl Harness {
                     "Cmd+PgUp older    Cmd+PgDn newer / all"
                 } else {
                     "Ctrl+PgUp older    Ctrl+PgDn newer / all"
+                }
+            } else if self.chat.undo.is_some() {
+                if cfg!(target_os = "macos") {
+                    "Cmd+U undo edit    Cmd+T tests    F9 reset"
+                } else {
+                    "Ctrl+U undo edit    Ctrl+T tests    F9 reset"
                 }
             } else if self.tools.enabled() && self.chat.claude {
                 "F4 scene tools    Text only    F9 reset"

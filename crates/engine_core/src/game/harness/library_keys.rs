@@ -111,6 +111,23 @@ impl Harness {
                 return false;
             }
             match key {
+                PhysicalKey::Code(code @ (KeyU | KeyT)) if self.modifiers == clipboard::COMMAND => {
+                    if repeat {
+                        return true;
+                    }
+                    if code == KeyU && self.chat.undo.is_none() {
+                        self.clipboard_notice = Some("No source edit to undo in this chat.");
+                        return true;
+                    }
+                    self.leave_reader();
+                    if code == KeyT {
+                        self.chat.library = Some(Library::Tests(
+                            super::test_runner::Tests::preview(self.chat.project.clone()),
+                        ));
+                    } else {
+                        self.chat.review_undo()
+                    }
+                }
                 PhysicalKey::Code(KeyL) if self.modifiers == clipboard::COMMAND => {
                     if repeat || self.chat.code.is_some() {
                         return true;

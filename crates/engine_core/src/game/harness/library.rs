@@ -6,6 +6,7 @@ use super::{
 use std::sync::mpsc::Receiver;
 
 pub(super) enum Library {
+    Tests(super::test_runner::Tests),
     Review(Box<super::proposal::Review>),
     Source(super::source::Viewer),
     Find(String),
@@ -29,6 +30,7 @@ impl Library {
 
     pub fn instructions(&self) -> String {
         match self {
+            Self::Tests(tests) => tests.instructions(),
             Self::Review(review) => review.instructions(),
             Self::Source(viewer) => format!("{}\n\n{}", viewer.title(), viewer.body()),
             Self::Find(query) => format!("Find in questions and answers\n{query}"),
@@ -75,6 +77,9 @@ impl Library {
 
     pub fn controls(&self) -> &'static [&'static str] {
         match self {
+            Self::Tests(tests) if tests.confirming() => &["F6 Run tests    Esc back"],
+            Self::Tests(tests) if tests.busy() => &["F1 Cancel tests"],
+            Self::Tests(_) => &["PgUp/Dn scroll    Esc back"],
             Self::Review(review) => review.controls(),
             Self::Find(_) | Self::Source(_) => &[],
             Self::History {
@@ -88,6 +93,9 @@ impl Library {
     }
 
     pub fn confirming(&self) -> bool {
+        if let Self::Tests(tests) = self {
+            return tests.confirming();
+        }
         if let Self::Review(review) = self {
             return !review.controls().is_empty();
         }
@@ -102,6 +110,9 @@ impl Library {
     }
 
     pub fn busy(&self) -> bool {
+        if let Self::Tests(tests) = self {
+            return tests.busy();
+        }
         if let Self::Review(review) = self {
             return review.busy();
         }
@@ -119,6 +130,13 @@ impl Library {
 }
 
 impl Chat {
+    pub fn review_undo(&mut self) {
+        if let Some(undo) = &self.undo {
+            self.library = Some(Library::Review(Box::new(undo.review())));
+        } else {
+            self.error = Some("No source edit to undo in this chat.");
+        }
+    }
     pub fn saving_source(&self) -> bool {
         matches!(&self.library,Some(Library::Review(review)) if review.saving())
     }
@@ -172,6 +190,10 @@ impl Chat {
     }
 
     pub fn library_action(&mut self, number: usize) {
+        if let Some(Library::Tests(tests)) = &mut self.library {
+            tests.action(number);
+            return;
+        }
         if let Some(Library::Review(review)) = &mut self.library {
             review.action(number);
             return;
@@ -238,8 +260,11 @@ impl Chat {
     }
 
     pub fn poll_library(&mut self) -> bool {
+        if let Some(Library::Tests(tests)) = &mut self.library {
+            return tests.poll();
+        }
         if let Some(Library::Review(review)) = &mut self.library {
-            return review.poll();
+            return review.poll(&mut self.undo);
         }
         if let Some(Library::Source(viewer)) = &mut self.library {
             return viewer.poll();

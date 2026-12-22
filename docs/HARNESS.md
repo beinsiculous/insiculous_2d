@@ -88,6 +88,26 @@ attributes, ACLs or Windows ownership and special file attributes. A new file
 may lose those settings. Wait for the save result. F6 can retry a transient
 failure with the same replacement.
 
+**Ctrl+U** (Command+U on macOS) reviews the last source edit made by this
+assistant in this window. Step through the reverse diff with **F3** and
+confirm with **F6**. Undo restores the previous file contents only if the
+saved file is unchanged. It also works after deleting lines. A successful
+undo, reset or new edit clears or replaces the one in-memory undo record.
+It stays out of snapshots, handoffs and provider messages.
+
+**Ctrl+T** (Command+T on macOS) previews a local test run. It looks for
+Cargo.toml in the source root and then its immediate parent. Check the
+directory and press **F6**. The runner checks the workspace with
+`cargo locate-project --workspace --locked --offline`. A different root
+blocks the run. Open the workspace root to run its tests. A matching root runs
+`cargo test --workspace --locked --offline --color never`. Use trusted
+workspaces only. Tests and build scripts can read files, write files and
+access the network with your permissions. Offline mode applies to Cargo
+dependency fetching. **F1** cancels. Closing the test view also requests
+cancellation. Wait for the previous run to stop before starting another. Runs time out after ten minutes. Page Up and Page Down scroll
+the last 16 KiB of combined output. Diagnostics stay local and disappear
+when you leave the view. Neither edits nor assistant replies run tests.
+
 **Ctrl+J** opens local history in idle chat without attachments.
 Choose **F1 Save**, **F2 Restore** or **F3 Delete**, then **F6** to confirm.
 **Esc** returns to chat. Saving replaces one plaintext snapshot per assistant

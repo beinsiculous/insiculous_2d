@@ -26,19 +26,7 @@ fn project_root(assets: &str) -> Option<std::path::PathBuf> {
         .canonicalize()
         .ok()
         .filter(|path| path.is_dir())
-        .map(launcher_path)
-}
-
-// Windows canonicalization adds a verbatim prefix that command shims may reject.
-fn launcher_path(path: std::path::PathBuf) -> std::path::PathBuf {
-    if cfg!(windows) {
-        if let Some(normal) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
-            if normal.as_bytes().get(1) == Some(&b':') && normal.len() < 260 {
-                return normal.into();
-            }
-        }
-    }
-    path
+        .map(super::test_runner::launcher_path)
 }
 
 impl Harness {

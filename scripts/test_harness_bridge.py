@@ -32,6 +32,68 @@ def message(identifier, text):
     return json.dumps({"id": identifier, "message": text}).encode() + b"\n"
 
 
+@unittest.skipUnless(os.name == "posix", "uses an executable Cargo stand-in")
+class WorkspaceTests(unittest.TestCase):
+    def test_command_output_limit_and_pipe_cancellation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cargo = Path(directory) / "cargo"
+            cargo.write_text(f"""#!{sys.executable}
+import json, sys, time
+from pathlib import Path
+if sys.argv[1] == "locate-project":
+    manifest = Path.cwd() / ("other.toml" if Path("wrong").exists() else "Cargo.toml")
+    print(json.dumps(dict(root=str(manifest))))
+    sys.exit(0)
+Path("started").write_text(" ".join(sys.argv[1:]))
+if Path("stall").exists():
+    time.sleep(60)
+sys.stdout.buffer.write(b"a"*100000)
+sys.stdout.flush()
+sys.stderr.write("diagnostic")
+sys.exit(7)
+""")
+            cargo.chmod(0o700)
+            (Path(directory) / "Cargo.toml").touch()
+            options = dict(cwd=directory, env=dict(os.environ, PATH=directory),
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            command = [sys.executable, "-I", bridge.__file__, "--workspace-tests"]
+            wrong = Path(directory) / "wrong"
+            wrong.touch()
+            (Path(directory) / "other.toml").touch()
+            with subprocess.Popen(command, **options) as process:
+                process.stdin.write(b"1")
+                process.stdin.flush()
+                self.assertIn(b"Tests blocked", process.stdout.read())
+                self.assertFalse((Path(directory) / "started").exists())
+            wrong.unlink()
+            with subprocess.Popen(command, **options) as process:
+                self.assertIn(b"Cancelled", process.communicate(b"1", timeout=5)[0])
+                self.assertFalse((Path(directory) / "started").exists())
+            for stall in (False, True):
+                started = Path(directory) / "started"
+                if stall:
+                    started.unlink()
+                    (Path(directory) / "stall").touch()
+                with subprocess.Popen(command, **options) as process:
+                    process.stdin.write(b"1")
+                    process.stdin.flush()
+                    for _ in range(200):
+                        if started.exists() and started.stat().st_size:
+                            break
+                        time.sleep(0.01)
+                    self.assertEqual(started.read_text(), "test --workspace --locked --offline --color never")
+                    if stall:
+                        process.stdin.close()
+                        process.stdin = None
+                        self.assertIn(b"Cancelled", process.communicate(timeout=5)[0])
+                    else:
+                        output = process.stdout.read()
+                        self.assertIn(b"Failed (exit 7)", output)
+                        self.assertIn(b"partial output", output)
+                        self.assertTrue(output.endswith(b"diagnostic"))
+                        self.assertLess(len(output), 16500)
+
+
 class ConversationTests(unittest.TestCase):
     def test_selected_source_is_one_turn_only(self):
         prompts = []

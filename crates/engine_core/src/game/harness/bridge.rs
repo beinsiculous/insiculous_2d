@@ -13,7 +13,7 @@ use serde_json::Value;
 
 pub(super) const MAX_MESSAGE_BYTES: usize = 8192;
 pub(super) const MAX_REPLY_BYTES: usize = 32768;
-const SCRIPT: &str = include_str!("harness_bridge.py");
+pub(super) const SCRIPT: &str = include_str!("harness_bridge.py");
 const DISCONNECTED: &str = "Bridge disconnected. Retry to reconnect.";
 const OFFLINE: &str = "Bridge offline. Check Python and your CLI login.";
 
@@ -66,6 +66,7 @@ pub(super) struct Chat {
     pub recall_depth: usize,
     pub reading: Option<usize>,
     pub code: Option<usize>,
+    pub undo: Option<Box<super::proposal::Undo>>,
     pub library: Option<super::library::Library>,
     pub attachment: Option<Attachment>,
     pub transcript: std::collections::VecDeque<String>,

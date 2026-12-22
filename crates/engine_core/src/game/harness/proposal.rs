@@ -129,27 +129,13 @@ impl Excerpt {
         if output.len() > 512 * 1024 {
             return Err("Result exceeds preview limit.");
         }
-        let mut rows = Vec::new();
-        for (sign, body) in [('-', old), ('+', &new)] {
-            if body.is_empty() {
-                rows.push("+ [delete selected lines]".to_owned());
-            }
-            for line in body.split_inclusive('\n') {
-                let quoted = format!("{} \"{}\"", sign, line.escape_default());
-                for chunk in quoted.as_bytes().chunks(40) {
-                    rows.push(String::from_utf8_lossy(chunk).into_owned());
-                }
-            }
-        }
-        Ok(Review {
-            excerpt: self,
+        let rows = diff_rows(old, &new);
+        Ok(Review::new(
+            self,
             output,
-            checking: false,
             rows,
-            page: 0,
-            worker: None,
-            result: None,
-        })
+            Some((start, end, new.len())),
+        ))
     }
 
     fn current(&self) -> Result<(), &'static str> {
@@ -167,7 +153,7 @@ impl Excerpt {
 
     // Trusted single-writer project. Atomic rename prevents partial files, but another
     // writer must not race the final comparison and rename.
-    fn write(&self, output: &str) -> Result<(), &'static str> {
+    fn write(&self, output: &str) -> Result<Option<Arc<Original>>, &'static str> {
         self.current()?;
         let path = &self.original.path;
         let mut temporary =
@@ -188,22 +174,101 @@ impl Excerpt {
             .map_err(|_| FAILED)?;
         temporary.as_file().sync_all().map_err(|_| FAILED)?;
         self.current()?;
-        temporary.persist(path).map_err(|_| FAILED)?;
-        Ok(())
+        let saved = temporary.persist(path).map_err(|_| FAILED)?;
+        let identity = super::checked_file::identity(&saved);
+        drop(saved);
+        // A deletion can remove the entire file body, including the referenced line.
+        let mut target = self.target.clone();
+        target.line = 1;
+        Ok(super::source::load(&self.root, &target)
+            .ok()
+            .filter(|latest| {
+                identity.is_some()
+                    && latest.identity == identity
+                    && latest.text == output
+                    && latest.path == *path
+            }))
     }
 }
 
+fn diff_rows(old: &str, new: &str) -> Vec<String> {
+    let mut rows = Vec::new();
+    for (sign, body) in [('-', old), ('+', new)] {
+        if body.is_empty() {
+            rows.push(
+                if sign == '+' {
+                    "+ [delete selected lines]"
+                } else {
+                    "- [no lines]"
+                }
+                .to_owned(),
+            );
+        }
+        for line in body.split_inclusive('\n') {
+            let quoted = format!("{} \"{}\"", sign, line.escape_default());
+            for chunk in quoted.as_bytes().chunks(40) {
+                rows.push(String::from_utf8_lossy(chunk).into_owned());
+            }
+        }
+    }
+
+    rows
+}
+
+pub(super) struct Undo {
+    excerpt: Excerpt,
+    before: Arc<Original>,
+    start: usize,
+    end: usize,
+    inserted: usize,
+}
+
+impl Undo {
+    pub fn review(&self) -> Review {
+        let removed = &self.excerpt.original.text[self.start..self.start + self.inserted];
+        let restored = &self.before.text[self.start..self.end];
+        let mut review = Review::new(
+            self.excerpt.clone(),
+            self.before.text.clone(),
+            diff_rows(removed, restored),
+            None,
+        );
+        review.verify();
+        review
+    }
+}
+
+type Completion = Result<Option<Arc<Original>>, &'static str>;
 pub(super) struct Review {
+    // Only forward changes can create undo records.
+    change: Option<(usize, usize, usize)>,
     excerpt: Excerpt,
     output: String,
     checking: bool,
     rows: Vec<String>,
     page: usize,
-    worker: Option<Receiver<Result<(), &'static str>>>,
+    worker: Option<Receiver<Completion>>,
     result: Option<&'static str>,
 }
 
 impl Review {
+    fn new(
+        excerpt: Excerpt,
+        output: String,
+        rows: Vec<String>,
+        change: Option<(usize, usize, usize)>,
+    ) -> Self {
+        Self {
+            excerpt,
+            output,
+            rows,
+            change,
+            page: 0,
+            checking: false,
+            worker: None,
+            result: None,
+        }
+    }
     pub fn busy(&self) -> bool {
         self.worker.is_some()
     }
@@ -223,7 +288,11 @@ impl Review {
         }
     }
     pub fn instructions(&self) -> String {
-        let location = self.excerpt.location();
+        let location = if self.change.is_none() {
+            format!("Undo edit at {}", self.excerpt.location())
+        } else {
+            self.excerpt.location()
+        };
         let pages = self.rows.len().div_ceil(PAGE);
         let start = self.page * PAGE;
         let detail = if let Some(result) = self.result {
@@ -241,7 +310,12 @@ impl Review {
             "Saving…".into()
         } else if self.page == pages {
             format!(
-                "Replace selected lines on disk?\n{}",
+                "{}\n{}",
+                if self.change.is_some() {
+                    "Replace selected lines on disk?"
+                } else {
+                    "Restore file before this edit?"
+                },
                 self.excerpt
                     .original
                     .path
@@ -281,7 +355,7 @@ impl Review {
             .spawn(move || {
                 let result = match output {
                     Some(text) => excerpt.write(&text),
-                    None => excerpt.current(),
+                    None => excerpt.current().map(|()| None),
                 };
                 let _ = sender.send(result);
             })
@@ -293,13 +367,38 @@ impl Review {
             self.result = Some(if write { FAILED } else { STALE });
         }
     }
-    pub fn poll(&mut self) -> bool {
+    pub fn poll(&mut self, undo: &mut Option<Box<Undo>>) -> bool {
         let Some(receiver) = &self.worker else {
             return false;
         };
         self.result = match receiver.try_recv() {
-            Ok(Ok(())) if self.checking => None,
-            Ok(Ok(())) => Some("Replacement saved. Esc returns to chat."),
+            Ok(Ok(_)) if self.checking => None,
+            Ok(Ok(saved)) => {
+                *undo = None;
+                if let Some((start, end, inserted)) = self.change {
+                    if let Some(original) = saved {
+                        let mut excerpt = self.excerpt.clone();
+                        let before = std::mem::replace(&mut excerpt.original, original);
+                        excerpt.target.line = 1;
+                        *undo = Some(Box::new(Undo {
+                            excerpt,
+                            before,
+                            start,
+                            end,
+                            inserted,
+                        }));
+                        Some(if cfg!(target_os = "macos") {
+                            "Replacement saved. Esc, then Command+U to undo."
+                        } else {
+                            "Replacement saved. Esc, then Ctrl+U to undo."
+                        })
+                    } else {
+                        Some("Saved. File could not be verified for undo.")
+                    }
+                } else {
+                    Some("Original restored. Esc returns to chat.")
+                }
+            }
             Ok(Err(error)) => Some(error),
             Err(TryRecvError::Empty) => return false,
             Err(TryRecvError::Disconnected) => Some("Worker stopped. Verify file before retrying."),
@@ -342,7 +441,7 @@ mod tests {
             assert!(review.instructions().contains("Replace selected"));
             review.action(6);
             for _ in 0..200 {
-                if review.poll() {
+                if review.poll(&mut None) {
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(5));
@@ -379,9 +478,62 @@ mod tests {
         let path = directory.path().join("sample.rs");
         assert_eq!(review.output, "private\n  new\n\tline\ntail");
         fs::write(&path, "changed\nold\ncode\ntail").unwrap();
-        assert_eq!(review.excerpt.write(&review.output), Err(STALE));
+        assert_eq!(review.excerpt.write(&review.output).unwrap_err(), STALE);
         assert!(fs::read_to_string(&path).unwrap().starts_with("changed"));
     }
+    fn wait(review: &mut Review, undo: &mut Option<Box<Undo>>) {
+        for _ in 0..200 {
+            if review.poll(undo) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("Review did not finish")
+    }
+
+    #[test]
+    fn undo_checks_the_saved_file_and_requires_a_new_confirmation() {
+        for answer in [ANSWER, "```\n```"] {
+            let before = "private\r\nold\r\ncode";
+            let (directory, excerpt) = selection(before);
+            let path = directory.path().join("sample.rs");
+            let mut change = excerpt.review(answer).unwrap();
+            let mut undo = None;
+            change.action(3);
+            change.action(6);
+            wait(&mut change, &mut undo);
+            let mut reverse = undo.as_ref().unwrap().review();
+            wait(&mut reverse, &mut undo);
+            assert!(reverse.instructions().contains("Undo edit"));
+            reverse.action(6);
+            assert_ne!(fs::read_to_string(&path).unwrap(), before);
+            reverse.action(3);
+            reverse.action(6);
+            wait(&mut reverse, &mut undo);
+            assert_eq!(fs::read_to_string(path).unwrap(), before);
+            assert!(undo.is_none());
+        }
+    }
+
+    #[test]
+    fn undo_does_not_overwrite_an_intervening_edit() {
+        let (directory, excerpt) = selection("private\nold\ncode");
+        let path = directory.path().join("sample.rs");
+        let mut change = excerpt.review(ANSWER).unwrap();
+        let mut undo = None;
+        change.action(3);
+        change.action(6);
+        wait(&mut change, &mut undo);
+        let mut reverse = undo.as_ref().unwrap().review();
+        wait(&mut reverse, &mut undo);
+        fs::write(&path, "outside").unwrap();
+        reverse.action(3);
+        reverse.action(6);
+        wait(&mut reverse, &mut undo);
+        assert_eq!(reverse.result, Some(STALE));
+        assert_eq!(fs::read_to_string(path).unwrap(), "outside");
+    }
+
     #[test]
     fn replaced_and_linked_files_cannot_be_overwritten() {
         let (directory, excerpt) = selection("private\nold\ncode");
