@@ -6,16 +6,34 @@
 //! rebinding works without a UI); a corrupt or wrong-version file logs a
 //! warning and falls back to defaults — loading never panics.
 
+mod reconcile;
+mod reconcile_baseline;
+mod reconcile_effects;
+mod reconcile_ops;
+mod reconcile_replay;
+
 use std::path::Path;
 use std::time::Duration;
 
-use input::{GameAction, InputSettings, PlayerBindings, PlayerId, PlayerSource};
+use input::{
+    GameAction, InputSettings, PlayerBindings, PlayerId, PlayerSource, LEGACY_AXIS_ALL,
+};
 use serde::{Deserialize, Serialize};
 
+pub(crate) use reconcile::reconcile_recovered_input_checked;
+pub(crate) use reconcile_baseline::preserve_runtime_slots;
+#[cfg(test)]
+use reconcile::reconcile_recovered_input;
 use crate::user_settings::LoadStatus;
 
-/// Current settings-file schema version.
-const SETTINGS_VERSION: u32 = 1;
+/// Legacy schema version where left-stick movement axes were implicit in `move_x`/`move_y`.
+const LEGACY_SETTINGS_VERSION: u32 = 1;
+/// Current settings-file schema version (explicit axis-driven movement bindings).
+const SETTINGS_VERSION: u32 = 2;
+
+fn is_supported_version(version: u32) -> bool {
+    version == LEGACY_SETTINGS_VERSION || version == SETTINGS_VERSION
+}
 
 /// Errors from saving input settings
 #[derive(Debug, thiserror::Error)]
@@ -40,6 +58,14 @@ struct BindingEntry {
 struct PlayerEntry {
     pad: Option<u32>,
     bindings: Vec<BindingEntry>,
+    /// Per-direction bitmask preserving legacy v1 implicit left-stick analog
+    /// evaluation across v2 saves without injecting digital stick bindings.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    legacy_implicit_axes: u8,
+}
+
+fn is_zero(value: &u8) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -50,7 +76,8 @@ struct SettingsFile {
 
 impl From<&InputSettings> for SettingsFile {
     fn from(settings: &InputSettings) -> Self {
-        let players = (0..settings.player_count() as u8)
+        let count = settings.persisted_player_count().min(u8::MAX as usize) as u8;
+        let players = (0..count)
             .filter_map(|i| settings.player(PlayerId(i)))
             .map(|player| {
                 let mut bindings: Vec<BindingEntry> = player
@@ -66,6 +93,7 @@ impl From<&InputSettings> for SettingsFile {
                 PlayerEntry {
                     pad: player.pad(),
                     bindings,
+                    legacy_implicit_axes: player.legacy_implicit_axes(),
                 }
             })
             .collect();
@@ -78,6 +106,7 @@ impl From<&InputSettings> for SettingsFile {
 
 impl From<SettingsFile> for InputSettings {
     fn from(file: SettingsFile) -> Self {
+        let is_legacy_v1 = file.version == LEGACY_SETTINGS_VERSION;
         let players = file
             .players
             .into_iter()
@@ -89,6 +118,12 @@ impl From<SettingsFile> for InputSettings {
                         bindings.bind(binding.action, source);
                     }
                 }
+                let mask = if is_legacy_v1 {
+                    LEGACY_AXIS_ALL
+                } else {
+                    entry.legacy_implicit_axes & LEGACY_AXIS_ALL
+                };
+                bindings.init_legacy_implicit_axes(mask);
                 bindings
             })
             .collect();
@@ -173,7 +208,7 @@ fn read_former(former_path: &Path) -> Option<InputSettings> {
 /// `contents` as settings at the current version, or `None` with a warning.
 fn parse(path: &Path, contents: &str) -> Option<InputSettings> {
     match serde_json::from_str::<SettingsFile>(contents) {
-        Ok(file) if file.version == SETTINGS_VERSION => Some(file.into()),
+        Ok(file) if is_supported_version(file.version) => Some(file.into()),
         Ok(file) => {
             log::warn!(
                 "Input settings {} has version {} (expected {}) — using defaults",
@@ -249,141 +284,6 @@ pub(crate) fn load_with_former_and_presence(
     }
 }
 
-/// Reconcile local input edits made while a slot was `Unreadable` onto `fresh`
-/// recovered bindings by replaying only players' pads and actions that diverged
-/// from the `baseline` defaults the runner booted with.
-pub(crate) fn reconcile_recovered_input(
-    fresh: InputSettings,
-    local: &InputSettings,
-    baseline: &InputSettings,
-) -> InputSettings {
-    let player_count = fresh.player_count().max(local.player_count());
-    let mut players: Vec<PlayerBindings> = (0..player_count)
-        .map(|index| {
-            let player_id = PlayerId(index as u8);
-            fresh
-                .player(player_id)
-                .cloned()
-                .unwrap_or_else(PlayerBindings::new)
-        })
-        .collect();
-
-    let mut changed_pads: Vec<(usize, Option<u32>)> = Vec::new();
-    let mut pad_only_edited_actions: Vec<(usize, GameAction)> = Vec::new();
-    for (index, merged_player) in players.iter_mut().enumerate() {
-        let player_id = PlayerId(index as u8);
-        let Some(local_player) = local.player(player_id) else {
-            continue;
-        };
-        let baseline_player = baseline.player(player_id);
-        let baseline_pad = baseline_player.and_then(PlayerBindings::pad);
-        let mut pad_requested = false;
-        if local_player.pad() != baseline_pad {
-            changed_pads.push((index, local_player.pad()));
-            pad_requested = true;
-        }
-
-        let mut actions: Vec<GameAction> = local_player
-            .all_bindings()
-            .map(|(action, _)| action)
-            .collect();
-        if let Some(base) = baseline_player {
-            for (action, _) in base.all_bindings() {
-                if !actions.contains(&action) {
-                    actions.push(action);
-                }
-            }
-        }
-        for action in actions {
-            let local_sources = local_player.bindings(action);
-            let baseline_sources = baseline_player.map_or(&[][..], |base| base.bindings(action));
-            if local_sources != baseline_sources {
-                let existing: Vec<PlayerSource> = merged_player.bindings(action).to_vec();
-                for source in existing {
-                    merged_player.unbind(action, &source);
-                }
-                for &source in local_sources {
-                    merged_player.bind(action, source);
-                }
-                let is_pad_only = !local_sources.is_empty()
-                    && local_sources
-                        .iter()
-                        .all(|source| matches!(source, PlayerSource::PadButton(_) | PlayerSource::PadAxis(_, _)));
-                if is_pad_only {
-                    pad_only_edited_actions.push((index, action));
-                    if !pad_requested && merged_player.pad().is_none() && local_player.pad().is_some() {
-                        changed_pads.push((index, local_player.pad()));
-                        pad_requested = true;
-                    }
-                }
-            }
-        }
-    }
-
-    // Reconcile changed pad assignments transactionally: swap when another player
-    // owns the target pad, and reject any transfer that would leave a gamepad-only
-    // player with no usable controls.
-    for (index, desired_pad) in changed_pads {
-        let previous_pad = players[index].pad();
-        if previous_pad == desired_pad {
-            continue;
-        }
-        match desired_pad {
-            None => {
-                if player_can_drop_pad(&players[index]) {
-                    players[index].set_pad(None);
-                }
-            }
-            Some(target_pad) => {
-                let conflicting_owner = players
-                    .iter()
-                    .enumerate()
-                    .find(|(other_index, player)| *other_index != index && player.pad() == Some(target_pad))
-                    .map(|(other_index, _)| other_index);
-                if let Some(other_index) = conflicting_owner {
-                    if previous_pad.is_some() || player_can_drop_pad(&players[other_index]) {
-                        players[other_index].set_pad(previous_pad);
-                        players[index].set_pad(Some(target_pad));
-                    }
-                } else {
-                    players[index].set_pad(Some(target_pad));
-                }
-            }
-        }
-    }
-
-    // Never persist a locally edited pad-only action on a player whose merged
-    // pad remained None (for example if the required pad was locked to a
-    // gamepad-only peer): restore that action's recovered bindings instead.
-    for (index, action) in pad_only_edited_actions {
-        if players[index].pad().is_none() {
-            let existing: Vec<PlayerSource> = players[index].bindings(action).to_vec();
-            for source in existing {
-                players[index].unbind(action, &source);
-            }
-            if let Some(fresh_player) = fresh.player(PlayerId(index as u8)) {
-                for &source in fresh_player.bindings(action) {
-                    players[index].bind(action, source);
-                }
-            }
-        }
-    }
-
-    InputSettings::from_players(players)
-}
-
-/// Whether clearing `player`'s gamepad assignment leaves every bound gameplay
-/// action with at least one keyboard or mouse source.
-fn player_can_drop_pad(player: &PlayerBindings) -> bool {
-    player.all_bindings().all(|(action, sources)| {
-        action == GameAction::Menu
-            || sources.is_empty()
-            || sources
-                .iter()
-                .any(|source| matches!(source, PlayerSource::Keyboard(_) | PlayerSource::Mouse(_)))
-    })
-}
-
 fn load_with_status_from(path: &Path, former_path: Option<&Path>) -> (InputSettings, LoadStatus) {
     let (settings, status, _) = load_with_former_and_presence(path, former_path);
     (settings, status)
@@ -391,7 +291,7 @@ fn load_with_status_from(path: &Path, former_path: Option<&Path>) -> (InputSetti
 
 fn parse_with_status(path: &Path, contents: &str) -> (InputSettings, LoadStatus) {
     match serde_json::from_str::<SettingsFile>(contents) {
-        Ok(file) if file.version == SETTINGS_VERSION => (file.into(), LoadStatus::Clean),
+        Ok(file) if is_supported_version(file.version) => (file.into(), LoadStatus::Clean),
         Ok(file) => {
             log::warn!(
                 "Input settings {} has version {} (expected {}) — keeping read-only",
@@ -473,19 +373,38 @@ pub(crate) fn recover_and_save_input(
         if status != LoadStatus::Clean {
             return Ok((local.clone(), status));
         }
+        let effective_local_edits = has_local_edits || local.has_pending_recovery_intent();
         let mut merged = if presence == InputPresence::Primary {
-            if !has_local_edits {
+            if !effective_local_edits {
                 let _ = fresh.take_dirty();
+                preserve_runtime_slots(&mut fresh, local);
                 return Ok((fresh, LoadStatus::Clean));
             }
-            reconcile_recovered_input(fresh, local, baseline)
+            let outcome = reconcile_recovered_input_checked(fresh, local, baseline);
+            if !outcome.rejected_pad_transfers.is_empty() {
+                log::warn!(
+                    "Input recovery for {} skipped {} conflicting pad transfer(s) to avoid stranding players",
+                    path.display(),
+                    outcome.rejected_pad_transfers.len()
+                );
+            }
+            outcome.settings
         } else {
-            if !has_local_edits && !create_if_absent {
+            if !effective_local_edits && !create_if_absent {
                 let _ = fresh.take_dirty();
+                preserve_runtime_slots(&mut fresh, local);
                 return Ok((fresh, LoadStatus::Clean));
             }
-            if has_local_edits && presence == InputPresence::Former {
-                reconcile_recovered_input(fresh, local, baseline)
+            if effective_local_edits && presence == InputPresence::Former {
+                let outcome = reconcile_recovered_input_checked(fresh, local, baseline);
+                if !outcome.rejected_pad_transfers.is_empty() {
+                    log::warn!(
+                        "Input migration recovery for {} skipped {} conflicting pad transfer(s)",
+                        path.display(),
+                        outcome.rejected_pad_transfers.len()
+                    );
+                }
+                outcome.settings
             } else {
                 local.clone()
             }
@@ -547,5 +466,17 @@ pub fn save(path: &Path, settings: &InputSettings) -> Result<(), InputSettingsEr
     Ok(())
 }
 
+#[cfg(test)]
+mod legacy_tests;
+#[cfg(test)]
+mod provenance_tests;
+#[cfg(test)]
+mod reconcile_tests;
+#[cfg(test)]
+mod recovery_tests;
+#[cfg(test)]
+mod reorder_tests;
+#[cfg(test)]
+mod sharing_tests;
 #[cfg(test)]
 mod tests;

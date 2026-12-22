@@ -135,6 +135,7 @@ impl<G: Game> GameRunner<G> {
             if self.player_input.take_dirty() {
                 self.settings.mark_unbacked_input_dirty();
             }
+            self.player_input.clear_pending_recovery_intent();
             self.settings.input_slot_mut().has_pending_write = false;
             return;
         };
@@ -153,6 +154,7 @@ impl<G: Game> GameRunner<G> {
         if slot.load_status == LoadStatus::Unreadable || needs_initial_create {
             let former = self.config.former_input_settings_path.as_deref().map(Path::new);
             let has_local_edits = self.player_input.is_dirty()
+                || self.player_input.has_pending_recovery_intent()
                 || (slot.has_pending_write && !needs_initial_create);
             let fallback_baseline = input::InputSettings::default_two_player();
             let baseline = self
@@ -211,6 +213,9 @@ impl<G: Game> GameRunner<G> {
         let force_replace = self.settings.take_input_force_replace();
         let dirty = self.player_input.take_dirty() || force_replace;
         if !dirty {
+            if self.settings.input_slot().load_status == LoadStatus::Clean {
+                self.player_input.clear_pending_recovery_intent();
+            }
             self.settings.input_slot_mut().has_pending_write = false;
             return;
         }
@@ -222,6 +227,7 @@ impl<G: Game> GameRunner<G> {
 
         match save_checked(path, &self.player_input, force_replace, bounded_wait) {
             Ok(()) => {
+                self.player_input.clear_pending_recovery_intent();
                 let state = self.settings.input_slot_mut();
                 state.save_failing = false;
                 state.has_pending_write = false;
@@ -274,7 +280,9 @@ impl<G: Game> GameRunner<G> {
         }
         let input_status = self.settings.input_slot().load_status;
         let create_if_absent = self.settings.input_needs_initial_create();
+        let needs_recovery = input_status == LoadStatus::Unreadable || create_if_absent;
         let has_local_edits = self.player_input.is_dirty()
+            || (needs_recovery && self.player_input.has_pending_recovery_intent())
             || (self.settings.input_slot().has_pending_write && !create_if_absent);
         if (has_local_edits || create_if_absent || self.settings.has_input_force_replace())
             && can_flush(input_status)

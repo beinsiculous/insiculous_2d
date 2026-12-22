@@ -94,14 +94,17 @@ Per mode: at most 10 entries, sorted score-descending, ties oldest-first.
 Mode strings are game-defined (lowercase, stable — e.g. `"single"`,
 `"coop"`, `"versus"`). `at` is unix seconds.
 
-### `.input` — `SettingsFile` v1 (`crates/engine_core/src/input_settings_io.rs`)
+### `.input` — `SettingsFile` v2 (migrates v1 on read) (`crates/engine_core/src/input_settings_io.rs`)
 
 ```json
-{ "version": 1, "players": [ { "pad": 0, "bindings": [ { "action": "...", "sources": [ ... ] } ] } ] }
+{ "version": 2, "players": [ { "pad": 0, "bindings": [ { "action": "...", "sources": [ ... ] } ] } ] }
 ```
 
 The site does not read this key; it exists so bindings survive a reload. A
-renamed game's engine reads its former key when the new one is absent.
+renamed game's engine reads its former key when the new one is absent. Legacy
+v1 files (where left-stick movement was implicit in `move_x`/`move_y`) preserve
+that analog fallback separately from digital action bindings, and save as v2 so
+older v1 writers refuse to overwrite explicit axis removals.
 
 ### `.settings` — `StudioSettingsFile` / `GameSettingsFile` v1 (`crates/engine_core/src/user_settings/`)
 

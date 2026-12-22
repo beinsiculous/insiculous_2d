@@ -1,4 +1,4 @@
-//! Headless integration tests for Batch 1 settings lifecycle: pre/post-init
+//! Headless integration tests for the settings lifecycle: pre/post-init
 //! mute guarantee, startup locale before achievement registration, modal key
 //! suppression, `Strings::tr_or`, and version-checked input persistence.
 
@@ -159,18 +159,18 @@ fn modal_input_capture_suppresses_on_key_pressed_until_released() {
 fn version_checked_input_save_protects_future_schema_until_forced() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let input_path = dir.path().join("input.json");
-    let v2_body = r#"{"version":2,"players":[]}"#;
-    std::fs::write(&input_path, v2_body)?;
+    let future_body = r#"{"version":99,"players":[]}"#;
+    std::fs::write(&input_path, future_body)?;
 
     let (settings, status) = load_with_status(&input_path);
-    assert_eq!(status, LoadStatus::UnsupportedVersion(2));
+    assert_eq!(status, LoadStatus::UnsupportedVersion(99));
 
     let refused = save_checked(&input_path, &settings, false, None);
     assert!(matches!(
         refused,
-        Err(InputSettingsError::ProtectedSlot(LoadStatus::UnsupportedVersion(2)))
+        Err(InputSettingsError::ProtectedSlot(LoadStatus::UnsupportedVersion(99)))
     ));
-    assert_eq!(std::fs::read_to_string(&input_path)?, v2_body);
+    assert_eq!(std::fs::read_to_string(&input_path)?, future_body);
 
     save_checked(&input_path, &settings, true, None)?;
     let (_, after_replace) = load_with_status(Path::new(&input_path));
@@ -311,8 +311,8 @@ fn recovered_locale_and_peer_merged_mute_apply_live() -> Result<(), Box<dyn std:
 fn input_force_replace_survives_lock_contention_and_retries() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let input_path = dir.path().join("input.json");
-    let v2_body = r#"{"version":2,"players":[]}"#;
-    std::fs::write(&input_path, v2_body)?;
+    let future_body = r#"{"version":99,"players":[]}"#;
+    std::fs::write(&input_path, future_body)?;
 
     let config = GameConfig::new("InputReplaceRetry")
         .with_input_settings_path(input_path.to_string_lossy());
@@ -324,7 +324,7 @@ fn input_force_replace_survives_lock_contention_and_retries() -> Result<(), Box<
         harness.step(1.0 / 60.0, &[]);
         Ok(())
     })?;
-    assert_eq!(std::fs::read_to_string(&input_path)?, v2_body, "v2 untouched while lock held");
+    assert_eq!(std::fs::read_to_string(&input_path)?, future_body, "future schema untouched while lock held");
 
     // Once the lock releases and backoff elapses, the confirmed replacement must succeed.
     harness.step(3.0, &[]);
