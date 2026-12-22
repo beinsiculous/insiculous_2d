@@ -6,6 +6,7 @@ use super::{
 use std::sync::mpsc::Receiver;
 
 pub(super) enum Library {
+    Review(Box<super::proposal::Review>),
     Source(super::source::Viewer),
     Find(String),
     History {
@@ -28,6 +29,7 @@ impl Library {
 
     pub fn instructions(&self) -> String {
         match self {
+            Self::Review(review) => review.instructions(),
             Self::Source(viewer) => format!("{}\n\n{}", viewer.title(), viewer.body()),
             Self::Find(query) => format!("Find in questions and answers\n{query}"),
             Self::History {
@@ -73,6 +75,7 @@ impl Library {
 
     pub fn controls(&self) -> &'static [&'static str] {
         match self {
+            Self::Review(review) => review.controls(),
             Self::Find(_) | Self::Source(_) => &[],
             Self::History {
                 worker: Some(_), ..
@@ -85,6 +88,9 @@ impl Library {
     }
 
     pub fn confirming(&self) -> bool {
+        if let Self::Review(review) = self {
+            return !review.controls().is_empty();
+        }
         matches!(
             self,
             Self::History {
@@ -96,6 +102,9 @@ impl Library {
     }
 
     pub fn busy(&self) -> bool {
+        if let Self::Review(review) = self {
+            return review.busy();
+        }
         if let Self::Source(viewer) = self {
             return viewer.busy();
         }
@@ -110,6 +119,9 @@ impl Library {
 }
 
 impl Chat {
+    pub fn saving_source(&self) -> bool {
+        matches!(&self.library,Some(Library::Review(review)) if review.saving())
+    }
     pub fn matches(&self) -> Vec<(usize, String)> {
         let Some(Library::Find(query)) = &self.library else {
             return vec![];
@@ -160,6 +172,10 @@ impl Chat {
     }
 
     pub fn library_action(&mut self, number: usize) {
+        if let Some(Library::Review(review)) = &mut self.library {
+            review.action(number);
+            return;
+        }
         if matches!(self.library, Some(Library::Find(_))) {
             if let Some((index, _)) = self.matches().get(number.saturating_sub(1)) {
                 self.select_reply(Some(*index));
@@ -222,6 +238,9 @@ impl Chat {
     }
 
     pub fn poll_library(&mut self) -> bool {
+        if let Some(Library::Review(review)) = &mut self.library {
+            return review.poll();
+        }
         if let Some(Library::Source(viewer)) = &mut self.library {
             return viewer.poll();
         }

@@ -9,6 +9,12 @@ impl Harness {
         repeat: bool,
     ) -> bool {
         use KeyCode::*;
+        if !self.open {
+            return false;
+        }
+        if self.chat.saving_source() {
+            return true;
+        }
         if let Some(Library::Source(viewer)) = &mut self.chat.library {
             let changed = match key {
                 PhysicalKey::Code(Escape | F8) if !repeat => {
@@ -21,6 +27,18 @@ impl Harness {
                 }
                 PhysicalKey::Code(ArrowLeft) => viewer.select(-1),
                 PhysicalKey::Code(ArrowRight) => viewer.select(1),
+                PhysicalKey::Code(direction @ (ArrowUp | ArrowDown))
+                    if self.modifiers.shift_key() || self.modifiers.control_key() =>
+                {
+                    viewer.step(direction == ArrowDown, self.modifiers.shift_key())
+                }
+                PhysicalKey::Code(code @ (F2 | F3)) if !repeat => {
+                    self.chat.stage_source(code == F3);
+                    self.preview.source_page = 0;
+                    self.preview.source_pages = 0;
+                    self.preview.visible = false;
+                    true
+                }
                 PhysicalKey::Code(ArrowUp) => viewer.page(false),
                 PhysicalKey::Code(ArrowDown) => viewer.page(true),
                 PhysicalKey::Code(Enter | NumpadEnter) if !repeat => viewer.open(),
@@ -54,7 +72,9 @@ impl Harness {
                     return true;
                 }
                 PhysicalKey::Code(code @ (F1 | F2 | F3 | F4 | F6)) if !repeat => {
-                    if code != F6 || self.layout.confirm_visible {
+                    if self.layout.confirm_visible
+                        || (code != F6 && !matches!(self.chat.library, Some(Library::Review(_))))
+                    {
                         self.chat.library_action(match code {
                             F1 => 1,
                             F2 => 2,

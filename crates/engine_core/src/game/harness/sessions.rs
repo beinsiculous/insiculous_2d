@@ -82,6 +82,10 @@ impl Harness {
         if project_root(&assets) == previous {
             return true;
         }
+        if self.chat.excerpt().is_some() {
+            self.chat.error = Some("Project changed. Source not sent.");
+            return false;
+        }
         self.sessions.assets = None;
         self.bind_project(&assets);
         self.chat.error = Some("Project changed or unavailable. Chat cleared.");

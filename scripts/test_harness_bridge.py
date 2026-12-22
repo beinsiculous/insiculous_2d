@@ -33,6 +33,25 @@ def message(identifier, text):
 
 
 class ConversationTests(unittest.TestCase):
+    def test_selected_source_is_one_turn_only(self):
+        prompts = []
+        def answer(prompt):
+            prompts.append(prompt)
+            return "ok"
+
+        request = {"id": 1, "message": "simplify", "source": {"text": "a.rs:1\nπ", "propose": True}}
+        history = []
+        bridge.respond(request, history, answer)
+        self.assertIn("Propose replacement", prompts[0])
+        self.assertIn("π", prompts[0])
+        bridge.respond({"id": 2, "message": "again"}, history, answer)
+        self.assertNotIn("π", prompts[1])
+        for invalid in [None, {}, {"text": "π" * 2049, "propose": True},
+                        {"text": "x", "propose": 1}, {"text": "\ud800", "propose": False}]:
+            bridge.respond(dict(request, source=invalid), history, answer)
+        bridge.respond(dict(request, context="song"), history, answer)
+        self.assertEqual(len(prompts), 2)
+
     def test_history_is_bounded_and_reset_is_local(self):
         prompts = []
 

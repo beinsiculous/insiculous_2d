@@ -229,16 +229,44 @@ impl Harness {
         let mut can_send = true;
         if let Some(attachment) = self.chat.attachment.as_ref().filter(|_| !self.chat.pending) {
             let screenshot = attachment.png_hex.is_some();
-            let label = if screenshot {
+            let label = if let Some(source) = &attachment.source {
+                if source.propose {
+                    "Edit request    /    F7 remove"
+                } else {
+                    "Source question    /    F7 remove"
+                }
+            } else if screenshot {
                 "Window attached    /    F10 to remove"
             } else {
                 "State attached    /    F7 to remove"
             };
+            let lines = wrap(ui, &attachment.summary.replace('\t', "    "), available);
+            let mut shown = &lines[..];
+            let heading;
+            let label = if attachment.source.is_some() {
+                let count = (((field.y - 151.0) / STEP) as usize).max(1);
+                self.preview.source_pages = lines.len().div_ceil(count);
+                let page = self
+                    .preview
+                    .source_page
+                    .min(self.preview.source_pages.saturating_sub(1));
+                self.preview.source_page = page;
+                let start = page * count;
+                shown = &lines[start..(start + count).min(lines.len())];
+                heading = format!(
+                    "{label}    {}/{}   PgUp/Dn",
+                    page + 1,
+                    self.preview.source_pages
+                );
+                &heading
+            } else {
+                label
+            };
             ui.label_styled(label, Vec2::new(x, 80.0), ink, SIZE);
             let mut top = 110.0;
-            for line in wrap(ui, &attachment.summary, available) {
-                can_send &= ui.measure_text_styled(&line, SIZE).x <= available;
-                ui.label_styled(&line, Vec2::new(x, top), ink, SIZE);
+            for line in shown {
+                can_send &= ui.measure_text_styled(line, SIZE).x <= available;
+                ui.label_styled(line, Vec2::new(x, top), ink, SIZE);
                 top += STEP;
             }
             can_send &= top < field.y - 40.0;
@@ -372,11 +400,13 @@ impl Harness {
                 );
             }
         }
-        self.preview.visible = can_send && !self.chat.pending;
+        let more = self.chat.excerpt().is_some()
+            && self.preview.source_page + 1 < self.preview.source_pages;
+        self.preview.visible = can_send && !more && !self.chat.pending;
         let hint;
         let status = if let Some(library) = &self.chat.library {
             hint = if matches!(library, super::library::Library::Source(_)) {
-                "Left/Right file    Enter open    Up/Down page    Esc back".into()
+                "Left/Right file   Enter open   F2 attach   F3 edit".into()
             } else if matches!(library, super::library::Library::Find(_)) {
                 "Type to find    F1-F4 open reply    Esc back".to_owned()
             } else if library.busy() {
@@ -401,6 +431,8 @@ impl Harness {
             self.menu_status()
         } else if self.preview.busy() {
             "Preparing preview..."
+        } else if more {
+            "PgDown to review remaining selection"
         } else if !can_send {
             "Enlarge window to review before sending"
         } else if let Some(position) = self.chat.position() {
@@ -419,6 +451,12 @@ impl Harness {
             error
         } else if let Some(notice) = self.clipboard_notice {
             notice
+        } else if self.chat.excerpt().is_some() {
+            if cfg!(target_os = "macos") {
+                "Cmd+Enter send selection"
+            } else {
+                "Ctrl+Enter send selection"
+            }
         } else if self.chat.recall_depth > 0 {
             hint = question_hint(self.chat.recall_depth, self.chat.questions.len());
             &hint
@@ -448,6 +486,8 @@ impl Harness {
         ui.label_styled(
             if self.tools.active {
                 "F4 return    PgUp/Dn scroll    F9 reset"
+            } else if self.chat.excerpt().is_some() {
+                "F7 remove source    F9 reset"
             } else if self.chat.reading.is_some() {
                 if cfg!(target_os = "macos") {
                     "Cmd+PgUp older    Cmd+PgDn newer / all"

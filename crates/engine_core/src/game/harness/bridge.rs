@@ -1,9 +1,12 @@
 //! Mirrored in midi-evil app/harness/bridge.rs and insiculous_2d game/harness/bridge.rs.
 //! A private child pipe owned by one worker. No provider work runs on the frame thread.
 
-use std::io::{BufRead, BufReader, Write};
 use std::process::{ChildStdin, Command, Stdio};
-use std::sync::Arc;
+use std::{
+    io::{BufRead, BufReader, Write},
+    sync::Arc,
+};
+
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
 use serde_json::Value;
@@ -24,6 +27,7 @@ enum Update {
 
 #[derive(Clone)]
 pub(super) struct Attachment {
+    pub source: Option<super::proposal::Excerpt>,
     pub summary: String,
     pub png_hex: Option<Arc<str>>,
 }
@@ -37,6 +41,11 @@ impl Question {
     fn frame(&self, identifier: u32) -> Value {
         let mut frame = serde_json::json!({"id":identifier, "message":self.text});
         if let Some(attachment) = &self.attachment {
+            if let Some(source) = &attachment.source {
+                frame["source"] =
+                    serde_json::json!({"text":attachment.summary,"propose":source.propose});
+                return frame;
+            }
             frame["context"] = Value::from(attachment.summary.as_str());
             if let Some(image) = &attachment.png_hex {
                 frame["png_hex"] = Value::from(image.as_ref());
@@ -161,15 +170,31 @@ impl Chat {
         self.questions.push_back(question);
     }
 
+    pub fn hide_attachment(&mut self) {
+        if !(self.pending && self.excerpt().is_some_and(|source| source.propose)) {
+            self.attachment = None;
+        }
+    }
     fn finish(&mut self, answer: Answer) {
         self.bridge = None;
         self.partial.clear();
         self.pending = false;
-        if answer.is_ok() {
-            self.attachment = None;
-        }
+
         match answer {
             Ok(reply) => {
+                if let Some(source) = self.excerpt().cloned().filter(|source| source.propose) {
+                    match source.review(&reply) {
+                        Ok(mut review) => {
+                            review.verify();
+                            self.library = Some(super::library::Library::Review(Box::new(review)))
+                        }
+                        Err(error) => {
+                            self.error = Some(error);
+                            return;
+                        }
+                    }
+                }
+                self.attachment = None;
                 let question = std::mem::take(&mut self.draft);
                 self.record(question, &reply);
             }
@@ -302,6 +327,69 @@ fn decode_frame(line: &str, identifier: u32) -> Result<Update, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn source_requests_send_only_selected_lines_and_only_explicit_edits_open_review() {
+        use super::super::{library::Library, markdown::Reference};
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("a.rs"),
+            "private\nselected\nsecond\nsecret",
+        )
+        .unwrap();
+        for (propose, closed) in [(false, false), (true, true), (true, false)] {
+            let mut chat = Chat::default();
+            chat.record("start".into(), "a.rs:2");
+            chat.draft = "keep".into();
+            chat.sources(
+                Some(directory.path().into()),
+                Some(&Reference {
+                    path: "a.rs".into(),
+                    line: 2,
+                }),
+                0,
+            );
+            for _ in 0..200 {
+                if chat.poll_library() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let Some(Library::Source(viewer)) = &mut chat.library else {
+                panic!()
+            };
+            assert!(viewer.step(true, true));
+            assert!(chat.stage_source(propose));
+            assert_eq!(chat.draft, "keep");
+            let frame = Question {
+                text: chat.draft.clone(),
+                attachment: chat.attachment.clone(),
+            }
+            .frame(2);
+            assert_eq!(
+                frame,
+                serde_json::json!({"id":2,"message":"keep","source":{"text":"a.rs:2-3\nselected\nsecond","propose":propose}})
+            );
+            chat.pending = true;
+            chat.cancel();
+            assert!(chat.excerpt().is_some());
+            assert_eq!(chat.draft, "keep");
+            if propose {
+                chat.finish(Ok("malformed".into()));
+                assert!(chat.excerpt().is_some() && chat.library.is_none());
+                assert_eq!(chat.draft, "keep");
+                assert_eq!(chat.history().len(), 1);
+            }
+            if closed {
+                chat.pending = true;
+                chat.hide_attachment();
+            }
+            chat.finish(Ok("```\nnew\n```".into()));
+            assert_eq!(matches!(chat.library, Some(Library::Review(_))), propose);
+            assert!(chat.attachment.is_none());
+            let history = serde_json::to_string(&chat.history()).unwrap();
+            assert!(!history.contains("selected"));
+        }
+    }
 
     #[test]
     fn recall_keeps_only_the_four_most_recent_answers_and_returns_to_blank() {
@@ -345,6 +433,7 @@ mod tests {
             serde_json::json!({"id":7,"message":"hello"})
         );
         chat.attachment = Some(Attachment {
+            source: None,
             summary: "frame".into(),
             png_hex: Some("1234".into()),
         });
@@ -427,6 +516,7 @@ read -r until_eof"#,
         chat.finish(Ok("confirmed".into()));
         chat.draft.push_str("second");
         chat.attachment = Some(Attachment {
+            source: None,
             summary: "private".into(),
             png_hex: None,
         });

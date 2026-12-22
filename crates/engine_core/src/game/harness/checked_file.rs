@@ -82,3 +82,58 @@ fn opened_path(file: &File) -> Option<PathBuf> {
 fn opened_path(_: &File) -> Option<PathBuf> {
     None
 }
+
+// A replacement cannot preserve the aliases of a multiply linked file.
+#[cfg(unix)]
+pub(super) fn identity(file: &File) -> Option<(u64, u64, i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata().ok()?;
+    (metadata.nlink() == 1 && metadata.mode() & 0o7000 == 0).then(|| {
+        (
+            metadata.dev(),
+            metadata.ino(),
+            metadata.ctime(),
+            metadata.ctime_nsec(),
+        )
+    })
+}
+
+#[cfg(windows)]
+pub(super) fn identity(file: &File) -> Option<(u64, u64, i64, i64)> {
+    use std::os::windows::io::{AsRawHandle, RawHandle};
+    #[repr(C)]
+    #[derive(Default)]
+    struct Information {
+        attributes: u32,
+        creation: [u32; 2],
+        access: [u32; 2],
+        write: [u32; 2],
+        volume: u32,
+        size: [u32; 2],
+        links: u32,
+        index_high: u32,
+        index_low: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandle(handle: RawHandle, information: *mut Information) -> i32;
+    }
+    let mut info = Information::default();
+    // SAFETY: the live handle and writable BY_HANDLE_FILE_INFORMATION last through the call.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0
+        || info.links != 1
+    {
+        return None;
+    }
+    Some((
+        info.volume.into(),
+        u64::from(info.index_high) << 32 | u64::from(info.index_low),
+        info.write[0].into(),
+        info.write[1].into(),
+    ))
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(super) fn identity(_: &File) -> Option<(u64, u64, i64, i64)> {
+    None
+}

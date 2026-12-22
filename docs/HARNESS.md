@@ -62,8 +62,31 @@ The viewer reads relative source and documentation paths under the active projec
 Use trusted projects on Linux, macOS or Windows. The viewer skips fenced examples, hidden paths, parent traversal,
 URLs, symlinks and unsupported extensions. Each answer contributes up to 16
 distinct references. Files must be UTF-8 text up to 512 KiB. Long lines show
-512 characters and an ellipsis. The preview stays local and read-only.
-It never becomes an attachment or part of saved or sent chat.
+512 characters and an ellipsis. Clipped lines cannot be sent. Opening a file
+stays local. Paging through the file preserves your selection.
+
+Use Ctrl+Up/Down to move one line and Shift+Up/Down to extend the selection.
+**F2** stages a question about those lines. **F3** stages an edit request.
+Check the preview and write your prompt. **Ctrl+Enter** (Command+Enter on
+macOS) sends the relative path, range and selected lines once, up to 4096
+UTF-8 bytes. F7 removes it. Use Page Down to reach the end of a long preview. Replies can quote source
+and travel with history. Closing chat keeps a pending edit request available
+for review when you return. A malformed proposal keeps the source and prompt
+for retry.
+
+Only an edit request can open a proposed replacement. A single complete
+untagged fenced block supplies the new lines. Adjacent fence lines propose
+deletion. Review the quoted, escaped
+old and new lines with **F3**, then check the destination and press **F6**
+to write. **Esc** discards an unconfirmed proposal. No commands run on
+approval. Use one writer at a time. The app compares file identity and
+contents again before atomic replacement, but cannot lock out a racing
+writer. It preserves ordinary permissions and consistent LF or CRLF endings.
+Read-only and multiply linked files cannot be edited. On Unix, a change of
+owner or group blocks replacement. Avoid files that depend on extended
+attributes, ACLs or Windows ownership and special file attributes. A new file
+may lose those settings. Wait for the save result. F6 can retry a transient
+failure with the same replacement.
 
 **Ctrl+J** opens local history in idle chat without attachments.
 Choose **F1 Save**, **F2 Restore** or **F3 Delete**, then **F6** to confirm.
@@ -207,7 +230,9 @@ a time. Each line must fit in 8,454,144 bytes including LF. Supply an unsigned
 a reset. A message can carry an ASCII `context` summary up to 1,024 bytes
 and, with it, an optional `png_hex` string. The bridge writes image bytes to
 a private temporary file for the CLI, removing it when the turn finishes.
-No attachment path is accepted. Unknown fields are rejected. Read exactly one line per request.
+A message can alternatively carry `source` with a `text` string of 1–4096
+UTF-8 bytes and a boolean `propose`. This text includes the relative location.
+The bridge never opens a source path or applies a replacement. Unknown fields are rejected. Read exactly one line per request.
 
 - A reply carries the same id and a `reply` string (up to 32,768 bytes before
   JSON escaping). Display it as text. Never forward it to the editor command API.

@@ -1,10 +1,7 @@
-//! Shared read-only viewer for the engine and MIDI Evil. Only an explicit open reads a file.
-use super::checked_file;
-use super::{
-    bridge::Chat,
-    library::Library,
-    markdown::{Reference, references},
-};
+//! Shared local viewer for the engine and MIDI Evil. Only an explicit open reads a file.
+use super::{bridge::Chat, library::Library, markdown::Reference};
+use super::{checked_file, proposal::Excerpt};
+use std::sync::Arc;
 use std::{
     io::Read,
     path::{Component, Path, PathBuf},
@@ -16,7 +13,16 @@ const UNAVAILABLE: &str = "Cannot open this project file.";
 const UNSUPPORTED: &str = "Preview needs UTF-8 text up to 512 KiB.";
 const PAGE: usize = 32;
 
-fn load(project: &Path, target: &Reference) -> Result<Vec<String>, &'static str> {
+#[derive(Debug)]
+pub(super) struct Original {
+    pub path: PathBuf,
+    pub text: String,
+    pub metadata: std::fs::Metadata,
+    pub identity: Option<(u64, u64, i64, i64)>,
+    pub lines: Vec<String>,
+}
+
+pub(super) fn load(project: &Path, target: &Reference) -> Preview {
     let root = project.canonicalize().map_err(|_| UNAVAILABLE)?;
     let mut path = root.clone();
     for part in Path::new(&target.path).components() {
@@ -42,6 +48,7 @@ fn load(project: &Path, target: &Reference) -> Result<Vec<String>, &'static str>
     if !metadata.is_file() || metadata.len() > LIMIT {
         return Err(UNSUPPORTED);
     }
+    let identity = checked_file::identity(&file);
     let mut text = String::new();
     file.take(LIMIT + 1)
         .read_to_string(&mut text)
@@ -63,22 +70,66 @@ fn load(project: &Path, target: &Reference) -> Result<Vec<String>, &'static str>
     if target.line > lines.len().max(1) {
         return Err("Requested line is outside this file.");
     }
-    Ok(lines)
+    Ok(Arc::new(Original {
+        path,
+        text,
+        metadata,
+        identity,
+        lines,
+    }))
 }
 
-type Preview = Result<Vec<String>, &'static str>;
+type Preview = Result<Arc<Original>, &'static str>;
 
 pub(super) struct Viewer {
     root: Option<PathBuf>,
     targets: Vec<Reference>,
     selected: usize,
     first: usize,
+    anchor: usize,
+    cursor: usize,
+    pub notice: Option<&'static str>,
     worker: Option<Receiver<Preview>>,
     preview: Option<Preview>,
     return_scroll: usize,
 }
 
 impl Chat {
+    pub fn excerpt(&self) -> Option<&Excerpt> {
+        self.attachment.as_ref()?.source.as_ref()
+    }
+    pub fn stage_source(&mut self, propose: bool) -> bool {
+        let Some(Library::Source(viewer)) = &mut self.library else {
+            return false;
+        };
+        let (Some(Ok(original)), Some(target)) =
+            (&viewer.preview, viewer.targets.get(viewer.selected))
+        else {
+            return false;
+        };
+        if original.lines.is_empty() {
+            return false;
+        }
+        let result = Excerpt::stage(
+            original.clone(),
+            target.clone(),
+            viewer.anchor.min(viewer.cursor)..=viewer.anchor.max(viewer.cursor),
+            propose,
+        );
+        match result {
+            Ok(attachment) => {
+                self.library = None;
+                self.select_reply(None);
+                self.error = None;
+                self.attachment = Some(attachment);
+                true
+            }
+            Err(error) => {
+                viewer.notice = Some(error);
+                false
+            }
+        }
+    }
     pub fn close_source(&mut self) -> usize {
         let Some(Library::Source(viewer)) = &self.library else {
             return 0;
@@ -107,7 +158,7 @@ impl Chat {
                 continue;
             }
             if let Some(answer) = self.answer(index) {
-                for reference in references(answer) {
+                for reference in super::markdown::references(answer) {
                     if !targets.contains(&reference) {
                         targets.push(reference)
                     }
@@ -123,6 +174,9 @@ impl Chat {
             targets,
             selected: selected.unwrap_or(0),
             first: 0,
+            anchor: 0,
+            cursor: 0,
+            notice: None,
             worker: None,
             preview: None,
             return_scroll,
@@ -147,6 +201,7 @@ impl Viewer {
             .saturating_add_signed(delta)
             .min(self.targets.len().saturating_sub(1));
         if index != self.selected {
+            self.notice = None;
             self.selected = index;
             self.preview = None;
             return true;
@@ -156,7 +211,8 @@ impl Viewer {
 
     pub fn page(&mut self, down: bool) -> bool {
         let before = self.first;
-        if let Some(Ok(lines)) = &self.preview {
+        if let Some(Ok(original)) = &self.preview {
+            let lines = &original.lines;
             if down {
                 if self.first + PAGE < lines.len() {
                     self.first += PAGE
@@ -165,7 +221,29 @@ impl Viewer {
                 self.first = self.first.saturating_sub(PAGE)
             }
         }
+        if before != self.first {
+            self.notice = None;
+        }
         before != self.first
+    }
+    pub fn step(&mut self, down: bool, extend: bool) -> bool {
+        let Some(Ok(original)) = &self.preview else {
+            return false;
+        };
+        let before = self.cursor;
+        self.cursor = self
+            .cursor
+            .saturating_add_signed(if down { 1 } else { -1 })
+            .min(original.lines.len().saturating_sub(1));
+        let changed = before != self.cursor || (!extend && self.anchor != self.cursor);
+        if !extend {
+            self.anchor = self.cursor;
+        }
+        if changed {
+            self.first = self.cursor.saturating_sub(2);
+            self.notice = None;
+        }
+        changed
     }
 
     pub fn open(&mut self) -> bool {
@@ -179,6 +257,9 @@ impl Viewer {
             self.preview = Some(Err(UNAVAILABLE));
             return true;
         };
+        self.notice = None;
+        self.anchor = target.line - 1;
+        self.cursor = self.anchor;
         self.first = target.line.saturating_sub(4);
         let (sender, receiver) = mpsc::channel();
         if std::thread::Builder::new()
@@ -220,7 +301,7 @@ impl Viewer {
     }
 
     pub fn body(&self) -> String {
-        let Some(target) = self.targets.get(self.selected) else {
+        let Some(_) = self.targets.get(self.selected) else {
             return "Try a reply containing src/main.rs:12.".into();
         };
         if self.busy() {
@@ -229,16 +310,27 @@ impl Viewer {
         match &self.preview {
             None => "Enter to open a local, read-only preview.".into(),
             Some(Err(error)) => error.to_string(),
-            Some(Ok(lines)) if lines.is_empty() => "Empty file.".into(),
-            Some(Ok(lines)) => {
+            Some(Ok(original)) if original.lines.is_empty() => "Empty file.".into(),
+            Some(Ok(original)) => {
+                let lines = &original.lines;
                 let mut output = format!(
-                    "Lines {}–{} of {}\n",
+                    "Lines {}–{} of {} / selected {}–{}\n{}\n",
                     self.first + 1,
                     (self.first + PAGE).min(lines.len()),
-                    lines.len()
+                    lines.len(),
+                    self.anchor.min(self.cursor) + 1,
+                    self.anchor.max(self.cursor) + 1,
+                    self.notice
+                        .unwrap_or("Ctrl+Up/Down line   Shift+Up/Down extend")
                 );
                 for (index, line) in lines.iter().enumerate().skip(self.first).take(PAGE) {
-                    let marker = if index + 1 == target.line { ">" } else { " " };
+                    let marker = if (self.anchor.min(self.cursor)..=self.anchor.max(self.cursor))
+                        .contains(&index)
+                    {
+                        ">"
+                    } else {
+                        " "
+                    };
                     output.push_str(&format!(
                         "{marker}{:4}  {}\n",
                         index + 1,
@@ -265,27 +357,27 @@ mod tests {
             line: 2,
         };
         fs::write(&path, "hello\n\tworld").unwrap();
-        assert_eq!(load(root, &target).unwrap(), ["hello", "\tworld"]);
+        assert_eq!(load(root, &target).unwrap().lines, ["hello", "\tworld"]);
         fs::write(&path, "").unwrap();
         assert!(load(root, &target).is_err());
         target.line = 1;
-        assert!(load(root, &target).unwrap().is_empty());
+        assert!(load(root, &target).unwrap().lines.is_empty());
         target.line = 2;
         fs::write(&path, "one").unwrap();
         assert!(load(root, &target).is_err());
         fs::write(&path, "one\ntwo\0").unwrap();
         assert!(load(root, &target).is_err());
         fs::write(&path, vec![b'x'; LIMIT as usize + 1]).unwrap();
-        assert_eq!(load(root, &target), Err(UNSUPPORTED));
+        assert_eq!(load(root, &target).unwrap_err(), (UNSUPPORTED));
         fs::write(&path, "one\ntwo").unwrap();
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&path, root.join("link.rs")).unwrap();
             target.path = "link.rs".into();
-            assert_eq!(load(root, &target), Err(UNAVAILABLE));
+            assert_eq!(load(root, &target).unwrap_err(), (UNAVAILABLE));
         }
         target.path = "../sample.rs".into();
-        assert_eq!(load(root, &target), Err(UNAVAILABLE));
+        assert_eq!(load(root, &target).unwrap_err(), (UNAVAILABLE));
     }
 
     #[test]
@@ -301,12 +393,17 @@ mod tests {
         };
         assert!(viewer.title().contains("a.rs:41"));
         viewer.first = 37;
-        viewer.preview = Some(Ok(vec!["example".into(); 80]));
+        viewer.cursor = 40;
+        viewer.anchor = 40;
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(directory.path().join("a.rs"), "example\n".repeat(80)).unwrap();
+        viewer.preview = Some(load(directory.path(), &viewer.targets[0]));
         assert!(viewer.body().contains(">  41  example"));
         assert!(!viewer.select(-1));
         assert!(viewer.page(true));
         assert!(!viewer.page(true));
         assert!(viewer.body().contains("70–80"));
+        assert_eq!((viewer.anchor, viewer.cursor), (40, 40));
         viewer.select(1);
         assert!(!viewer.body().contains("example"));
         assert!(viewer.title().contains("b.rs:1"));

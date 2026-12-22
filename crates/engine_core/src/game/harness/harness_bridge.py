@@ -250,7 +250,7 @@ def respond(request, history, provider):
         return {"id": identifier, "reset": True}
 
     message = request.get("message")
-    if set(request) - {"id", "message", "context", "png_hex"} or not isinstance(message, str) or not message.strip():
+    if set(request) - {"id", "message", "context", "png_hex", "source"} or not isinstance(message, str) or not message.strip():
         return {"id": identifier, "error": "invalid_request"}
     try:
         if len(message.encode()) > MAX_MESSAGE_BYTES:
@@ -259,6 +259,24 @@ def respond(request, history, provider):
         return {"id": identifier, "error": "invalid_request"}
 
     turn = {"history": list(history), "question": message}
+    instruction = "Answer the current question in this development chat. Give advice only. "
+    if "source" in request:
+        source = request["source"]
+        if ("context" in request or "png_hex" in request or not isinstance(source, dict)
+                or set(source) != {"text", "propose"} or type(source["propose"]) is not bool
+                or not isinstance(source["text"], str)):
+            return {"id": identifier, "error": "invalid_context"}
+        try:
+            if not 0 < len(source["text"].encode()) <= 4096:
+                return {"id": identifier, "error": "invalid_context"}
+        except UnicodeEncodeError:
+            return {"id": identifier, "error": "invalid_context"}
+        turn["source"] = source["text"]
+        if source["propose"]:
+            instruction = ("Propose replacement lines only for the selected source below its location header. "
+                           "Preserve indentation. Return exactly one triple-backtick fenced block, "
+                           "without language tag, paths, diff markers or explanation. "
+                           "For deletion use adjacent opening and closing fence lines. ")
     if "context" in request:
         context = request["context"]
         if not isinstance(context, str) or not context.isascii() or not 0 < len(context) <= 1024:
@@ -278,7 +296,7 @@ def respond(request, history, provider):
                 or not 0 < int.from_bytes(image[20:24], "big") <= 768):
             return {"id": identifier, "error": "invalid_image"}
     prompt = (
-        "Answer the current question in this development chat. Give advice only. "
+        instruction +
         "Do not change files or take actions. Prior turns are context.\n"
         + json.dumps(turn, ensure_ascii=False)
     )
