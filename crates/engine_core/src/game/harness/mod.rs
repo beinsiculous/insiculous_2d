@@ -4,19 +4,21 @@ mod attachment;
 mod bridge;
 mod clipboard;
 mod composer;
+mod library;
+mod library_keys;
 mod panel;
 mod replies;
 mod scene;
 mod sessions;
+mod snapshot;
 
-use bridge::Chat;
+use bridge::{Chat, MAX_MESSAGE_BYTES as PROMPT_BYTES};
 use input::InputHandler;
 use std::collections::HashSet;
 use ui::TextEditState;
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
-const PROMPT_BYTES: usize = 8192;
 const REMOVE_PREVIEW: &str = "Remove the preview before exporting or clearing pins.";
 
 #[derive(Default)]
@@ -51,6 +53,9 @@ impl Harness {
                 self.clipboard_notice = None;
                 self.composer.forget_pointer();
                 self.modifiers = Default::default();
+            }
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.layout.confirm_visible = false
             }
             WindowEvent::CursorLeft { .. } => self.composer.forget_pointer(),
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
@@ -99,7 +104,8 @@ impl Harness {
                 } else {
                     self.clipboard.cancel();
                     self.clipboard_notice = None;
-                    if self.sessions.menu.is_none()
+                    if self.chat.library.is_none()
+                        && self.sessions.menu.is_none()
                         && !self.tools.active
                         && !self.chat.pending
                         && self
@@ -128,7 +134,8 @@ impl Harness {
     }
 
     fn leave_reader(&mut self) {
-        if self.chat.reading.take().is_some() {
+        if self.chat.reading.is_some() {
+            self.chat.select_reply(None);
             self.layout = panel::Layout::default();
             self.scroll = 0;
         }
@@ -136,7 +143,7 @@ impl Harness {
 
     // The transcript follows the bottom. A focused answer starts at its first row.
     fn scroll_by(&mut self, lines_up: isize) {
-        let change = if self.chat.reading.is_some() {
+        let change = if self.chat.reading.is_some() || self.chat.library.is_some() {
             lines_up.saturating_neg()
         } else {
             lines_up
@@ -192,7 +199,10 @@ impl Harness {
             self.composer.cancel();
             self.clipboard_notice = None;
         }
-        if self.tool_key(key, repeat) || self.session_key(key, repeat) {
+        if self.library_key(key, text, repeat)
+            || self.tool_key(key, repeat)
+            || self.session_key(key, repeat)
+        {
             return;
         }
         if self.modifiers == clipboard::COMMAND && !self.tools.active {

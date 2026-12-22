@@ -35,11 +35,32 @@ completed reply from the top. Press again for older replies. **Ctrl+Page Down**
 moves forward and returns to the full transcript after the newest reply.
 Use **Page Up** and **Page Down** or the wheel to scroll. On macOS use Command.
 
-In this view **F2** copies just the displayed reply. It includes original code
+In this view **F2** copies the full reply until you select a code block. It includes original code
 fences, indentation and line breaks. Visual wraps, the question and the reply
 number stay out of the clipboard. The draft remains editable. Sending, closing,
 opening sessions or attaching context leaves this view. F5 handoff still
 uses the latest completed exchange.
+
+Remove attachments and wait for idle chat before searching or reading.
+Use **Ctrl+F** to search the active assistant’s four most recent completed
+exchanges. Type up to 64 characters. Each matching exchange appears once,
+newest first. **F1–F4** open the corresponding answer. In the reader **F1**
+cycles through nonempty fenced code blocks and back to the whole answer.
+**F2** copies the current view. A code copy keeps the original whitespace
+including any final newline and omits the fences. Use Command on macOS.
+
+**Ctrl+J** opens local history in idle chat without attachments.
+Choose **F1 Save**, **F2 Restore** or **F3 Delete**, then **F6** to confirm.
+**Esc** returns to chat. Saving replaces one plaintext snapshot per assistant
+and project directory. Nothing saves or loads automatically. The file includes the
+project path and up to four completed question and answer pairs. Drafts,
+searches and attachments stay out, but answers may quote sensitive context.
+Restore needs an empty conversation and preserves the unsent draft.
+The next send includes the restored turns. Reset clears the live chat and
+draft. Delete removes the saved file and leaves the live chat alone.
+
+Files live under `insiculous-f8` in `$XDG_STATE_HOME` (default
+`~/.local/state`) or Windows `%LOCALAPPDATA%`. Use trusted local storage.
 
 Only completed replies receive code styling. Start a fence with at least three
 backticks or tildes and optionally a language name. Close with the same marker
@@ -194,7 +215,7 @@ The next request gets a separate pipe.
 Each Codex turn starts a separate ephemeral CLI invocation in the read-only shell
 sandbox with user configuration ignored and apps and plugins disabled. The
 bridge resends the last four successful exchanges held in memory. Reset clears
-that local history. It cannot erase provider records or resume a terminal session.
+that in-memory history. It cannot erase provider records or resume a terminal session.
 The provider can read project files and send context to its service. Only use
 trusted checkouts and prompts appropriate for that service.
 

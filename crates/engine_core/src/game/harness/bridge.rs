@@ -8,7 +8,8 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
 use serde_json::Value;
 
-const MAX_REPLY_BYTES: usize = 32768;
+pub(super) const MAX_MESSAGE_BYTES: usize = 8192;
+pub(super) const MAX_REPLY_BYTES: usize = 32768;
 const SCRIPT: &str = include_str!("harness_bridge.py");
 const DISCONNECTED: &str = "Bridge disconnected. Retry to reconnect.";
 const OFFLINE: &str = "Bridge offline. Check Python and your CLI login.";
@@ -55,6 +56,8 @@ pub(super) struct Chat {
     pub questions: std::collections::VecDeque<String>,
     pub recall_depth: usize,
     pub reading: Option<usize>,
+    pub code: Option<usize>,
+    pub library: Option<super::library::Library>,
     pub attachment: Option<Attachment>,
     pub transcript: std::collections::VecDeque<String>,
     pub error: Option<&'static str>,
@@ -93,26 +96,18 @@ impl Chat {
         if self.draft.trim().is_empty() {
             return;
         }
-        if self.draft.len() > 8192 {
+        if self.draft.len() > MAX_MESSAGE_BYTES {
             self.error = Some("Shorten your message to 8192 bytes.");
             return;
         }
         self.recall_depth = 0;
-        self.reading = None;
+        self.select_reply(None);
         self.error = None;
         let question = Question {
             text: self.draft.clone(),
             attachment: self.attachment.clone(),
         };
-        let history = self
-            .questions
-            .iter()
-            .zip(&self.transcript)
-            .filter_map(|(question, turn)| {
-                let answer = reply_text(question, turn)?;
-                Some(serde_json::json!({"question":question, "answer":answer}))
-            })
-            .collect();
+        let history = self.history();
         match Bridge::start(self.project.clone(), self.claude, question, history) {
             Ok(bridge) => {
                 self.bridge = Some(bridge);
@@ -120,6 +115,17 @@ impl Chat {
             }
             Err(error) => self.error = Some(error),
         }
+    }
+
+    pub fn history(&self) -> Vec<Value> {
+        self.questions
+            .iter()
+            .zip(&self.transcript)
+            .filter_map(|(question, turn)| {
+                let answer = reply_text(question, turn)?;
+                Some(serde_json::json!({"question":question, "answer":answer}))
+            })
+            .collect()
     }
 
     pub fn cancel(&mut self) {
@@ -145,6 +151,16 @@ impl Chat {
         true
     }
 
+    pub fn record(&mut self, question: String, reply: &str) {
+        if self.transcript.len() == 4 {
+            self.transcript.pop_front();
+            self.questions.pop_front();
+        }
+        self.transcript
+            .push_back(format!("You\n{question}\n\nAssistant\n{reply}"));
+        self.questions.push_back(question);
+    }
+
     fn finish(&mut self, answer: Answer) {
         self.bridge = None;
         self.partial.clear();
@@ -154,13 +170,8 @@ impl Chat {
         }
         match answer {
             Ok(reply) => {
-                if self.transcript.len() == 4 {
-                    self.transcript.pop_front();
-                    self.questions.pop_front();
-                }
-                self.transcript
-                    .push_back(format!("You\n{}\n\nAssistant\n{reply}", self.draft));
-                self.questions.push_back(std::mem::take(&mut self.draft));
+                let question = std::mem::take(&mut self.draft);
+                self.record(question, &reply);
             }
             Err(error) => self.error = Some(error),
         }

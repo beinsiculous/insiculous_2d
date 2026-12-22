@@ -111,7 +111,7 @@ impl Harness {
             "Resume"
         };
         let mut menu = format!(
-            "Project\n{}\n\nF1   {action} {target} without sharing\nEsc   Cancel\n\nOnly this window can resume these chats.\nClaude uses your login or API key.\nIt may see your email and use your plan quota.",
+            "Project\n{}\n\nF1   {action} {target} without sharing\nEsc   Cancel\n\nLocal snapshots are saved manually.\nClaude uses your login or API key.\nIt may see your email and use your plan quota.",
             root.display()
         );
         if !self.chat.claude {
@@ -245,6 +245,37 @@ mod tests {
         panel.chat.transcript.push_back("latest".into());
         panel.draft.insert_char('x');
         panel
+    }
+
+    #[test]
+    fn local_history_refuses_an_unbound_project_without_clearing_the_draft() {
+        let mut panel = Harness::default();
+        press(&mut panel, F8);
+        panel.draft.insert_char('x');
+        panel.modifiers = super::super::clipboard::COMMAND;
+        press(&mut panel, KeyJ);
+        assert!(panel.chat.library.is_none());
+        assert_eq!(panel.draft.text, "x");
+    }
+
+    #[test]
+    fn snapshots_keep_both_live_chats_when_the_directory_disappears() {
+        let project = tempfile::tempdir().unwrap();
+        let mut panel = Harness::default();
+        panel.bind_project(project.path().to_str().unwrap());
+        press(&mut panel, F8);
+        panel.chat.record("active".into(), "reply");
+        panel.draft.insert_char('x');
+        panel.sessions.other.record("parked".into(), "reply");
+        panel.sessions.other_draft.insert_char('y');
+        drop(project);
+        panel.modifiers = super::super::clipboard::COMMAND;
+        press(&mut panel, KeyJ);
+        assert_eq!(panel.draft.text, "x");
+        assert_eq!(panel.sessions.other_draft.text, "y");
+        assert_eq!(panel.chat.answer(0), Some("reply"));
+        assert_eq!(panel.sessions.other.answer(0), Some("reply"));
+        assert!(panel.chat.library.is_some());
     }
 
     #[test]

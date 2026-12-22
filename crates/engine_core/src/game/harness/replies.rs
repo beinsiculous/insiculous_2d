@@ -21,14 +21,52 @@ impl Chat {
         if self.reading == next || next.is_some_and(|index| self.answer(index).is_none()) {
             return false;
         }
-        self.reading = next;
+        self.select_reply(next);
         true
     }
 
-    pub fn position(&self) -> Option<String> {
-        self.reading
-            .map(|index| format!("Reply {} of {}", index + 1, self.questions.len()))
+    pub fn select_reply(&mut self, index: Option<usize>) {
+        self.reading = index;
+        self.code = None;
     }
+
+    pub fn cycle_code(&mut self) -> bool {
+        let Some(answer) = self.reading.and_then(|index| self.answer(index)) else {
+            return false;
+        };
+        let count = snippets(answer).count();
+        if count == 0 {
+            return false;
+        }
+        let next = self.code.map_or(0, |index| index + 1);
+        self.code = (next < count).then_some(next);
+        true
+    }
+
+    pub fn snippet(&self) -> Option<(&str, &str)> {
+        let index = self.code?;
+        snippets(self.answer(self.reading?)?).nth(index)
+    }
+
+    pub fn position(&self) -> Option<String> {
+        let index = self.reading?;
+        if let Some(code) = self.code {
+            return Some(format!(
+                "Reply {} / Code {} of {}",
+                index + 1,
+                code + 1,
+                snippets(self.answer(index)?).count()
+            ));
+        }
+        Some(format!("Reply {} of {}", index + 1, self.questions.len()))
+    }
+}
+
+fn snippets(answer: &str) -> impl Iterator<Item = (&str, &str)> {
+    blocks(answer).into_iter().filter_map(|block| match block {
+        Block::Code { language, text } if !text.trim().is_empty() => Some((language, text)),
+        _ => None,
+    })
 }
 
 #[derive(Debug, PartialEq)]
@@ -89,6 +127,27 @@ pub(super) fn blocks(answer: &str) -> Vec<Block<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_cycle_skips_empty_blocks_preserves_raw_bytes_and_resets() {
+        let mut chat = Chat::default();
+        for _ in 0..2 {
+            chat.questions.push_back("q".into());
+            chat.transcript.push_back(
+                "You\nq\n\nAssistant\n~~~\n~~~\n```rust\n\tfirst\r\n```\n~~~\n  last".into(),
+            );
+        }
+        assert!(chat.browse(true));
+        assert!(chat.cycle_code());
+        assert_eq!(chat.snippet(), Some(("rust", "\tfirst\r\n")));
+        assert!(chat.cycle_code());
+        assert_eq!(chat.snippet(), Some(("", "  last")));
+        assert!(chat.cycle_code());
+        assert_eq!(chat.snippet(), None);
+        chat.cycle_code();
+        chat.browse(true);
+        assert_eq!(chat.code, None);
+    }
 
     #[test]
     fn fences_preserve_whitespace_and_require_matching_closers() {

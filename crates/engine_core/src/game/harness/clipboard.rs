@@ -20,6 +20,12 @@ pub(super) fn shortcut(
         return Some(key);
     }
     match logical {
+        Key::Character(letter) if letter.eq_ignore_ascii_case("f") => {
+            Some(PhysicalKey::Code(KeyCode::KeyF))
+        }
+        Key::Character(letter) if letter.eq_ignore_ascii_case("j") => {
+            Some(PhysicalKey::Code(KeyCode::KeyJ))
+        }
         Key::Character(letter) if letter.eq_ignore_ascii_case("c") => {
             Some(PhysicalKey::Code(KeyCode::KeyC))
         }
@@ -40,6 +46,8 @@ pub(super) fn shortcut(
                     KeyCode::KeyC
                         | KeyCode::KeyV
                         | KeyCode::KeyA
+                        | KeyCode::KeyF
+                        | KeyCode::KeyJ
                         | KeyCode::Period
                         | KeyCode::Minus
                         | KeyCode::Equal
@@ -140,15 +148,20 @@ impl Harness {
             } else if key == PhysicalKey::Code(KeyCode::KeyV) {
                 self.clipboard.start()
             } else {
-                self.copy(shifted || reader_copy)
+                self.copy(shifted || reader_copy, reader_copy)
             };
             self.clipboard_notice = Some(result.unwrap_or_else(|message| message));
         }
         true
     }
 
-    fn copy(&mut self, reply_only: bool) -> Result<&'static str, &'static str> {
-        let (text, notice) = if !reply_only && !self.draft.text.is_empty() {
+    fn copy(&mut self, reply_only: bool, view: bool) -> Result<&'static str, &'static str> {
+        let (text, notice) = if view && self.chat.code.is_some() {
+            (
+                self.chat.snippet().ok_or("Code unavailable.")?.1,
+                "Code copied.",
+            )
+        } else if !reply_only && !self.draft.text.is_empty() {
             if self.draft.selected_range().is_some() {
                 (
                     &self.draft.text[self.selection_bytes()],
@@ -246,7 +259,7 @@ mod tests {
         let copy = PhysicalKey::Code(KeyCode::KeyC);
         let letter = Key::Character("C".into());
         assert_eq!(shortcut(physical, &letter, COMMAND), Some(copy));
-        assert_eq!(shortcut(copy, &Key::Character("j".into()), COMMAND), None);
+        assert_eq!(shortcut(copy, &Key::Character("z".into()), COMMAND), None);
         assert_eq!(
             shortcut(physical, &letter, ModifiersState::empty()),
             Some(physical)

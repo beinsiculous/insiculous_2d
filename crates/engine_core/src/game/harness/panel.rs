@@ -11,6 +11,7 @@ pub(super) const PAD: f32 = 16.0;
 
 #[derive(Default)]
 pub(super) struct Layout {
+    pub(super) confirm_visible: bool,
     width: f32,
     lines: Vec<String>,
     fractional_lines: f64,
@@ -26,7 +27,11 @@ impl Layout {
     }
 
     fn answer(&mut self, ui: &UIContext, answer: &str) {
-        for block in blocks(answer) {
+        self.render(ui, blocks(answer));
+    }
+
+    fn render(&mut self, ui: &UIContext, blocks: Vec<Block<'_>>) {
+        for block in blocks {
             match block {
                 Block::Prose(text) => self.text(ui, text),
                 Block::Code { language, text } => {
@@ -47,6 +52,23 @@ impl Layout {
     }
 
     fn build(&mut self, ui: &UIContext, chat: &super::Chat) {
+        if let Some(library) = &chat.library {
+            self.text(ui, &library.instructions());
+            if matches!(library, super::library::Library::Find(_)) {
+                let results = chat.matches();
+                if results.is_empty() {
+                    self.text(ui, "No matches.");
+                }
+                for (number, (_, excerpt)) in results.iter().enumerate() {
+                    self.text(ui, &format!("\nF{}   {excerpt}", number + 1));
+                }
+            }
+            return;
+        }
+        if let Some((language, text)) = chat.snippet() {
+            self.render(ui, vec![Block::Code { language, text }]);
+            return;
+        }
         if let Some(index) = chat.reading {
             if let Some(answer) = chat.answer(index) {
                 self.answer(ui, answer);
@@ -137,6 +159,9 @@ fn question_hint(depth: usize, count: usize) -> String {
 impl Harness {
     pub(in crate::game) fn draw(&mut self, ui: &mut UIContext) {
         self.poll_paste();
+        if self.chat.poll_library() {
+            self.layout = Layout::default();
+        }
         if self.chat.poll() {
             self.layout = Layout::default();
             if self.chat.error.is_none() {
@@ -162,7 +187,13 @@ impl Harness {
         ui.rect(Rect::new(left, 0.0, 2.0, window.y), accent);
         ui.label_styled("Harness", Vec2::new(x, 34.0), ink, 22.0);
         ui.label_styled(
-            if self.tools.active {
+            if self.chat.library.is_some() {
+                if self.chat.claude {
+                    "Claude    /    Esc back"
+                } else {
+                    "Codex    /    Esc back"
+                }
+            } else if self.tools.active {
                 "Scene tools    /    F4 return"
             } else if self.chat.claude {
                 "Claude    /    F5 sessions    /    Esc close"
@@ -174,7 +205,9 @@ impl Harness {
             14.0,
         );
         ui.rect(Rect::new(x, 49.0, available, 1.0), theme.panel.border);
-        let hidden = self.sessions.menu.is_some() || (self.tools.active && self.tools.reviewing());
+        let hidden = self.chat.library.is_some()
+            || self.sessions.menu.is_some()
+            || (self.tools.active && self.tools.reviewing());
         let field = self.composer.field(ui, &self.draft, x, available, hidden);
         if !hidden && !self.tools.active && !self.chat.pending {
             ui.rect_rounded(
@@ -224,11 +257,11 @@ impl Harness {
                     layout.text(ui, menu);
                 } else {
                     layout.build(ui, &self.chat);
-                    if let Some(bookmarks) = self
-                        .bookmarks
-                        .as_ref()
-                        .filter(|_| !self.tools.active && self.chat.reading.is_none())
-                    {
+                    if let Some(bookmarks) = self.bookmarks.as_ref().filter(|_| {
+                        !self.tools.active
+                            && self.chat.reading.is_none()
+                            && self.chat.library.is_none()
+                    }) {
                         if !layout.lines.is_empty() {
                             layout.lines.push(String::new());
                         }
@@ -256,9 +289,19 @@ impl Harness {
                         .iter()
                         .all(|line| ui.measure_text_styled(line, SIZE).x <= available);
             }
+            self.layout.confirm_visible = self
+                .chat
+                .library
+                .as_ref()
+                .is_some_and(super::library::Library::confirming)
+                && available >= 280.0
+                && lines.len() <= visible
+                && lines
+                    .iter()
+                    .all(|line| ui.measure_text_styled(line, SIZE).x <= available);
             let maximum = lines.len().saturating_sub(visible);
             self.scroll = self.scroll.min(maximum);
-            let end = if self.chat.reading.is_some() {
+            let end = if self.chat.reading.is_some() || self.chat.library.is_some() {
                 (self.scroll + visible).min(lines.len())
             } else {
                 lines.len() - self.scroll
@@ -306,7 +349,18 @@ impl Harness {
         }
         self.preview.visible = can_send && !self.chat.pending;
         let hint;
-        let status = if self.chat.pending {
+        let status = if let Some(library) = &self.chat.library {
+            hint = if matches!(library, super::library::Library::Find(_)) {
+                "Type to find    F1-F4 open reply    Esc back".to_owned()
+            } else if library.busy() {
+                "Working…".to_owned()
+            } else if library.confirming() && !self.layout.confirm_visible {
+                "Enlarge window to confirm".to_owned()
+            } else {
+                library.controls().join("    ")
+            };
+            &hint
+        } else if self.chat.pending {
             if cfg!(target_os = "macos") {
                 "Working...    Cmd+. cancel"
             } else {
@@ -327,7 +381,11 @@ impl Harness {
                 "{position}    {}",
                 self.clipboard_notice
                     .or(self.chat.error)
-                    .unwrap_or("F2 copy reply")
+                    .unwrap_or(if self.chat.code.is_some() {
+                        "F1 next   F2 copy code"
+                    } else {
+                        "F1 code   F2 copy reply"
+                    })
             );
             &hint
         } else if let Some(error) = self.chat.error {
@@ -339,14 +397,14 @@ impl Harness {
             &hint
         } else if self.draft.text.is_empty() && !self.chat.questions.is_empty() {
             if cfg!(target_os = "macos") {
-                "Up edit question    Cmd+PgUp read replies"
+                "Up edit    Cmd+PgUp read    Cmd+F find    Cmd+J history"
             } else {
-                "Up edit question    Ctrl+PgUp read replies"
+                "Up edit    Ctrl+PgUp read    Ctrl+F find    Ctrl+J history"
             }
         } else if cfg!(target_os = "macos") {
-            "Enter send    Shift+Enter newline    Cmd+V paste"
+            "Enter send    Shift+Enter newline    Cmd+J history"
         } else {
-            "Enter send    Shift+Enter newline    Ctrl+V paste"
+            "Enter send    Shift+Enter newline    Ctrl+J history"
         };
         ui.label_styled(status, Vec2::new(x, field.y - 14.0), ink, 15.0);
         if hidden {
