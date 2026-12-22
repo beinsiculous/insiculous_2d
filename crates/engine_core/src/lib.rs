@@ -60,6 +60,7 @@ pub mod game_loop_manager;
 pub mod game_config;
 pub mod gamepad_backend;
 pub mod input_settings_io;
+pub mod user_settings;
 pub mod room_cue;
 pub mod save_store;
 pub mod scores;
@@ -147,6 +148,10 @@ pub use menu_panel::{MenuMouse, MenuPanel, MenuStyle};
 pub use title_art::{draw_title_art, title_layout, TitleArt, TitleLayout, TitleMenu};
 pub use pause::{PauseAction, PauseMenu, PauseMenuLabels};
 pub use input_settings_io::{load_or_create as load_input_settings, save as save_input_settings, InputSettingsError};
+pub use user_settings::{
+    CombinedSaveStatus, EffectiveSettings, GameSettingValue, GameSettingsOverride, LoadStatus,
+    ScreenShakeLevel, SettingsManager, StudioSettings,
+};
 pub use room_cue::{emit_room_cue, RoomCue, RoomCueKind, ROOM_CUE_EVENT, ROOM_PROTOCOL_VERSION};
 pub use chaos_mode::ChaosMode;
 pub use scores::{ScoreEntry, Scores, ScoresError, MAX_SCORES_PER_MODE};

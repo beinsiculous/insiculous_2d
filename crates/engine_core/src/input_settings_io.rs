@@ -7,9 +7,12 @@
 //! warning and falls back to defaults — loading never panics.
 
 use std::path::Path;
+use std::time::Duration;
 
 use input::{GameAction, InputSettings, PlayerBindings, PlayerId, PlayerSource};
 use serde::{Deserialize, Serialize};
+
+use crate::user_settings::LoadStatus;
 
 /// Current settings-file schema version.
 const SETTINGS_VERSION: u32 = 1;
@@ -22,6 +25,9 @@ pub enum InputSettingsError {
 
     #[error("Input settings serialization error: {0}")]
     Serde(#[from] serde_json::Error),
+
+    #[error("Input settings slot is protected ({0:?}) and will not be overwritten")]
+    ProtectedSlot(LoadStatus),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -188,6 +194,350 @@ fn parse(path: &Path, contents: &str) -> Option<InputSettings> {
     }
 }
 
+/// Load input settings from `path` with explicit [`LoadStatus`], without
+/// writing or creating a file on absence or read failure.
+pub fn load_with_status(path: &Path) -> (InputSettings, LoadStatus) {
+    load_with_status_from(path, None)
+}
+
+/// [`load_with_status`] for a renamed game whose previous bindings sit at
+/// `former_path`. Consults `former_path` only when `path` is absent.
+pub fn load_with_former_and_status(path: &Path, former_path: &Path) -> (InputSettings, LoadStatus) {
+    let (settings, status, _) = load_with_former_and_presence(path, Some(former_path));
+    (settings, status)
+}
+
+/// Where loaded input settings came from so absence can queue initial creation
+/// without confusing a migrated or existing file with defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InputPresence {
+    Primary,
+    Former,
+    Default,
+}
+
+/// Load input settings with [`LoadStatus`] and where the bindings originated.
+pub(crate) fn load_with_former_and_presence(
+    path: &Path,
+    former_path: Option<&Path>,
+) -> (InputSettings, LoadStatus, InputPresence) {
+    match crate::save_store::read(path) {
+        Ok(Some(contents)) => {
+            let (settings, status) = parse_with_status(path, &contents);
+            (settings, status, InputPresence::Primary)
+        }
+        Ok(None) => match former_path.and_then(read_former) {
+            Some(former) => (former, LoadStatus::Clean, InputPresence::Former),
+            None => (InputSettings::default_two_player(), LoadStatus::Clean, InputPresence::Default),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+            log::warn!(
+                "Input settings {} is not valid UTF-8 ({}) — keeping read-only",
+                path.display(),
+                error
+            );
+            (InputSettings::default_two_player(), LoadStatus::Corrupt, InputPresence::Primary)
+        }
+        Err(error) => {
+            log::warn!(
+                "Could not read input settings {}: {} — using defaults",
+                path.display(),
+                error
+            );
+            (InputSettings::default_two_player(), LoadStatus::Unreadable, InputPresence::Default)
+        }
+    }
+}
+
+/// Reconcile local input edits made while a slot was `Unreadable` onto `fresh`
+/// recovered bindings by replaying only players' pads and actions that diverged
+/// from the `baseline` defaults the runner booted with.
+pub(crate) fn reconcile_recovered_input(
+    fresh: InputSettings,
+    local: &InputSettings,
+    baseline: &InputSettings,
+) -> InputSettings {
+    let player_count = fresh.player_count().max(local.player_count());
+    let mut players: Vec<PlayerBindings> = (0..player_count)
+        .map(|index| {
+            let player_id = PlayerId(index as u8);
+            fresh
+                .player(player_id)
+                .cloned()
+                .unwrap_or_else(PlayerBindings::new)
+        })
+        .collect();
+
+    let mut changed_pads: Vec<(usize, Option<u32>)> = Vec::new();
+    let mut pad_only_edited_actions: Vec<(usize, GameAction)> = Vec::new();
+    for (index, merged_player) in players.iter_mut().enumerate() {
+        let player_id = PlayerId(index as u8);
+        let Some(local_player) = local.player(player_id) else {
+            continue;
+        };
+        let baseline_player = baseline.player(player_id);
+        let baseline_pad = baseline_player.and_then(PlayerBindings::pad);
+        let mut pad_requested = false;
+        if local_player.pad() != baseline_pad {
+            changed_pads.push((index, local_player.pad()));
+            pad_requested = true;
+        }
+
+        let mut actions: Vec<GameAction> = local_player
+            .all_bindings()
+            .map(|(action, _)| action)
+            .collect();
+        if let Some(base) = baseline_player {
+            for (action, _) in base.all_bindings() {
+                if !actions.contains(&action) {
+                    actions.push(action);
+                }
+            }
+        }
+        for action in actions {
+            let local_sources = local_player.bindings(action);
+            let baseline_sources = baseline_player.map_or(&[][..], |base| base.bindings(action));
+            if local_sources != baseline_sources {
+                let existing: Vec<PlayerSource> = merged_player.bindings(action).to_vec();
+                for source in existing {
+                    merged_player.unbind(action, &source);
+                }
+                for &source in local_sources {
+                    merged_player.bind(action, source);
+                }
+                let is_pad_only = !local_sources.is_empty()
+                    && local_sources
+                        .iter()
+                        .all(|source| matches!(source, PlayerSource::PadButton(_) | PlayerSource::PadAxis(_, _)));
+                if is_pad_only {
+                    pad_only_edited_actions.push((index, action));
+                    if !pad_requested && merged_player.pad().is_none() && local_player.pad().is_some() {
+                        changed_pads.push((index, local_player.pad()));
+                        pad_requested = true;
+                    }
+                }
+            }
+        }
+    }
+
+    // Reconcile changed pad assignments transactionally: swap when another player
+    // owns the target pad, and reject any transfer that would leave a gamepad-only
+    // player with no usable controls.
+    for (index, desired_pad) in changed_pads {
+        let previous_pad = players[index].pad();
+        if previous_pad == desired_pad {
+            continue;
+        }
+        match desired_pad {
+            None => {
+                if player_can_drop_pad(&players[index]) {
+                    players[index].set_pad(None);
+                }
+            }
+            Some(target_pad) => {
+                let conflicting_owner = players
+                    .iter()
+                    .enumerate()
+                    .find(|(other_index, player)| *other_index != index && player.pad() == Some(target_pad))
+                    .map(|(other_index, _)| other_index);
+                if let Some(other_index) = conflicting_owner {
+                    if previous_pad.is_some() || player_can_drop_pad(&players[other_index]) {
+                        players[other_index].set_pad(previous_pad);
+                        players[index].set_pad(Some(target_pad));
+                    }
+                } else {
+                    players[index].set_pad(Some(target_pad));
+                }
+            }
+        }
+    }
+
+    // Never persist a locally edited pad-only action on a player whose merged
+    // pad remained None (for example if the required pad was locked to a
+    // gamepad-only peer): restore that action's recovered bindings instead.
+    for (index, action) in pad_only_edited_actions {
+        if players[index].pad().is_none() {
+            let existing: Vec<PlayerSource> = players[index].bindings(action).to_vec();
+            for source in existing {
+                players[index].unbind(action, &source);
+            }
+            if let Some(fresh_player) = fresh.player(PlayerId(index as u8)) {
+                for &source in fresh_player.bindings(action) {
+                    players[index].bind(action, source);
+                }
+            }
+        }
+    }
+
+    InputSettings::from_players(players)
+}
+
+/// Whether clearing `player`'s gamepad assignment leaves every bound gameplay
+/// action with at least one keyboard or mouse source.
+fn player_can_drop_pad(player: &PlayerBindings) -> bool {
+    player.all_bindings().all(|(action, sources)| {
+        action == GameAction::Menu
+            || sources.is_empty()
+            || sources
+                .iter()
+                .any(|source| matches!(source, PlayerSource::Keyboard(_) | PlayerSource::Mouse(_)))
+    })
+}
+
+fn load_with_status_from(path: &Path, former_path: Option<&Path>) -> (InputSettings, LoadStatus) {
+    let (settings, status, _) = load_with_former_and_presence(path, former_path);
+    (settings, status)
+}
+
+fn parse_with_status(path: &Path, contents: &str) -> (InputSettings, LoadStatus) {
+    match serde_json::from_str::<SettingsFile>(contents) {
+        Ok(file) if file.version == SETTINGS_VERSION => (file.into(), LoadStatus::Clean),
+        Ok(file) => {
+            log::warn!(
+                "Input settings {} has version {} (expected {}) — keeping read-only",
+                path.display(),
+                file.version,
+                SETTINGS_VERSION
+            );
+            (
+                InputSettings::default_two_player(),
+                LoadStatus::UnsupportedVersion(file.version),
+            )
+        }
+        Err(error) => {
+            log::warn!(
+                "Could not parse input settings {}: {} — keeping read-only",
+                path.display(),
+                error
+            );
+            (InputSettings::default_two_player(), LoadStatus::Corrupt)
+        }
+    }
+}
+
+/// Save input settings to `path` inside a slot lock, re-validating any existing
+/// file's schema version before writing unless `force_replace` is explicitly true.
+pub fn save_checked(
+    path: &Path,
+    settings: &InputSettings,
+    force_replace: bool,
+    bounded_wait: Option<Duration>,
+) -> Result<(), InputSettingsError> {
+    let run = || {
+        if !force_replace {
+            match crate::save_store::read(path) {
+                Ok(None) => {}
+                Ok(Some(existing)) => {
+                    let (_, status) = parse_with_status(path, &existing);
+                    if !status.is_writable() {
+                        return Err(InputSettingsError::ProtectedSlot(status));
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                    return Err(InputSettingsError::ProtectedSlot(LoadStatus::Corrupt));
+                }
+                Err(error) => return Err(InputSettingsError::Io(error)),
+            }
+        }
+        let file = SettingsFile::from(settings);
+        let json = serde_json::to_string_pretty(&file)?;
+        crate::save_store::write(path, &json)?;
+        Ok(())
+    };
+    match bounded_wait {
+        Some(limit) => crate::save_store::with_slot_lock_bounded(path, limit, run),
+        None => crate::save_store::with_slot_lock(path, run),
+    }
+}
+
+/// Atomically reconcile or initialize an input slot inside a single slot lock:
+/// re-reads disk state, validates schema version, and:
+/// - if the primary file already exists on disk: adopts it when `!has_local_edits`,
+///   or reconciles local edits onto it and writes when `has_local_edits`.
+/// - if the primary file is absent: writes `local` when `has_local_edits || create_if_absent`,
+///   otherwise returns the loaded defaults/former bindings without writing.
+///
+/// If the slot lock is busy (`WouldBlock`) or storage fails, returns `Err`
+/// without mutating disk so the caller can retry later.
+pub(crate) fn recover_and_save_input(
+    path: &Path,
+    former_path: Option<&Path>,
+    local: &InputSettings,
+    baseline: &InputSettings,
+    has_local_edits: bool,
+    create_if_absent: bool,
+    bounded_wait: Option<Duration>,
+) -> Result<(InputSettings, LoadStatus), InputSettingsError> {
+    let run = || {
+        let (mut fresh, status, presence) = load_with_former_and_presence(path, former_path);
+        if status != LoadStatus::Clean {
+            return Ok((local.clone(), status));
+        }
+        let mut merged = if presence == InputPresence::Primary {
+            if !has_local_edits {
+                let _ = fresh.take_dirty();
+                return Ok((fresh, LoadStatus::Clean));
+            }
+            reconcile_recovered_input(fresh, local, baseline)
+        } else {
+            if !has_local_edits && !create_if_absent {
+                let _ = fresh.take_dirty();
+                return Ok((fresh, LoadStatus::Clean));
+            }
+            if has_local_edits && presence == InputPresence::Former {
+                reconcile_recovered_input(fresh, local, baseline)
+            } else {
+                local.clone()
+            }
+        };
+        let file = SettingsFile::from(&merged);
+        let json = serde_json::to_string_pretty(&file)?;
+        crate::save_store::write(path, &json)?;
+        let _ = merged.take_dirty();
+        Ok((merged, LoadStatus::Clean))
+    };
+    match bounded_wait {
+        Some(limit) => crate::save_store::with_slot_lock_bounded(path, limit, run),
+        None => crate::save_store::with_slot_lock(path, run),
+    }
+}
+
+/// Parameters for non-destructive exit/pagehide input flushing.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) struct ExitInputFlush<'a> {
+    pub(crate) path: &'a Path,
+    pub(crate) former_path: Option<&'a Path>,
+    pub(crate) local: &'a InputSettings,
+    pub(crate) baseline: &'a InputSettings,
+    pub(crate) has_local_edits: bool,
+    pub(crate) was_unreadable: bool,
+    pub(crate) create_if_absent: bool,
+    pub(crate) force_replace: bool,
+}
+
+/// Non-destructive exit/pagehide flush for input bindings: when the slot was
+/// `Unreadable` or awaiting first-run creation and not force-replaced, performs
+/// locked read, validation, reconciliation, and write in one transaction.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn flush_input_for_exit(flush: &ExitInputFlush<'_>) -> Result<(), InputSettingsError> {
+    if (flush.was_unreadable || flush.create_if_absent) && !flush.force_replace {
+        let (_, status) = recover_and_save_input(
+            flush.path,
+            flush.former_path,
+            flush.local,
+            flush.baseline,
+            flush.has_local_edits,
+            flush.create_if_absent,
+            None,
+        )?;
+        if status != LoadStatus::Clean {
+            return Err(InputSettingsError::ProtectedSlot(status));
+        }
+        return Ok(());
+    }
+    save_checked(flush.path, flush.local, flush.force_replace, None)
+}
+
 /// Save input settings to `path` as pretty JSON through the [`crate::save_store`]
 /// seam (native: atomic file write, parents created; web: localStorage).
 pub fn save(path: &Path, settings: &InputSettings) -> Result<(), InputSettingsError> {
@@ -198,162 +548,4 @@ pub fn save(path: &Path, settings: &InputSettings) -> Result<(), InputSettingsEr
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use input::{AxisDirection, GamepadAxis, GamepadButton};
-    use winit::keyboard::KeyCode;
-
-    #[test]
-    fn round_trip_preserves_pads_and_bindings() -> Result<(), InputSettingsError> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("input.json");
-        let mut settings = InputSettings::default_two_player();
-        settings.assign_pad(PlayerId::P2, Some(3));
-        if let Some(p1) = settings.player_mut(PlayerId::P1) {
-            p1.bind(GameAction::Action3, PlayerSource::Keyboard(KeyCode::KeyQ));
-        }
-
-        save(&path, &settings)?;
-        let restored = load_or_create(&path);
-
-        assert_eq!(restored.player_count(), 2);
-        assert_eq!(restored.pad_of(PlayerId::P1), Some(0));
-        assert_eq!(restored.pad_of(PlayerId::P2), Some(3));
-        let p1 = restored.player(PlayerId::P1).expect("P1 exists");
-        assert!(p1
-            .bindings(GameAction::Action3)
-            .contains(&PlayerSource::Keyboard(KeyCode::KeyQ)));
-        assert!(p1
-            .bindings(GameAction::MoveUp)
-            .contains(&PlayerSource::PadAxis(GamepadAxis::LeftStickY, AxisDirection::Positive)));
-        assert!(p1
-            .bindings(GameAction::Action1)
-            .contains(&PlayerSource::PadButton(GamepadButton::A)));
-        Ok(())
-    }
-
-    #[test]
-    fn missing_file_returns_defaults_and_creates_hand_editable_file() -> Result<(), std::io::Error> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("saves/input.json");
-
-        let settings = load_or_create(&path);
-
-        assert_eq!(settings.player_count(), 2);
-        assert!(path.exists(), "defaults should be written for hand-editing");
-        // The created file itself parses back to the same defaults.
-        let reloaded = load_or_create(&path);
-        assert_eq!(reloaded.pad_of(PlayerId::P1), Some(0));
-        assert_eq!(reloaded.pad_of(PlayerId::P2), Some(1));
-        Ok(())
-    }
-
-    #[test]
-    fn corrupt_or_wrong_version_file_falls_back_to_defaults_without_panicking(
-    ) -> Result<(), std::io::Error> {
-        for (label, contents) in [
-            ("corrupt", "{ not valid json !!!"),
-            ("wrong version", r#"{"version": 99, "players": []}"#),
-        ] {
-            let dir = tempfile::tempdir()?;
-            let path = dir.path().join("input.json");
-            std::fs::write(&path, contents)?;
-
-            let settings = load_or_create(&path);
-
-            assert_eq!(settings.player_count(), 2, "{label}");
-            assert_eq!(settings.pad_of(PlayerId::P1), Some(0), "{label}");
-        }
-        Ok(())
-    }
-
-    fn settings_with_player_two_on_pad(pad: u32) -> InputSettings {
-        let mut settings = InputSettings::default_two_player();
-        settings.assign_pad(PlayerId::P2, Some(pad));
-        settings
-    }
-
-    #[test]
-    fn a_present_primary_wins_over_the_former() -> Result<(), InputSettingsError> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("new.json");
-        let former_path = dir.path().join("old.json");
-        save(&path, &settings_with_player_two_on_pad(4))?;
-        save(&former_path, &settings_with_player_two_on_pad(3))?;
-
-        let settings = load_or_create_with_former(&path, &former_path);
-
-        assert_eq!(settings.pad_of(PlayerId::P2), Some(4));
-        Ok(())
-    }
-
-    #[test]
-    fn an_absent_primary_takes_the_former_and_writes_it_to_the_primary() -> Result<(), InputSettingsError> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("new.json");
-        let former_path = dir.path().join("old.json");
-        save(&former_path, &settings_with_player_two_on_pad(3))?;
-        let former_bytes = std::fs::read(&former_path)?;
-
-        let settings = load_or_create_with_former(&path, &former_path);
-
-        assert_eq!(settings.pad_of(PlayerId::P2), Some(3));
-        assert_eq!(load_or_create(&path).pad_of(PlayerId::P2), Some(3), "the primary now holds the former's bindings");
-        assert_eq!(std::fs::read(&former_path)?, former_bytes, "the former slot is never written");
-        Ok(())
-    }
-
-    #[test]
-    fn an_absent_primary_with_an_absent_or_corrupt_former_writes_the_defaults() -> Result<(), std::io::Error> {
-        for (label, former_contents) in [
-            ("absent", None),
-            ("corrupt", Some("{ not valid json !!!")),
-            ("wrong version", Some(r#"{"version": 99, "players": []}"#)),
-        ] {
-            let dir = tempfile::tempdir()?;
-            let path = dir.path().join("new.json");
-            let former_path = dir.path().join("old.json");
-            if let Some(contents) = former_contents {
-                std::fs::write(&former_path, contents)?;
-            }
-
-            let settings = load_or_create_with_former(&path, &former_path);
-
-            assert_eq!(settings.pad_of(PlayerId::P2), Some(1), "{label}");
-            assert!(path.exists(), "{label}: the defaults are written to the primary");
-            assert_eq!(load_or_create(&path).pad_of(PlayerId::P2), Some(1), "{label}");
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn an_unreadable_former_gives_the_defaults_and_writes_them_like_a_missing_one() -> Result<(), std::io::Error> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("new.json");
-        let former_path = dir.path().join("old.json");
-        // A directory reads as an error that is not NotFound — a read fault, not an absent slot.
-        std::fs::create_dir(&former_path)?;
-
-        let settings = load_or_create_with_former(&path, &former_path);
-
-        assert_eq!(settings.pad_of(PlayerId::P2), Some(1));
-        assert_eq!(load_or_create(&path).pad_of(PlayerId::P2), Some(1), "the defaults are written to the primary");
-        Ok(())
-    }
-
-    #[test]
-    fn a_wrong_version_primary_gives_the_defaults_over_a_valid_former_and_writes_nothing() -> Result<(), InputSettingsError> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("new.json");
-        let former_path = dir.path().join("old.json");
-        let wrong_version = r#"{"version": 99, "players": []}"#;
-        std::fs::write(&path, wrong_version)?;
-        save(&former_path, &settings_with_player_two_on_pad(3))?;
-
-        let settings = load_or_create_with_former(&path, &former_path);
-
-        assert_eq!(settings.pad_of(PlayerId::P2), Some(1), "present-but-invalid is not absent");
-        assert_eq!(std::fs::read_to_string(&path)?, wrong_version);
-        Ok(())
-    }
-}
+mod tests;

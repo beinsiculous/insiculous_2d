@@ -59,6 +59,9 @@ pub struct GameContext<'a> {
     /// Mutable so games can re-point pads at runtime (`assign_pad`); loaded
     /// from `GameConfig::input_settings_path` when set.
     pub players: &'a mut InputSettings,
+    /// Studio-wide and per-game user preferences (audio volumes, mute, bloom,
+    /// screen shake, native window toggles, preferred locale, and custom rows).
+    pub settings: &'a mut crate::user_settings::SettingsManager,
     /// The ECS world for entity/component management
     pub world: &'a mut World,
     /// Asset manager for loading textures and other resources
@@ -163,6 +166,7 @@ pub struct FrameRequests {
     pub(crate) engine_ui_clip: Option<common::Rect>,
     pub(crate) ui_scale_for_engine_tail: Option<f32>,
     pub(crate) idle_throttle_ok: bool,
+    pub(crate) modal_input_capture: bool,
 }
 
 impl FrameRequests {
@@ -193,6 +197,7 @@ impl FrameRequests {
         self.engine_ui_clip = incoming.engine_ui_clip;
         self.ui_scale_for_engine_tail = incoming.ui_scale_for_engine_tail;
         self.idle_throttle_ok = incoming.idle_throttle_ok;
+        self.modal_input_capture = incoming.modal_input_capture;
     }
 }
 
@@ -261,6 +266,20 @@ impl GameContext<'_> {
         self.requests.idle_throttle_ok = ok;
     }
 
+    /// Declare that an in-game modal or key-capture overlay owns input this
+    /// frame: suppresses `Game::on_key_pressed` delivery on the next event
+    /// window and signals an editor host to pause chrome/camera/play-chords.
+    pub fn request_modal_input_capture(&mut self) {
+        self.requests.modal_input_capture = true;
+    }
+
+    /// Whether an in-game modal or key-capture overlay requested input capture
+    /// during this frame.
+    #[must_use]
+    pub fn is_modal_input_active(&self) -> bool {
+        self.requests.modal_input_capture
+    }
+
     /// Run `operation` against a borrowed context whose `input` is replaced by `input`,
     /// forwarding all mutable state and frame requests back when it returns.
     pub fn with_input<R>(
@@ -272,6 +291,7 @@ impl GameContext<'_> {
             input,
             key_auto_repeat: self.key_auto_repeat,
             players: self.players,
+            settings: self.settings,
             world: self.world,
             assets: self.assets,
             audio: self.audio,

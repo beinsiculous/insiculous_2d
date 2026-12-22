@@ -1,6 +1,5 @@
 //! Keyboard shortcuts and play state transitions.
 
-
 use glam::Vec2;
 use winit::keyboard::KeyCode;
 
@@ -81,11 +80,10 @@ impl<G: Game> EditorGame<G> {
             };
         }
 
-        // Play-control actions (always intercepted, in any play state)
+        // Play-control actions (yield while the Playing game holds an active modal/capture)
+        if self.inner_modal_active && self.editor.is_playing() { return KeyRoute::Consumed; }
         match action {
-            Some(EditorAction::StopPlay) => {
-                return KeyRoute::PlayControl(PlayControlAction::Stop);
-            }
+            Some(EditorAction::StopPlay) => return KeyRoute::PlayControl(PlayControlAction::Stop),
             Some(EditorAction::TogglePlayPause) => {
                 let play_action = if self.editor.is_playing() {
                     PlayControlAction::Pause
@@ -176,11 +174,11 @@ impl<G: Game> EditorGame<G> {
                 }
             }
             KeyRoute::ForwardToGame => {
+                let focus_before = ctx.ui.focused_widget();
                 self.inner.on_key_pressed(key, ctx);
+                if ctx.ui.focused_widget() != focus_before { self.inner_owns_text_focus = ctx.ui.focused_widget().is_some(); }
             }
-            KeyRoute::Editor { action, shift } => {
-                self.dispatch_editor_action(action, shift, ctx);
-            }
+            KeyRoute::Editor { action, shift } => self.dispatch_editor_action(action, shift, ctx),
             KeyRoute::Conductor(action) => self.run_conductor_key(action),
             KeyRoute::AssetBrowser(browser_key) => self.run_asset_browser_key(browser_key),
             KeyRoute::Console(console_key) => self.run_console_key(console_key),

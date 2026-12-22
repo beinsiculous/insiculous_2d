@@ -539,6 +539,30 @@ impl Renderer {
         self.render_targets.resize(&self.device, w, h);
     }
 
+    /// Reconfigure surface presentation mode when `vsync` differs from the
+    /// active setting, updating `self.config.present_mode` so later resizes and
+    /// surface recreations preserve the choice. No-op if unchanged or device lost.
+    pub fn set_vsync(&mut self, vsync: bool) {
+        if self.device_lost.is_lost() {
+            return;
+        }
+        let target = if vsync {
+            wgpu::PresentMode::Fifo
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
+        if self.config.present_mode == target {
+            return;
+        }
+        self.config.present_mode = target;
+        self.surface.configure(&self.device, &self.config);
+    }
+
+    /// Whether the surface is currently configured for vsync (`PresentMode::Fifo`).
+    pub fn vsync(&self) -> bool {
+        self.config.present_mode == wgpu::PresentMode::Fifo
+    }
+
     /// Handle surface lost error by recreating the surface
     pub fn recreate_surface(&mut self) -> Result<(), RendererError> {
         // A lost device turns "recreate" into an immediate fatal error —

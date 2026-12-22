@@ -36,6 +36,10 @@ pub use crate::{
     menu_panel::{MenuMouse, MenuPanel, MenuStyle},
     title_art::{draw_title_art, title_layout, TitleArt, TitleLayout, TitleMenu},
     pause::{PauseAction, PauseMenu, PauseMenuLabels},
+    user_settings::{
+        CombinedSaveStatus, EffectiveSettings, GameSettingValue, GameSettingsOverride, LoadStatus,
+        ScreenShakeLevel, SettingsManager, StudioSettings,
+    },
     room_cue::{emit_room_cue, RoomCue, RoomCueKind, ROOM_CUE_EVENT, ROOM_PROTOCOL_VERSION},
     spawn_helpers::spawn_background,
     RENDER_UNIT,

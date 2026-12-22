@@ -150,6 +150,9 @@ pub struct AudioManager {
     music_base_volume: f32,
     /// Master volume for all sounds.
     master_volume: f32,
+    /// Orthogonal mute latch: forces effective gain to 0.0 without erasing
+    /// `master_volume`, so startup mute survives later `set_master_volume` calls.
+    muted: bool,
     /// Volume for sound effects.
     sfx_volume: f32,
     /// Volume for background music.
@@ -275,6 +278,7 @@ impl AudioManager {
             music_request: None,
             music_base_volume: 1.0,
             master_volume: 1.0,
+            muted: false,
             sfx_volume: 1.0,
             music_volume: 1.0,
             songs: SongDeck::new(1.0, 1.0),
@@ -452,7 +456,7 @@ impl AudioManager {
     {
         let sink = Sink::try_new(&output.handle)
             .map_err(|e| AudioError::StreamError(e.to_string()))?;
-        sink.set_volume(effective_volume(base, bus, self.master_volume));
+        sink.set_volume(effective_volume(base, bus, self.effective_master_volume()));
         if looping {
             sink.append(source.repeat_infinite());
         } else {

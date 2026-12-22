@@ -85,6 +85,9 @@ impl<G: Game> GameRunner<G> {
         if self.startup.holds_keys() {
             return;
         }
+        if self.modal_input_active && state == ElementState::Pressed {
+            return;
+        }
         // A key can arrive before the first frame. Web assets may still be loading,
         // in which case the event reaches the input queue only.
         self.initialize_if_needed(window_size);
@@ -120,7 +123,6 @@ impl<G: Game> GameRunner<G> {
             return;
         }
         self.update_and_render();
-        self.save_input_settings_if_dirty();
         if self.requests.exit {
             self.shutdown(event_loop);
             return;
@@ -203,30 +205,6 @@ impl<G: Game> GameRunner<G> {
         }
     }
 
-    /// Persist input bindings when a mutation happened this frame
-    /// (write-through — a browser tab may never reach `shutdown`, so waiting
-    /// for the clean-exit save would lose web rebindings). A failed save
-    /// re-marks the settings dirty to retry next frame, warning only once
-    /// per failure streak.
-    fn save_input_settings_if_dirty(&mut self) {
-        if !self.player_input.take_dirty() {
-            return;
-        }
-        let Some(path) = &self.config.input_settings_path else {
-            return;
-        };
-        match crate::input_settings_io::save(std::path::Path::new(path), &self.player_input) {
-            Ok(()) => self.input_save_failing = false,
-            Err(e) => {
-                if !self.input_save_failing {
-                    log::warn!("Could not save input settings to {}: {}", path, e);
-                }
-                self.input_save_failing = true;
-                self.player_input.mark_dirty();
-            }
-        }
-    }
-
     /// The one place a new size reaches its three consumers — the tracked window size, the
     /// surface and camera, the game — so the boot's correction and the `Resized` event can
     /// never leave one of them behind.
@@ -278,20 +256,12 @@ impl<G: Game> GameRunner<G> {
         None
     }
 
-    /// Clean shutdown: notify the game, persist input bindings, tear the
-    /// scene down, and exit the event loop. Shared by the window close
-    /// button and game-requested exits (`GameContext::request_exit`).
+    /// Clean shutdown: notify the game, persist preference slots with a bounded
+    /// lock wait, tear the scene down, and exit the event loop. Shared by the
+    /// window close button and game-requested exits (`GameContext::request_exit`).
     fn shutdown(&mut self, event_loop: &ActiveEventLoop) {
         self.game.on_exit();
-        // Persist input bindings (incl. runtime pad re-assignments)
-        if let Some(path) = &self.config.input_settings_path {
-            if let Err(e) = crate::input_settings_io::save(
-                std::path::Path::new(path),
-                &self.player_input,
-            ) {
-                log::warn!("Could not save input settings to {}: {}", path, e);
-            }
-        }
+        self.flush_preference_slots(0.0, Some(crate::user_settings::io::SHUTDOWN_LOCK_BOUND));
         let _ = self.scene.stop();
         let _ = self.scene.shutdown();
         // The browser tab stays open with the last frame frozen on the

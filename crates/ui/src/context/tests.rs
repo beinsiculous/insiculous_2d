@@ -533,3 +533,30 @@ fn test_begin_overlay_records_floating_and_blocks_input_under_the_rect() {
         "the overlay command reaches the flushed stream in the Floating band"
     );
 }
+
+#[test]
+fn test_is_blocked_above_ignores_own_and_lower_layers_but_blocks_higher_layers() {
+    let mut ui = UIContext::new();
+    let full = Rect::new(0.0, 0.0, 400.0, 300.0);
+    let top_rect = Rect::new(100.0, 100.0, 80.0, 80.0);
+
+    ui.begin_overlay_in(UiLayer::Floating, full);
+    ui.end_overlay();
+    ui.begin_overlay_in(UiLayer::Modal, full);
+    ui.end_overlay();
+
+    let inside_top = Vec2::new(120.0, 120.0);
+    let outside_top = Vec2::new(20.0, 20.0);
+
+    // Floating is blocked by Modal above it; Modal is neither self-blocked nor blocked by Floating.
+    assert!(ui.is_blocked_above(UiLayer::Floating, outside_top));
+    assert!(!ui.is_blocked_above(UiLayer::Modal, outside_top));
+    assert!(!ui.is_blocked_above(UiLayer::Modal, inside_top));
+
+    // A DragGhost / Tooltip layer above Modal blocks Modal inside its rect only.
+    ui.begin_overlay_in(UiLayer::DragGhost, top_rect);
+    ui.end_overlay();
+    assert!(ui.is_blocked_above(UiLayer::Modal, inside_top));
+    assert!(!ui.is_blocked_above(UiLayer::Modal, outside_top));
+    assert!(!ui.is_blocked_above(UiLayer::DragGhost, inside_top));
+}

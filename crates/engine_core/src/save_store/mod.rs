@@ -32,10 +32,150 @@ pub use json_slot::{unix_seconds, JsonSaveSlot, MergeOnLoad, SaveError};
 use std::collections::HashMap;
 use std::io;
 use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[cfg(not(target_arch = "wasm32"))]
+static NEXT_TEMP_NONCE: AtomicU64 = AtomicU64::new(0);
 
 /// Name of the `CustomEvent` dispatched on `window` after every successful
 /// localStorage persist (wasm only). `event.detail` is the storage key.
 pub const SAVE_EVENT: &str = "insiculous-save";
+
+/// Whether writes through this store currently reach durable storage (filesystem
+/// natively, browser `localStorage` on wasm) rather than the session-only
+/// in-memory fallback.
+#[must_use]
+pub fn is_durable() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        true
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        BACKEND.with(|backend| matches!(&*backend.borrow(), WebBackend::Local(_)))
+    }
+}
+
+/// Run `action` while holding an exclusive non-blocking advisory lock on
+/// `<slot>.lock` (native) so overlapping cross-process read-validate-merge-write
+/// transactions serialize cleanly without ever stalling the caller's frame loop.
+///
+/// Returns `io::ErrorKind::WouldBlock` when another writer currently holds the
+/// lock. On `wasm32`, `localStorage` is synchronous on the single-threaded JS
+/// event loop with no synchronous cross-tab lock, so `action` runs directly.
+pub fn with_slot_lock<T, E>(
+    slot: &Path,
+    action: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E>
+where
+    E: From<io::Error>,
+{
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let lock_file = try_lock_slot_file(slot)?;
+        let result = action();
+        drop(lock_file);
+        result
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = slot;
+        action()
+    }
+}
+
+/// Like [`with_slot_lock`], retrying briefly up to `max_wait` on contention so
+/// a clean shutdown flush can wait out a momentary concurrent write without
+/// hanging indefinitely on a stalled peer process.
+pub fn with_slot_lock_bounded<T, E>(
+    slot: &Path,
+    max_wait: std::time::Duration,
+    action: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E>
+where
+    E: From<io::Error>,
+{
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let deadline = std::time::Instant::now() + max_wait;
+        let lock_file = loop {
+            match try_lock_slot_file(slot) {
+                Ok(file) => break file,
+                Err(error)
+                    if error.kind() == io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(error) => return Err(E::from(error)),
+            }
+        };
+        let result = action();
+        drop(lock_file);
+        result
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (slot, max_wait);
+        action()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn ensure_parent_dir(slot: &Path) -> io::Result<()> {
+    if let Some(parent) = slot.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn try_lock_slot_file(slot: &Path) -> io::Result<std::fs::File> {
+    ensure_parent_dir(slot)?;
+    let mut lock_name = slot.as_os_str().to_os_string();
+    lock_name.push(".lock");
+    let lock_path = std::path::PathBuf::from(lock_name);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            Err(io::Error::new(io::ErrorKind::WouldBlock, "slot lock is busy"))
+        }
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn create_unique_temp_file(slot: &Path) -> io::Result<(std::path::PathBuf, std::fs::File)> {
+    let process_id = std::process::id();
+    for _ in 0..64 {
+        let nonce = NEXT_TEMP_NONCE.fetch_add(1, Ordering::Relaxed);
+        let mut temp_name = slot.as_os_str().to_os_string();
+        temp_name.push(format!(".{process_id}.{nonce}.tmp"));
+        let temp_path = std::path::PathBuf::from(temp_name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+        {
+            Ok(file) => return Ok((temp_path, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not allocate a unique temporary save file",
+    ))
+}
 
 /// Read a slot's contents. `Ok(None)` means the slot doesn't exist.
 pub fn read(slot: &Path) -> io::Result<Option<String>> {
@@ -61,25 +201,25 @@ pub fn read(slot: &Path) -> io::Result<Option<String>> {
 
 /// Write a slot's contents, replacing any previous value.
 ///
-/// Native: parent directories are created, and the write is atomic — the
-/// contents go to a sibling `.tmp` file first, then rename over the target
-/// (a failed rename removes the temp file and reports the rename error).
-/// Consequences: the save *directory* must be writable, and a symlinked slot
-/// becomes a regular file after the first save.
+/// Native: parent directories are created, and the write is atomic — contents
+/// go to an exclusively created, process-unique sibling `.tmp` file first, then
+/// rename over the target (a failed write or rename removes only that writer's
+/// temp file and reports the error). Consequences: the save *directory* must be
+/// writable, and a symlinked slot becomes a regular file after the first save.
 pub fn write(slot: &Path, contents: &str) -> io::Result<()> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        if let Some(parent) = slot.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)?;
-            }
+        use std::io::Write as _;
+        ensure_parent_dir(slot)?;
+        let (temp_path, mut temp_file) = create_unique_temp_file(slot)?;
+        if let Err(error) = temp_file.write_all(contents.as_bytes()).and_then(|()| temp_file.flush()) {
+            drop(temp_file);
+            let _ = std::fs::remove_file(&temp_path);
+            return Err(error);
         }
-        let mut tmp = slot.as_os_str().to_os_string();
-        tmp.push(".tmp");
-        let tmp = std::path::PathBuf::from(tmp);
-        std::fs::write(&tmp, contents)?;
-        std::fs::rename(&tmp, slot).inspect_err(|_| {
-            let _ = std::fs::remove_file(&tmp);
+        drop(temp_file);
+        std::fs::rename(&temp_path, slot).inspect_err(|_| {
+            let _ = std::fs::remove_file(&temp_path);
         })
     }
     #[cfg(target_arch = "wasm32")]
@@ -178,13 +318,71 @@ mod tests {
         write(&slot, "{\"a\":1}")?;
 
         assert_eq!(read(&slot)?.as_deref(), Some("{\"a\":1}"));
-        assert!(
-            !dir.path().join("deep/nested/save.json.tmp").exists(),
-            "temp file must be renamed away"
-        );
+        let leftover_temps = std::fs::read_dir(slot.parent().expect("parent dir"))?
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .count();
+        assert_eq!(leftover_temps, 0, "temp file must be renamed away");
 
         write(&slot, "new")?;
         assert_eq!(read(&slot)?.as_deref(), Some("new"), "a write replaces the previous contents");
+        assert!(is_durable(), "native save_store is durable");
+        Ok(())
+    }
+
+    #[test]
+    fn test_with_slot_lock_returns_would_block_under_contention_and_serializes_transactions() -> Result<(), std::io::Error> {
+        let dir = tempfile::tempdir()?;
+        let slot = dir.path().join("shared_settings.json");
+
+        with_slot_lock(&slot, || -> Result<(), io::Error> {
+            let second = with_slot_lock(&slot, || -> Result<(), io::Error> { Ok(()) });
+            assert_eq!(
+                second.expect_err("second writer must not block").kind(),
+                io::ErrorKind::WouldBlock
+            );
+            Ok(())
+        })?;
+
+        // Overlapping multi-thread read-merge-write transactions serialize via bounded lock.
+        write(&slot, r#"{"a":0,"b":0}"#)?;
+        std::thread::scope(|scope| {
+            let slot_a = &slot;
+            let slot_b = &slot;
+            let handle_a = scope.spawn(move || {
+                for _ in 0..20 {
+                    with_slot_lock_bounded(slot_a, std::time::Duration::from_secs(2), || -> Result<(), io::Error> {
+                        let raw = read(slot_a)?.unwrap_or_default();
+                        let mut value: serde_json::Value = serde_json::from_str(&raw)
+                            .map_err(io::Error::other)?;
+                        let next = value["a"].as_u64().unwrap_or(0) + 1;
+                        value["a"] = serde_json::json!(next);
+                        write(slot_a, &value.to_string())
+                    })
+                    .expect("thread A transaction");
+                }
+            });
+            let handle_b = scope.spawn(move || {
+                for _ in 0..20 {
+                    with_slot_lock_bounded(slot_b, std::time::Duration::from_secs(2), || -> Result<(), io::Error> {
+                        let raw = read(slot_b)?.unwrap_or_default();
+                        let mut value: serde_json::Value = serde_json::from_str(&raw)
+                            .map_err(io::Error::other)?;
+                        let next = value["b"].as_u64().unwrap_or(0) + 1;
+                        value["b"] = serde_json::json!(next);
+                        write(slot_b, &value.to_string())
+                    })
+                    .expect("thread B transaction");
+                }
+            });
+            handle_a.join().expect("join A");
+            handle_b.join().expect("join B");
+        });
+
+        let final_raw = read(&slot)?.expect("slot exists");
+        let final_value: serde_json::Value = serde_json::from_str(&final_raw).expect("valid json");
+        assert_eq!(final_value["a"].as_u64(), Some(20));
+        assert_eq!(final_value["b"].as_u64(), Some(20));
         Ok(())
     }
 

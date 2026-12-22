@@ -151,6 +151,19 @@ impl Strings {
         key
     }
 
+    /// Translate a key without logging a missing-key warning: current locale →
+    /// `en` → `default`. Used by engine-owned UI (such as the shared Settings
+    /// Menu) so games without locale files stay quiet and show English labels.
+    pub fn tr_or<'a>(&'a self, key: &str, default: &'a str) -> &'a str {
+        if let Some(text) = self.lookup(&self.current, key) {
+            return text;
+        }
+        if let Some(text) = self.lookup(FALLBACK_LOCALE, key) {
+            return text;
+        }
+        default
+    }
+
     /// Resolve data-driven UI text: a leading `@` marks a localization key
     /// (`"@menu.play"` → `tr("menu.play")`), anything else is a literal.
     pub fn resolve<'a>(&'a self, text: &'a str) -> &'a str {

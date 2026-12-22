@@ -155,6 +155,13 @@ impl<G: Game> GameRunner<G> {
         // pointer never moves off a button from asking every frame.
         self.window_manager.set_cursor(self.ui.requested_cursor());
 
+        self.modal_input_active = self.requests.modal_input_capture;
+        // Flush dirty preference slots before applying subsystem updates so
+        // recovered or peer-merged settings (audio, bloom, locale) take effect
+        // in the same frame and before `apply_locale_font`.
+        self.flush_preference_slots(self.last_wall_delta_seconds, None);
+        self.apply_dirty_settings();
+
         // The base font a locale switch restores to was captured right after
         // `init()` (`initialize_if_needed`), before any locale font applied.
         self.apply_locale_font();

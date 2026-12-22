@@ -116,14 +116,29 @@ impl<G: Game> Game for EditorGame<G> {
 
     fn update(&mut self, ctx: &mut GameContext) {
         let exit_confirmation_was_up = self.exit_confirmation_up();
-        let suppress_editor_pointer = self.settle_display_scale(ctx);
+        let suspend_editor_for_inner_modal = self.inner_modal_active && !self.dialog_up();
+        if suspend_editor_for_inner_modal {
+            self.dismiss_editor_popups();
+        }
+        let suppress_editor_pointer =
+            self.settle_display_scale(ctx) || suspend_editor_for_inner_modal;
         if suppress_editor_pointer {
             let masked = ctx.input.without_mouse_buttons();
             let saved_ui_mouse = ctx.ui.mask_mouse_input();
+            let saved_ui_keyboard = suspend_editor_for_inner_modal
+                .then(|| ctx.ui.mask_keyboard_input());
             ctx.with_input(&masked, |context| self.update_editor_chrome(context));
+            if let Some(saved_keyboard) = saved_ui_keyboard {
+                ctx.ui.restore_keyboard_input(saved_keyboard);
+            }
             ctx.ui.restore_mouse_input(saved_ui_mouse);
         } else {
+            let focus_before_chrome = ctx.ui.focused_widget();
             self.update_editor_chrome(ctx);
+            let focus_after_chrome = ctx.ui.focused_widget();
+            if focus_after_chrome.is_none() || focus_after_chrome != focus_before_chrome {
+                self.inner_owns_text_focus = false;
+            }
         }
         // The inner game's HUD and the engine's later UI draws share the scene panel.
         ctx.clip_engine_ui(self.editor.scene_view_bounds().unwrap_or_default());
@@ -201,6 +216,17 @@ impl<G: Game> Game for EditorGame<G> {
 }
 
 impl<G: Game> EditorGame<G> {
+    /// Dismiss transient editor popups and narrow dock overlays so an active
+    /// inner-game modal never sits beneath a stale Floating blocking rectangle.
+    pub(super) fn dismiss_editor_popups(&mut self) {
+        self.editor.menu_bar.close();
+        self.editor.toolbar.close_overflow();
+        self.editor.dock_area.close_tab_overflow();
+        self.editor.dock_area.close_narrow_overlay();
+        self.editor.context_menu.close();
+        self.editor.inspector_state.close_color_editor();
+    }
+
     fn update_editor_chrome(&mut self, ctx: &mut GameContext) {
         self.prepare_frame(ctx);
         let window_size = self.points_window_size(ctx.window_size);

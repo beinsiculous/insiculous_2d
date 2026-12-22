@@ -202,10 +202,15 @@ impl InputSettings {
         settings
     }
 
+    /// True if any binding mutation happened since the last [`Self::take_dirty`].
+    pub fn is_dirty(&self) -> bool {
+        self.players.iter().any(|p| p.dirty)
+    }
+
     /// True if any binding mutation happened since the last call; clears the
     /// flag. The engine polls this each frame to save settings on change.
     pub fn take_dirty(&mut self) -> bool {
-        let dirty = self.players.iter().any(|p| p.dirty);
+        let dirty = self.is_dirty();
         self.clear_dirty();
         dirty
     }

@@ -468,6 +468,40 @@ impl InteractionManager {
     pub fn restore_mouse(&mut self, saved: crate::input_state::MaskedMouseInput) {
         self.input.restore_mouse(saved);
     }
+
+    /// Temporarily clear UI keyboard flags, typed characters, widget focus, and
+    /// field-traversal participation for a scoped pass, returning the saved state
+    /// for [`Self::restore_keyboard`].
+    pub fn mask_keyboard(
+        &mut self,
+    ) -> (crate::input_state::MaskedKeyboardInput, Option<WidgetId>, bool) {
+        let keyboard = self.input.mask_keyboard();
+        let focus = self.focus_widget.take();
+        let prev_suspended = self.field_traversal.set_suspended(true);
+        (keyboard, focus, prev_suspended)
+    }
+
+    /// Restore UI keyboard flags, widget focus, and traversal suspension saved
+    /// by [`Self::mask_keyboard`].
+    pub fn restore_keyboard(
+        &mut self,
+        saved: (crate::input_state::MaskedKeyboardInput, Option<WidgetId>, bool),
+    ) {
+        self.input.restore_keyboard(saved.0);
+        self.focus_widget = saved.1;
+        self.field_traversal.set_suspended(saved.2);
+    }
+
+    /// Number of fields registered so far in the current frame's Tab traversal.
+    pub fn current_traversal_count(&self) -> usize {
+        self.field_traversal.current_len()
+    }
+
+    /// Discard the first `count` fields registered this frame so fields rendered
+    /// before an entering modal cannot remain in the modal's Tab order.
+    pub fn discard_traversal_prefix(&mut self, count: usize) {
+        self.field_traversal.discard_prefix(count);
+    }
 }
 
 #[cfg(test)]
