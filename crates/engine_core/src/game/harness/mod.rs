@@ -127,7 +127,7 @@ impl Harness {
     }
 
     fn showing_transcript(&self) -> bool {
-        self.chat.attachment.is_none()
+        (self.chat.attachment.is_none() || self.chat.pending)
             && self.sessions.menu.is_none()
             && !(self.tools.active && self.tools.reviewing())
     }
@@ -179,6 +179,15 @@ impl Harness {
         }
         if self.modifiers == clipboard::COMMAND && !self.tools.active {
             match key {
+                PhysicalKey::Code(Period) => {
+                    if self.chat.pending && !repeat {
+                        self.chat.cancel();
+                        self.preview.visible = false;
+                        self.layout = panel::Layout::default();
+                        self.scroll = 0;
+                    }
+                    return;
+                }
                 PhysicalKey::Code(KeyA) if !self.chat.pending => {
                     self.chat.recall_depth = 0;
                     self.draft.select_all();
@@ -255,6 +264,8 @@ impl Harness {
                     && (self.chat.attachment.is_none() || self.preview.visible)
                 {
                     self.chat.draft.clone_from(&self.draft.text);
+                    self.scroll = 0;
+                    self.preview.visible = false;
                     self.chat.send(false);
                 }
             }
@@ -325,6 +336,23 @@ impl Harness {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancellation_stays_in_chat_and_requires_a_fresh_preview() {
+        let mut panel = Harness {
+            open: true,
+            ..Default::default()
+        };
+        panel.chat.pending = true;
+        panel.chat.partial.push_str("partial");
+        panel.draft.text.push_str("retry");
+        panel.preview.visible = true;
+        panel.modifiers = clipboard::COMMAND;
+        panel.press(PhysicalKey::Code(KeyCode::Period), None, false);
+        assert!(panel.open && !panel.chat.pending && panel.chat.partial.is_empty());
+        assert!(!panel.preview.visible);
+        assert_eq!(panel.draft.text, "retry");
+    }
 
     #[test]
     fn selecting_a_recalled_question_enters_editing_before_the_next_arrow() {

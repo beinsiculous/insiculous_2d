@@ -11,9 +11,33 @@ pub(super) struct Layout {
     width: f32,
     lines: Vec<String>,
     fractional_lines: f64,
+    streamed_bytes: usize,
 }
 
 impl Layout {
+    /// Within one turn only the last visual row can change when text arrives.
+    fn append_reply(&mut self, ui: &UIContext, partial: &str) -> usize {
+        if self.streamed_bytes >= partial.len() {
+            return 0;
+        }
+        let previous = self.lines.len();
+        let (shown, added) = partial.split_at(self.streamed_bytes);
+        let mut tail = String::new();
+        if shown.is_empty() {
+            if previous > 0 {
+                self.lines.push(String::new());
+            }
+            self.lines
+                .extend(wrap(ui, "Assistant (in progress)", self.width));
+        } else if !shown.ends_with('\n') {
+            tail = self.lines.pop().unwrap_or_default();
+        }
+        tail.push_str(&added.replace('\t', "    "));
+        self.lines.extend(wrap(ui, &tail, self.width));
+        self.streamed_bytes = partial.len();
+        self.lines.len().saturating_sub(previous)
+    }
+
     pub(super) fn wheel_lines(&mut self, delta: &winit::event::MouseScrollDelta) -> isize {
         use winit::event::MouseScrollDelta;
         // Trackpads often send less than one text row per event.
@@ -105,7 +129,7 @@ impl Harness {
             );
         }
         let mut can_send = true;
-        if let Some(attachment) = &self.chat.attachment {
+        if let Some(attachment) = self.chat.attachment.as_ref().filter(|_| !self.chat.pending) {
             let screenshot = attachment.png_hex.is_some();
             let label = if screenshot {
                 "Window attached    /    F10 to remove"
@@ -157,6 +181,11 @@ impl Harness {
                 };
                 self.layout.lines = wrap(ui, &text.replace('\t', "    "), available);
                 self.layout.width = available;
+                self.layout.streamed_bytes = 0;
+            }
+            let added = self.layout.append_reply(ui, &self.chat.partial);
+            if self.scroll > 0 {
+                self.scroll = self.scroll.saturating_add(added);
             }
             let lines = &self.layout.lines;
             if self.tools.active && self.tools.reviewing() {
@@ -205,9 +234,15 @@ impl Harness {
                 );
             }
         }
-        self.preview.visible = can_send;
+        self.preview.visible = can_send && !self.chat.pending;
         let hint;
-        let status = if self.tools.active {
+        let status = if self.chat.pending {
+            if cfg!(target_os = "macos") {
+                "Working...    Cmd+. cancel"
+            } else {
+                "Working...    Ctrl+. cancel"
+            }
+        } else if self.tools.active {
             self.tools.status()
         } else if self.tools.reviewing() && self.sessions.menu.is_none() {
             "F4 review edit (clear attachments first)"
@@ -217,8 +252,6 @@ impl Harness {
             "Preparing preview..."
         } else if !can_send {
             "Enlarge window to review before sending"
-        } else if self.chat.pending {
-            "Waiting for reply..."
         } else if let Some(error) = self.chat.error {
             error
         } else if let Some(notice) = self.clipboard_notice {
@@ -284,4 +317,36 @@ fn history_hints_show_only_available_moves_and_warn_before_returning_to_blank() 
         question_hint(4, 4),
         "Question 1 of 4   Down newer / Enter send"
     );
+}
+
+#[test]
+fn incremental_rows_match_full_wrapping_across_unicode_tabs_and_newlines() {
+    let ui = UIContext::new();
+    let mut layout = Layout {
+        width: 72.0,
+        ..Default::default()
+    };
+    let mut partial = String::new();
+    for chunk in [
+        "one",
+        " two",
+        "\n",
+        "\n",
+        "♬",
+        "\tlonger line",
+        " here",
+        "\nend",
+    ] {
+        partial.push_str(chunk);
+        layout.append_reply(&ui, &partial);
+        assert_eq!(
+            layout.lines,
+            wrap(
+                &ui,
+                &format!("Assistant (in progress)\n{}", partial.replace('\t', "    ")),
+                layout.width
+            )
+        );
+        assert_eq!(layout.append_reply(&ui, &partial), 0);
+    }
 }

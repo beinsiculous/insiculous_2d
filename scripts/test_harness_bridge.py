@@ -100,16 +100,25 @@ class ConversationTests(unittest.TestCase):
     def test_panel_termination_cancels_an_inflight_provider(self):
         self.check_shutdown(True)
 
-    def check_shutdown(self, terminate):
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_cancel_silent_stream_cleans_up_screenshot_and_provider(self):
+        self.check_shutdown(False, stream=True)
+
+    def check_shutdown(self, terminate, stream=False):
         with tempfile.TemporaryDirectory() as directory:
             executable = Path(directory) / "codex"
             marker = Path(directory) / "running"
             executable.write_text('#!/bin/sh\necho $$ > "$MARKER"\nexec sleep 30\n')
             executable.chmod(0o700)
             environment = dict(os.environ, PATH=directory + os.pathsep + os.defpath, MARKER=str(marker), TMPDIR=directory)
-            with subprocess.Popen([sys.executable, "-I", bridge.__file__, "--panel"],
+            command = [sys.executable, "-I", bridge.__file__, "--panel"]
+            if stream:
+                command.append("--stream")
+            with subprocess.Popen(command,
                                   env=environment, stdin=subprocess.PIPE) as child:
                 request = dict(id=1, message="slow", context="frame", png_hex=PIXEL.hex())
+                if stream:
+                    request["history"] = []
                 child.stdin.write(json.dumps(request).encode() + b"\n")
                 child.stdin.flush()
                 for attempt in range(100):
@@ -159,6 +168,100 @@ cat
             executable.chmod(0o700)
             with self.assertRaisesRegex(bridge.ProviderError, "claude_failed"):
                 bridge.ask_codex("preview", claude=True)
+
+    @unittest.skipUnless(os.name == "posix", "uses executable shell fixtures")
+    def test_stream_only_forwards_assistant_text_and_requires_success(self):
+        providers = {
+            "codex": """
+test "$1 $2" = "exec --json" || exit 1
+echo '{"type":"item.completed","item":{"type":"reasoning","text":"private"}}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"hello"}}'
+while [ "$1" != --output-last-message ]; do shift || exit 1; done
+echo done > "$2"
+""",
+            "claude": """
+test "$8" = stream-json && test "${10}" = --include-partial-messages || exit 1
+echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","text":"private"}}}'
+echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"hello"}}}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
+"""
+        }
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, PATH=directory):
+            for name, script in providers.items():
+                executable = Path(directory) / name
+                for failure in (False, True):
+                    executable.write_text("#!/bin/sh\n" + script + ("exit 1\n" if failure else ""))
+                    executable.chmod(0o700)
+                    output = io.BytesIO()
+                    answer = bridge.stream_turn(dict(id=3, message="ask", history=[]),
+                                                output, None, name == "claude")
+                    self.assertEqual(json.loads(output.getvalue()), {"id": 3, "delta": "hello"})
+                    if failure:
+                        self.assertIn("error", answer)
+                    else:
+                        self.assertEqual(answer, {"id": 3, "reply": "done"})
+
+    def test_confirmed_history_is_replayed_as_pairs_and_empty_replies_are_rejected(self):
+        turns = [dict(question=f"ask {number}", answer=f"reply {number}") for number in range(4)]
+        with patch.object(bridge, "ask_codex", return_value="") as provider:
+            request = dict(id=2, message="next", history=turns.copy())
+            response = bridge.stream_turn(request, io.BytesIO(), None, False)
+            self.assertEqual(response, {"id": 2, "error": "empty_reply"})
+            prompt = json.loads(provider.call_args.args[0].split("\n", 1)[1])
+            self.assertEqual(prompt, {"question": "next", "history": turns})
+
+    def test_oversized_claude_events_and_invalid_unicode_have_bounded_output(self):
+        events = bridge.queue.Queue()
+        events.put(None)
+        events.put(b"")
+        with self.assertRaisesRegex(bridge.ProviderError, "reply_too_large"):
+            bridge.consume_stream(events, True, self.fail, lambda: None)
+        events.put(None)
+        events.put(br'{"type":"item.completed","item":{"type":"agent_message","text":"a\ud800"}}')
+        events.put(b"")
+        pieces = []
+        bridge.consume_stream(events, False, pieces.append, lambda: None)
+        self.assertEqual(pieces, ["a?"])
+
+    def test_full_backlog_releases_reader_when_the_consumer_quits(self):
+        pipe = io.BytesIO(b"one\ntwo\nthree\n")
+        events = bridge.queue.Queue(maxsize=1)
+        stopped = bridge.threading.Event()
+        reader = bridge.threading.Thread(target=bridge.provider_events, args=(pipe, events, stopped), daemon=True)
+        reader.start()
+        self.assertEqual(events.get(timeout=2), b"one\n")
+        stopped.set()
+        reader.join(timeout=2)
+        self.assertFalse(reader.is_alive())
+        self.assertTrue(pipe.closed)
+
+    @unittest.skipUnless(os.name == "posix", "uses a shell provider")
+    def test_cancel_while_streaming_exits_without_a_pipe_traceback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "codex"
+            executable.write_text("""#!/bin/sh
+while true; do
+  echo '{"type":"item.completed","item":{"type":"agent_message","text":"live"}}'
+done
+""")
+            executable.chmod(0o700)
+            command = [sys.executable, "-I", bridge.__file__, "--panel", "--stream"]
+            with subprocess.Popen(command, env=dict(os.environ, PATH=directory),
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                child.stdin.write(b'{"id":1,"message":"ask","history":[]}\n')
+                child.stdin.flush()
+                self.assertEqual(json.loads(child.stdout.readline())["delta"], "live")
+                child.stdout.close()
+                child.stdin.close()
+                self.assertEqual(child.wait(timeout=3), 0)
+                self.assertEqual(child.stderr.read(), b"")
+
+    def test_stream_rejects_attachment_in_history(self):
+        history = [dict(question="first", answer="ok", context="secret")]
+        request = dict(id=1, message="second", history=history)
+        with patch.object(bridge, "ask_codex", side_effect=self.fail):
+            self.assertEqual(bridge.stream_turn(request, io.BytesIO(), None, False),
+                             {"id": 1, "error": "invalid_history"})
 
     def test_missing_cli_is_reported(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, PATH=directory):

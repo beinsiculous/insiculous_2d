@@ -376,3 +376,20 @@ impl Harness {
         self.scroll = 0;
     }
 }
+
+#[cfg(test)]
+mod isolation_tests {
+    use super::*;
+
+    #[test]
+    fn late_adapter_replies_stay_with_scene_tools_after_switching_back() {
+        let mut panel = Harness::default();
+        panel.chat.transcript.push_back("chat".into());
+        panel.switch_tools();
+        panel.tool_message("selection".into());
+        panel.switch_tools();
+        panel.tool_message("adapter".into());
+        assert_eq!(panel.chat.transcript, ["chat"]);
+        assert_eq!(panel.tools.parked.transcript, ["selection", "adapter"]);
+    }
+}

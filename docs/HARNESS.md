@@ -15,6 +15,13 @@ to reset the conversation or Escape to close. Closing preserves the draft
 and lets a pending request finish. After an error, edit the draft or press
 Enter to retry. Plain chat attaches no snapshot, screen or audio.
 
+During a request, press **Ctrl+.** (**Command+.** on macOS) to cancel
+without closing chat. The draft and any open preview stay available for retry.
+Cancellation stops local work and cannot recall data already sent. Claude shows
+text as it arrives. Codex shows each completed assistant message, which may
+mean a single update at the end. Only the final successful answer enters
+history, recall and handoff. A cancelled or failed preview of a reply disappears.
+
 With an empty prompt, press **Up** to browse this assistant’s last four
 answered questions, newest first. **Down** moves forward and returns to a
 blank prompt after the newest question. Editing stops browsing so the arrows
@@ -82,8 +89,8 @@ attachments and wait for any pending turn first. **F1** switches to the
 other session without sending anything. Each keeps a separate draft and up
 to four completed turns in this window. F9 clears only the selected session.
 A new window starts fresh. There is no terminal session lookup, last-session
-fallback or provider-side resume. If a bridge disconnects, start a fresh
-conversation and type a summary. Switching scenes within a project keeps
+fallback or provider-side resume. A disconnected turn leaves the previous answers
+intact for retry. Switching scenes within a project keeps
 history. Changing the asset base clears both sessions.
 
 Codex starts in the editor project directory. For games the directory is
@@ -140,7 +147,7 @@ End input to exit. For an offline test run `python3 -B scripts/test_harness_brid
 
 ## Client contract
 
-Use dedicated UTF-8 JSON Lines pipes on a worker thread. Send one request at
+For the standalone bridge use dedicated UTF-8 JSON Lines pipes on a worker thread. Send one request at
 a time. Each line must fit in 8,454,144 bytes including LF. Supply an unsigned
 32-bit integer id and either a nonblank message (up to 8,192 UTF-8 bytes) or
 a reset. A message can carry an ASCII `context` summary up to 1,024 bytes
@@ -157,6 +164,14 @@ No attachment path is accepted. Unknown fields are rejected. Read exactly one li
   and CLI compatibility for `provider_failed`. Retry explicitly after
   `timeout`, `empty_reply` or `reply_too_large`. EOF means disconnected.
 
+The native panel uses a private `--panel --stream` variant. Each worker
+sends one message with a `history` array of up to four confirmed text pairs
+(`question`, `answer`). The frame allowance grows to cover JSON escaping of
+those pairs. Zero or more matching `delta` frames precede the terminal
+`reply` or `error`. Replace provisional text with the final reply. Dropping
+the request closes stdin and discards any queued output, even a late success.
+The next request gets a separate pipe.
+
 ## Context and limits
 
 Each Codex turn starts a separate ephemeral CLI invocation in the read-only shell
@@ -167,9 +182,8 @@ The provider can read project files and send context to its service. Only use
 trusted checkouts and prompts appropriate for that service.
 
 The timeout is 120 seconds. On POSIX the bridge stops the launcher's process
-group on timeout or panel process exit. Windows uses `taskkill /T` to stop
-the provider tree. The bridge
-does not stream partial answers or execute editor actions.
+group on timeout, cancellation or panel process exit. Windows uses `taskkill /T` to stop
+the provider tree. The bridge never executes editor actions.
 
 ## Pin recent gameplay
 

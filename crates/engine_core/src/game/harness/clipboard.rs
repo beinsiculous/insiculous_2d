@@ -29,6 +29,7 @@ pub(super) fn shortcut(
         Key::Character(letter) if letter.eq_ignore_ascii_case("a") => {
             Some(PhysicalKey::Code(KeyCode::KeyA))
         }
+        Key::Character(symbol) if symbol == "." => Some(PhysicalKey::Code(KeyCode::Period)),
         Key::Character(symbol) if symbol == "-" => Some(PhysicalKey::Code(KeyCode::Minus)),
         Key::Character(symbol) if symbol == "=" => Some(PhysicalKey::Code(KeyCode::Equal)),
         Key::Character(symbol) if symbol == "0" => Some(PhysicalKey::Code(KeyCode::Digit0)),
@@ -39,6 +40,7 @@ pub(super) fn shortcut(
                     KeyCode::KeyC
                         | KeyCode::KeyV
                         | KeyCode::KeyA
+                        | KeyCode::Period
                         | KeyCode::Minus
                         | KeyCode::Equal
                         | KeyCode::Digit0
@@ -96,13 +98,8 @@ impl Clipboard {
     }
 }
 
-// The full question disambiguates headings embedded in either side of a turn.
 fn latest_reply(chat: &Chat) -> Option<&str> {
-    chat.transcript
-        .back()?
-        .strip_prefix("You\n")?
-        .strip_prefix(chat.questions.back()?.as_str())?
-        .strip_prefix("\n\nAssistant\n")
+    super::bridge::reply_text(chat.questions.back()?, chat.transcript.back()?)
 }
 
 impl Harness {

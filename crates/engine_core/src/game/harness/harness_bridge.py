@@ -3,7 +3,7 @@
 
 from collections import deque
 import binascii
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 import json
 import os
 import queue
@@ -53,7 +53,95 @@ def stop_provider(process):
             process.kill()
 
 
-def ask_codex(prompt, image=None, *, disconnected=None, claude=False):
+def provider_events(pipe, events, stopped):
+    """Bound the backlog and release a blocked producer when the consumer exits."""
+    def enqueue(line):
+        while not stopped.is_set():
+            try:
+                events.put(line, timeout=0.1)
+                return True
+            except queue.Full:
+                continue
+        return False
+
+    with pipe:
+        try:
+            for line in frames(pipe):
+                if not enqueue(line):
+                    break
+        finally:
+            enqueue(b"")
+
+
+def read_stream(process, claude, emit, check):
+    events = queue.Queue(maxsize=2)
+    stopped = threading.Event()
+    pipe = os.fdopen(os.dup(process.stdout.fileno()), "rb")
+    threading.Thread(target=provider_events, args=(pipe, events, stopped), daemon=True).start()
+    try:
+        return consume_stream(events, claude, emit, check)
+    finally:
+        stopped.set()
+
+
+def display_text(text):
+    """JSON escapes may contain lone surrogate code points that cannot cross UTF-8 pipes."""
+    return text.encode(errors="replace").decode()
+
+
+def consume_stream(events, claude, emit, check):
+    """Only surface main assistant text. Final output remains authoritative."""
+    oversized = False
+    remaining = MAX_REPLY_BYTES
+    result = None
+    while True:
+        check()
+        try:
+            line = events.get(timeout=0.1)
+        except queue.Empty:
+            continue
+        if line == b"":
+            if claude and result is None and oversized:
+                raise ProviderError("reply_too_large")
+            return result
+        if line is None:
+            oversized = True
+            continue
+        try:
+            record = json.loads(line.decode())
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(record, dict) or record.get("parent_tool_use_id") is not None:
+            continue
+        kind = record.get("type")
+        if claude:
+            if kind == "result":
+                if record.get("subtype") != "success" or record.get("is_error") is not False:
+                    raise ProviderError("claude_failed")
+                result = record.get("result")
+                continue
+            event = record.get("event")
+            if kind != "stream_event" or not isinstance(event, dict) or event.get("type") != "content_block_delta":
+                continue
+            delta = event.get("delta")
+            if not isinstance(delta, dict) or delta.get("type") != "text_delta":
+                continue
+            text = delta.get("text")
+        else:
+            item = record.get("item")
+            if kind != "item.completed" or not isinstance(item, dict) or item.get("type") != "agent_message":
+                continue
+            text = item.get("text")
+            if isinstance(text, str) and remaining < MAX_REPLY_BYTES:
+                text = "\n\n" + text
+        if isinstance(text, str) and text:
+            text = display_text(text)
+            remaining -= len(text.encode())
+            if remaining >= 0:
+                emit(text)
+
+
+def ask_codex(prompt, image=None, *, disconnected=None, claude=False, emit=None):
     """Run a fresh read-only turn in the launch directory, returning only its final text."""
     with tempfile.TemporaryDirectory(prefix="harness-") as directory:
         result = Path(directory) / "answer"
@@ -84,26 +172,46 @@ def ask_codex(prompt, image=None, *, disconnected=None, claude=False):
             screenshot = Path(directory) / "frame.png"
             screenshot.write_bytes(image)
             command[-1:] = ["--image", str(screenshot), "-"]
+        if emit:
+            if claude:
+                command[-1:] = ["stream-json", "--verbose", "--include-partial-messages"]
+            else:
+                command.insert(2, "--json")
         # A file keeps a stalled launcher from blocking the writer on a full stdin pipe.
-        with tempfile.TemporaryFile() as question, (result.open("wb") if claude else nullcontext()) as output:
+        with tempfile.TemporaryFile() as question, (result.open("wb") if claude and not emit else nullcontext()) as output:
             question.write(prompt.encode())
             question.seek(0)
             with subprocess.Popen(
-                command, stdin=question, stdout=output if claude else subprocess.DEVNULL, **options,
+                command, stdin=question, stdout=subprocess.PIPE if emit else output if claude else subprocess.DEVNULL, **options,
                 stderr=subprocess.DEVNULL, start_new_session=os.name == "posix",
             ) as process:
                 deadline = time.monotonic() + TIMEOUT_SECONDS
-                while process.poll() is None:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0 or interrupted or (disconnected and disconnected.is_set()):
-                        stop_provider(process)
-                        raise ProviderError("timeout" if remaining <= 0 else "disconnected")
-                    try:
-                        process.wait(timeout=min(remaining, 0.2))
-                    except subprocess.TimeoutExpired:
-                        continue
+                def check():
+                    if time.monotonic() >= deadline:
+                        raise ProviderError("timeout")
+                    if interrupted or (disconnected and disconnected.is_set()):
+                        raise ProviderError("disconnected")
+
+                try:
+                    final = read_stream(process, claude, emit, check) if emit else None
+                    while process.poll() is None:
+                        check()
+                        try:
+                            process.wait(timeout=0.1)
+                        except subprocess.TimeoutExpired:
+                            continue
+                except BaseException:
+                    stop_provider(process)
+                    raise
                 if process.returncode:
                     raise ProviderError("claude_failed" if claude else "provider_failed")
+                if claude and emit:
+                    if not isinstance(final, str):
+                        raise ProviderError("claude_failed")
+                    final = display_text(final)
+                    if len(final.encode()) > MAX_REPLY_BYTES:
+                        raise ProviderError("reply_too_large")
+                    return final.strip()
 
         with result.open("rb") as answer:
             data = answer.read(MAX_REPLY_BYTES + 1)
@@ -112,12 +220,15 @@ def ask_codex(prompt, image=None, *, disconnected=None, claude=False):
         return data.decode().strip()
 
 
+def request_id(request):
+    identifier = request.get("id") if isinstance(request, dict) else None
+    return identifier if type(identifier) is int and 0 <= identifier < 2**32 else None
+
+
 def respond(request, history, provider):
     """Accept only text and reset requests. Never interpret a reply as a command."""
-    if not isinstance(request, dict) or type(request.get("id")) is not int:
-        return {"id": None, "error": "invalid_request"}
-    identifier = request["id"]
-    if not 0 <= identifier < 2**32:
+    identifier = request_id(request)
+    if identifier is None:
         return {"id": None, "error": "invalid_request"}
     if set(request) == {"id", "reset"} and request["reset"] is True:
         history.clear()
@@ -168,10 +279,10 @@ def respond(request, history, provider):
     return {"id": identifier, "reply": reply}
 
 
-def frames(source):
+def frames(source, limit=MAX_FRAME_BYTES):
     """Limit each line before parsing, including discarded oversize input."""
-    while frame := source.readline(MAX_FRAME_BYTES + 1):
-        if len(frame) > MAX_FRAME_BYTES:
+    while frame := source.readline(limit + 1):
+        if len(frame) > limit:
             # Discard the entire oversized line so its tail cannot become a request.
             while frame and not frame.endswith(b"\n"):
                 frame = source.readline(MAX_FRAME_BYTES)
@@ -180,7 +291,38 @@ def frames(source):
             yield frame
 
 
-def serve(source, destination, provider=ask_codex, *, panel=False, claude=False):
+def stream_turn(request, destination, disconnected, claude):
+    """One private process per request. The app supplies only confirmed text pairs."""
+    identifier = request_id(request)
+    if identifier is None:
+        return {"id": None, "error": "invalid_request"}
+    history = request.pop("history", None)
+    if not isinstance(history, list) or len(history) > HISTORY_TURNS or any(
+        not isinstance(turn, dict) or set(turn) != {"question", "answer"} or any(
+            not isinstance(turn[key], str) or len(turn[key].encode(errors="replace")) > limit
+            for key, limit in (("question", MAX_MESSAGE_BYTES), ("answer", MAX_REPLY_BYTES))
+        ) for turn in history
+    ):
+        return {"id": identifier, "error": "invalid_history"}
+
+    def emit(text):
+        try:
+            write_frame(destination, {"id": request["id"], "delta": text})
+        except BrokenPipeError as error:
+            if disconnected is not None:
+                disconnected.set()
+            raise ProviderError("disconnected") from error
+
+    return respond(request, history, lambda *args: ask_codex(
+        *args, disconnected=disconnected, claude=claude, emit=emit))
+
+
+def write_frame(destination, response):
+    destination.write(json.dumps(response, ensure_ascii=False).encode() + b"\n")
+    destination.flush()
+
+
+def serve(source, destination, provider=ask_codex, *, panel=False, claude=False, stream=False):
     """Panel EOF cancels active work. Standalone input drains before exiting."""
     history = deque(maxlen=HISTORY_TURNS)
     disconnected = threading.Event()
@@ -189,7 +331,9 @@ def serve(source, destination, provider=ask_codex, *, panel=False, claude=False)
 
         def read_pipe():
             try:
-                for line in frames(source):
+                # JSON control characters can expand to six bytes in replayed text.
+                extra = HISTORY_TURNS * (128 + 6 * (MAX_MESSAGE_BYTES + MAX_REPLY_BYTES))
+                for line in frames(source, MAX_FRAME_BYTES + (extra if stream else 0)):
                     inbox.put(line)
             finally:
                 disconnected.set()
@@ -222,15 +366,18 @@ def serve(source, destination, provider=ask_codex, *, panel=False, claude=False)
             except (ValueError, RecursionError):
                 response = {"id": None, "error": "invalid_request"}
             else:
-                if panel:
+                if stream:
+                    response = stream_turn(request, destination, disconnected, claude)
+                elif panel:
                     response = respond(request, history, lambda *args: ask_codex(
                         *args, disconnected=disconnected, claude=claude))
                 else:
                     response = respond(request, history, provider)
         if interrupted or disconnected.is_set():
             return
-        destination.write(json.dumps(response, ensure_ascii=False).encode() + b"\n")
-        destination.flush()
+        write_frame(destination, response)
+        if stream:
+            return
 
 
 if __name__ == "__main__":
@@ -238,7 +385,9 @@ if __name__ == "__main__":
         signal.signal(signal.SIGINT, interrupt_panel)
         signal.signal(signal.SIGTERM, interrupt_panel)
         # A blocked daemon must not hold the interpreter's stdin lock on exit.
-        serve(os.fdopen(os.dup(sys.stdin.fileno()), "rb"), sys.stdout.buffer,
-              panel=True, claude="--claude" in sys.argv[1:])
+        # Keep a cancelled write out of the interpreter's stdout shutdown flush.
+        with suppress(BrokenPipeError), os.fdopen(os.dup(sys.stdout.fileno()), "wb") as output:
+            serve(os.fdopen(os.dup(sys.stdin.fileno()), "rb"), output,
+                  panel=True, stream="--stream" in sys.argv[1:], claude="--claude" in sys.argv[1:])
     else:
         serve(sys.stdin.buffer, sys.stdout.buffer)
