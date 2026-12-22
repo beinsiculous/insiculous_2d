@@ -48,6 +48,13 @@ fn wrap(ui: &UIContext, text: &str, width: f32) -> Vec<String> {
     lines
 }
 
+fn question_hint(depth: usize, count: usize) -> String {
+    let position = count - depth + 1;
+    let older = if depth < count { "Up older / " } else { "" };
+    let down = if depth == 1 { "blank" } else { "newer" };
+    format!("Question {position} of {count}   {older}Down {down} / Enter send")
+}
+
 impl Harness {
     pub(in crate::game) fn draw(&mut self, ui: &mut UIContext) {
         if self.chat.poll() {
@@ -181,6 +188,7 @@ impl Harness {
             }
         }
         self.preview.visible = can_send;
+        let hint;
         let status = if self.tools.active {
             self.tools.status()
         } else if self.tools.reviewing() && self.sessions.menu.is_none() {
@@ -193,16 +201,15 @@ impl Harness {
             "Enlarge window to review before sending"
         } else if self.chat.pending {
             "Waiting for reply..."
+        } else if let Some(error) = self.chat.error {
+            error
+        } else if self.chat.recall_depth > 0 {
+            hint = question_hint(self.chat.recall_depth, self.chat.questions.len());
+            &hint
+        } else if self.draft.text.is_empty() && !self.chat.questions.is_empty() {
+            "Up to edit last question"
         } else {
-            self.chat.error.unwrap_or(
-                if self.chat.recall_depth > 0 {
-                    "Up older / Down newer / Enter send"
-                } else if self.draft.text.is_empty() && !self.chat.questions.is_empty() {
-                    "Up to edit last question"
-                } else {
-                    "Enter to send or retry"
-                },
-            )
+            "Enter to send or retry"
         };
         ui.label_styled(status, Vec2::new(x, field.y - 14.0), ink, 15.0);
         if self.sessions.menu.is_some() || (self.tools.active && self.tools.reviewing()) {
@@ -247,4 +254,12 @@ impl Harness {
         ui.pop_clip_rect();
         ui.end_overlay();
     }
+}
+
+#[test]
+fn history_hints_show_only_available_moves_and_warn_before_returning_to_blank() {
+    assert_eq!(question_hint(1, 1), "Question 1 of 1   Down blank / Enter send");
+    assert_eq!(question_hint(1, 4), "Question 4 of 4   Up older / Down blank / Enter send");
+    assert_eq!(question_hint(2, 4), "Question 3 of 4   Up older / Down newer / Enter send");
+    assert_eq!(question_hint(4, 4), "Question 1 of 4   Down newer / Enter send");
 }
