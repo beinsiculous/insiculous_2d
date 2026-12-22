@@ -117,6 +117,7 @@ impl Harness {
         if !self.chat.claude {
             menu.push_str("\n\nF2   Preview latest exchange for Claude");
         }
+        self.leave_reader();
         self.sessions.menu = Some(menu);
         self.chat.error = None;
     }

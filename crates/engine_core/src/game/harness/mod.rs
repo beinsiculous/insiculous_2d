@@ -5,6 +5,7 @@ mod bridge;
 mod clipboard;
 mod composer;
 mod panel;
+mod replies;
 mod scene;
 mod sessions;
 
@@ -117,13 +118,30 @@ impl Harness {
             WindowEvent::MouseWheel { delta, .. } if self.open => {
                 if self.showing_transcript() {
                     let lines = self.layout.wheel_lines(delta);
-                    self.scroll = self.scroll.saturating_add_signed(lines);
+                    self.scroll_by(lines);
                 }
                 return true;
             }
             _ => {}
         }
         false
+    }
+
+    fn leave_reader(&mut self) {
+        if self.chat.reading.take().is_some() {
+            self.layout = panel::Layout::default();
+            self.scroll = 0;
+        }
+    }
+
+    // The transcript follows the bottom. A focused answer starts at its first row.
+    fn scroll_by(&mut self, lines_up: isize) {
+        let change = if self.chat.reading.is_some() {
+            lines_up.saturating_neg()
+        } else {
+            lines_up
+        };
+        self.scroll = self.scroll.saturating_add_signed(change);
     }
 
     fn showing_transcript(&self) -> bool {
@@ -179,6 +197,13 @@ impl Harness {
         }
         if self.modifiers == clipboard::COMMAND && !self.tools.active {
             match key {
+                PhysicalKey::Code(direction @ (PageUp | PageDown)) => {
+                    if !repeat && !self.preview.busy() && self.chat.browse(direction == PageUp) {
+                        self.layout = panel::Layout::default();
+                        self.scroll = 0;
+                    }
+                    return;
+                }
                 PhysicalKey::Code(Period) => {
                     if self.chat.pending && !repeat {
                         self.chat.cancel();
@@ -235,6 +260,7 @@ impl Harness {
                 self.composer.forget_pointer();
                 self.open = !self.open;
                 if !self.open {
+                    self.leave_reader();
                     if self.chat.error == Some(REMOVE_PREVIEW) {
                         self.chat.error = None;
                     }
@@ -242,8 +268,8 @@ impl Harness {
                     self.preview.cancel();
                 }
             }
-            PhysicalKey::Code(PageUp) => self.scroll = self.scroll.saturating_add(4),
-            PhysicalKey::Code(PageDown) => self.scroll = self.scroll.saturating_sub(4),
+            PhysicalKey::Code(PageUp) => self.scroll_by(4),
+            PhysicalKey::Code(PageDown) => self.scroll_by(-4),
             _ if self.chat.pending => {}
             PhysicalKey::Code(Enter | NumpadEnter | F9) if self.preview.busy() => {}
             PhysicalKey::Code(F7 | F10) if self.chat.claude => {
@@ -266,6 +292,7 @@ impl Harness {
                     self.chat.draft.clone_from(&self.draft.text);
                     self.scroll = 0;
                     self.preview.visible = false;
+                    self.leave_reader();
                     self.chat.send(false);
                 }
             }
@@ -336,6 +363,62 @@ impl Harness {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reply_shortcuts_keep_the_draft_and_restore_the_transcript_on_close() {
+        let mut panel = Harness::default();
+        panel.press(PhysicalKey::Code(KeyCode::F8), None, false);
+        panel.draft.text.push_str("typing");
+        panel.chat.questions.push_back("why".into());
+        panel
+            .chat
+            .transcript
+            .push_back("You\nwhy\n\nAssistant\nanswer".into());
+        panel.modifiers = clipboard::COMMAND;
+        panel.press(PhysicalKey::Code(KeyCode::PageUp), None, false);
+        assert_eq!(panel.chat.reading, Some(0));
+        panel.modifiers = Default::default();
+        panel.press(PhysicalKey::Code(KeyCode::PageDown), None, false);
+        panel.press(PhysicalKey::Code(KeyCode::F4), None, false);
+        assert_eq!(panel.scroll, 4);
+        assert_eq!(panel.chat.reading, Some(0));
+        panel.press(PhysicalKey::Code(KeyCode::Escape), None, false);
+        assert_eq!(panel.chat.reading, None);
+        assert_eq!(panel.draft.text, "typing");
+        assert!(!panel.open);
+    }
+
+    #[test]
+    fn empty_enter_preserves_reading_and_the_chooser_owns_navigation_until_reset() {
+        use KeyCode::*;
+        let mut panel = Harness::default();
+        panel.bind_project("assets");
+        let press = |panel: &mut Harness, code| panel.press(PhysicalKey::Code(code), None, false);
+        press(&mut panel, F8);
+        panel.chat.questions.push_back("why".into());
+        panel
+            .chat
+            .transcript
+            .push_back("You\nwhy\n\nAssistant\nanswer".into());
+        panel.modifiers = clipboard::COMMAND;
+        press(&mut panel, PageUp);
+        panel.modifiers = Default::default();
+        press(&mut panel, PageDown);
+        press(&mut panel, Enter);
+        assert_eq!(panel.scroll, 4);
+        assert_eq!(panel.chat.reading, Some(0));
+        press(&mut panel, F5);
+        assert!(panel.sessions.menu.is_some());
+        panel.modifiers = clipboard::COMMAND;
+        press(&mut panel, PageUp);
+        assert_eq!(panel.chat.reading, None);
+        press(&mut panel, Escape);
+        press(&mut panel, PageUp);
+        assert_eq!(panel.chat.reading, Some(0));
+        press(&mut panel, F9);
+        assert_eq!(panel.chat.reading, None);
+        assert!(panel.chat.transcript.is_empty());
+    }
 
     #[test]
     fn cancellation_stays_in_chat_and_requires_a_fresh_preview() {

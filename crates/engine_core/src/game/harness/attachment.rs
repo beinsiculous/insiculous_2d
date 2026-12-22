@@ -29,6 +29,7 @@ impl Harness {
         if self.preview.busy() {
             return;
         }
+        self.leave_reader();
         self.preview.visible = false;
         self.chat.error = None;
         let remove = self.chat.attachment.take().is_some_and(|attachment| {

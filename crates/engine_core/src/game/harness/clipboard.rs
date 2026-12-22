@@ -98,8 +98,11 @@ impl Clipboard {
     }
 }
 
-fn latest_reply(chat: &Chat) -> Option<&str> {
-    super::bridge::reply_text(chat.questions.back()?, chat.transcript.back()?)
+fn copy_target(chat: &Chat) -> Option<&str> {
+    chat.answer(
+        chat.reading
+            .unwrap_or_else(|| chat.questions.len().saturating_sub(1)),
+    )
 }
 
 impl Harness {
@@ -122,8 +125,12 @@ impl Harness {
 
     pub(super) fn clipboard_key(&mut self, key: PhysicalKey, repeat: bool) -> bool {
         let shifted = self.modifiers == COMMAND | ModifiersState::SHIFT;
-        if !(self.modifiers == COMMAND || shifted)
-            || !matches!(key, PhysicalKey::Code(KeyCode::KeyC | KeyCode::KeyV))
+        let reader_copy = self.chat.reading.is_some()
+            && self.modifiers.is_empty()
+            && key == PhysicalKey::Code(KeyCode::F2);
+        if !reader_copy
+            && (!(self.modifiers == COMMAND || shifted)
+                || !matches!(key, PhysicalKey::Code(KeyCode::KeyC | KeyCode::KeyV)))
         {
             return false;
         }
@@ -133,7 +140,7 @@ impl Harness {
             } else if key == PhysicalKey::Code(KeyCode::KeyV) {
                 self.clipboard.start()
             } else {
-                self.copy(shifted)
+                self.copy(shifted || reader_copy)
             };
             self.clipboard_notice = Some(result.unwrap_or_else(|message| message));
         }
@@ -152,8 +159,8 @@ impl Harness {
             }
         } else {
             (
-                latest_reply(&self.chat).ok_or("No completed reply to copy.")?,
-                "Latest reply copied.",
+                copy_target(&self.chat).ok_or("No completed reply to copy.")?,
+                "Reply copied.",
             )
         };
         if self.clipboard.open()?.set_text(text).is_err() {
@@ -222,15 +229,15 @@ mod tests {
     #[test]
     fn only_the_latest_answer_is_copied_even_with_embedded_headings() {
         let mut panel = Harness::default();
-        assert_eq!(latest_reply(&panel.chat), None);
+        assert_eq!(copy_target(&panel.chat), None);
         panel.chat.questions.push_back("why\n\nAssistant\n?".into());
         panel
             .chat
             .transcript
             .push_back("You\nwhy\n\nAssistant\n?\n\nAssistant\n♬\n\nAssistant\nend".into());
-        assert_eq!(latest_reply(&panel.chat), Some("♬\n\nAssistant\nend"));
+        assert_eq!(copy_target(&panel.chat), Some("♬\n\nAssistant\nend"));
         panel.chat.send(true);
-        assert_eq!(latest_reply(&panel.chat), None);
+        assert_eq!(copy_target(&panel.chat), None);
     }
 
     #[test]

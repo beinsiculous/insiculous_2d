@@ -54,6 +54,7 @@ pub(super) struct Chat {
     // Keep the original text because a question can contain the transcript's delimiters.
     pub questions: std::collections::VecDeque<String>,
     pub recall_depth: usize,
+    pub reading: Option<usize>,
     pub attachment: Option<Attachment>,
     pub transcript: std::collections::VecDeque<String>,
     pub error: Option<&'static str>,
@@ -97,6 +98,7 @@ impl Chat {
             return;
         }
         self.recall_depth = 0;
+        self.reading = None;
         self.error = None;
         let question = Question {
             text: self.draft.clone(),
@@ -295,8 +297,10 @@ mod tests {
         let mut chat = Chat::default();
         for number in 1..=5 {
             chat.draft = number.to_string();
-            chat.finish(Ok("answer".into()));
+            chat.finish(Ok(format!("answer {number}")));
         }
+        assert_eq!(chat.answer(0), Some("answer 2"));
+        assert_eq!(chat.answer(3), Some("answer 5"));
         assert_eq!(chat.recall(1).as_deref(), Some("5"));
         assert_eq!(chat.recall(4).as_deref(), Some("2"));
         assert_eq!(chat.recall(5), None);

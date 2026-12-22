@@ -28,6 +28,23 @@ blank prompt after the newest question. Editing stops browsing so the arrows
 cannot overwrite your draft. Only the text returns. Check any current preview
 before pressing Enter. F9 clears recall along with the conversation.
 
+## Read one answer
+
+With chat idle and no attachment, press **Ctrl+Page Up** to read the latest
+completed reply from the top. Press again for older replies. **Ctrl+Page Down**
+moves forward and returns to the full transcript after the newest reply.
+Use **Page Up** and **Page Down** or the wheel to scroll. On macOS use Command.
+
+In this view **F2** copies just the displayed reply. It includes original code
+fences, indentation and line breaks. Visual wraps, the question and the reply
+number stay out of the clipboard. The draft remains editable. Sending, closing,
+opening sessions or attaching context leaves this view. F5 handoff still
+uses the latest completed exchange.
+
+Only completed replies receive code styling. Start a fence with at least three
+backticks or tildes and optionally a language name. Close with the same marker
+at least as many times. An unclosed block ends with that reply.
+
 ## Edit a multiline question
 
 **Shift+Enter** adds a line without sending. The field wraps to the panel width
@@ -56,7 +73,7 @@ place of Ctrl. The scene tools and session chooser have separate controls.
   The clipboard is read in the background. Wait for confirmation before sending.
   Changing the draft, switching sessions or losing focus cancels a pending paste.
 - **Ctrl+C** copies selected text or the entire draft. With an empty prompt it copies the
-  active assistant’s latest completed reply.
+  displayed reply in the reader or the latest completed reply in the transcript.
 - **Ctrl+Shift+C** copies that reply even when a draft is present. The
   draft and any attachment stay in place. The reply can quote earlier context.
 

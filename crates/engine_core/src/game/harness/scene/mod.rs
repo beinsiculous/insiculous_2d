@@ -139,6 +139,7 @@ impl Tools {
 
 impl Harness {
     fn switch_tools(&mut self) {
+        self.leave_reader();
         std::mem::swap(&mut self.chat, &mut self.tools.parked);
         std::mem::swap(&mut self.draft, &mut self.tools.draft);
         self.tools.active = !self.tools.active;

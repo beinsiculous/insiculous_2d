@@ -1,4 +1,7 @@
-use super::Harness;
+use super::{
+    replies::{blocks, Block},
+    Harness,
+};
 use glam::Vec2;
 use ui::{Rect, UIContext, UiLayer};
 
@@ -12,9 +15,61 @@ pub(super) struct Layout {
     lines: Vec<String>,
     fractional_lines: f64,
     streamed_bytes: usize,
+    font: Option<ui::FontHandle>,
+    code_lines: std::collections::HashSet<usize>,
 }
 
 impl Layout {
+    fn text(&mut self, ui: &UIContext, text: &str) {
+        self.lines
+            .extend(wrap(ui, &text.replace('\t', "    "), self.width));
+    }
+
+    fn answer(&mut self, ui: &UIContext, answer: &str) {
+        for block in blocks(answer) {
+            match block {
+                Block::Prose(text) => self.text(ui, text),
+                Block::Code { language, text } => {
+                    let start = self.lines.len();
+                    let width = (self.width - PAD).max(1.0);
+                    let heading = if language.is_empty() {
+                        "Code".to_owned()
+                    } else {
+                        format!("Code  /  {language}")
+                    };
+                    self.lines.extend(wrap(ui, &heading, width));
+                    self.lines
+                        .extend(wrap(ui, &text.replace('\t', "    "), width));
+                    self.code_lines.extend(start..self.lines.len());
+                }
+            }
+        }
+    }
+
+    fn build(&mut self, ui: &UIContext, chat: &super::Chat) {
+        if let Some(index) = chat.reading {
+            if let Some(answer) = chat.answer(index) {
+                self.answer(ui, answer);
+            }
+            return;
+        }
+        for (index, turn) in chat.transcript.iter().enumerate() {
+            if index > 0 {
+                self.lines.push(String::new());
+            }
+            if let (Some(question), Some(answer)) = (chat.questions.get(index), chat.answer(index))
+            {
+                self.text(
+                    ui,
+                    &format!("You\n{question}\n\nAssistant  /  Reply {}", index + 1),
+                );
+                self.answer(ui, answer);
+            } else {
+                self.text(ui, turn);
+            }
+        }
+    }
+
     /// Within one turn only the last visual row can change when text arrives.
     fn append_reply(&mut self, ui: &UIContext, partial: &str) -> usize {
         if self.streamed_bytes >= partial.len() {
@@ -157,31 +212,30 @@ impl Harness {
             }
         } else {
             let visible = ((field.y - 112.0) / STEP).max(0.0) as usize;
-            if self.layout.width != available {
-                let text = if self.tools.active && self.tools.reviewing() {
-                    self.tools.text().unwrap_or_default()
-                } else if let Some(menu) = &self.sessions.menu {
-                    menu.clone()
-                } else {
-                    let mut text = self
-                        .chat
-                        .transcript
-                        .iter()
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join("\n\n");
-                    if let Some(bookmarks) = self.bookmarks.as_ref().filter(|_| !self.tools.active)
-                    {
-                        if !text.is_empty() {
-                            text.push_str("\n\n");
-                        }
-                        text.push_str(bookmarks.summary());
-                    }
-                    text
+            if self.layout.width != available || self.layout.font != ui.default_font() {
+                let mut layout = Layout {
+                    width: available,
+                    font: ui.default_font(),
+                    ..Default::default()
                 };
-                self.layout.lines = wrap(ui, &text.replace('\t', "    "), available);
-                self.layout.width = available;
-                self.layout.streamed_bytes = 0;
+                if self.tools.active && self.tools.reviewing() {
+                    layout.text(ui, &self.tools.text().unwrap_or_default());
+                } else if let Some(menu) = &self.sessions.menu {
+                    layout.text(ui, menu);
+                } else {
+                    layout.build(ui, &self.chat);
+                    if let Some(bookmarks) = self
+                        .bookmarks
+                        .as_ref()
+                        .filter(|_| !self.tools.active && self.chat.reading.is_none())
+                    {
+                        if !layout.lines.is_empty() {
+                            layout.lines.push(String::new());
+                        }
+                        layout.text(ui, bookmarks.summary());
+                    }
+                }
+                self.layout = layout;
             }
             let added = self.layout.append_reply(ui, &self.chat.partial);
             if self.scroll > 0 {
@@ -202,8 +256,13 @@ impl Harness {
                         .iter()
                         .all(|line| ui.measure_text_styled(line, SIZE).x <= available);
             }
-            self.scroll = self.scroll.min(lines.len().saturating_sub(visible));
-            let end = lines.len() - self.scroll;
+            let maximum = lines.len().saturating_sub(visible);
+            self.scroll = self.scroll.min(maximum);
+            let end = if self.chat.reading.is_some() {
+                (self.scroll + visible).min(lines.len())
+            } else {
+                lines.len() - self.scroll
+            };
             let start = end.saturating_sub(visible);
             if visible > 0 && lines.len() > visible && self.showing_transcript() {
                 let range = format!(
@@ -215,7 +274,18 @@ impl Harness {
                 ui.label_styled(&range, Vec2::new(x, field.y - 35.0), ink, 14.0);
             }
             for (index, line) in lines[start..end].iter().enumerate() {
-                ui.label_styled(line, Vec2::new(x, 80.0 + index as f32 * STEP), ink, SIZE);
+                let baseline = 80.0 + index as f32 * STEP;
+                let mut left = x;
+                if self.layout.code_lines.contains(&(start + index)) {
+                    let top = baseline - SIZE;
+                    ui.rect(
+                        Rect::new(x, top, available, STEP),
+                        theme.text_input.background_focused,
+                    );
+                    ui.rect(Rect::new(x, top, 2.0, STEP), accent);
+                    left += PAD * 0.5;
+                }
+                ui.label_styled(line, Vec2::new(left, baseline), ink, SIZE);
             }
             if lines.is_empty() && self.tools.active {
                 ui.label_styled(
@@ -252,6 +322,14 @@ impl Harness {
             "Preparing preview..."
         } else if !can_send {
             "Enlarge window to review before sending"
+        } else if let Some(position) = self.chat.position() {
+            hint = format!(
+                "{position}    {}",
+                self.clipboard_notice
+                    .or(self.chat.error)
+                    .unwrap_or("F2 copy reply")
+            );
+            &hint
         } else if let Some(error) = self.chat.error {
             error
         } else if let Some(notice) = self.clipboard_notice {
@@ -260,7 +338,11 @@ impl Harness {
             hint = question_hint(self.chat.recall_depth, self.chat.questions.len());
             &hint
         } else if self.draft.text.is_empty() && !self.chat.questions.is_empty() {
-            "Up to edit last question"
+            if cfg!(target_os = "macos") {
+                "Up edit question    Cmd+PgUp read replies"
+            } else {
+                "Up edit question    Ctrl+PgUp read replies"
+            }
         } else if cfg!(target_os = "macos") {
             "Enter send    Shift+Enter newline    Cmd+V paste"
         } else {
@@ -281,6 +363,12 @@ impl Harness {
         ui.label_styled(
             if self.tools.active {
                 "F4 return    PgUp/Dn scroll    F9 reset"
+            } else if self.chat.reading.is_some() {
+                if cfg!(target_os = "macos") {
+                    "Cmd+PgUp older    Cmd+PgDn newer / all"
+                } else {
+                    "Ctrl+PgUp older    Ctrl+PgDn newer / all"
+                }
             } else if self.tools.enabled() && self.chat.claude {
                 "F4 scene tools    Text only    F9 reset"
             } else if self.tools.enabled() {
@@ -349,4 +437,22 @@ fn incremental_rows_match_full_wrapping_across_unicode_tabs_and_newlines() {
         );
         assert_eq!(layout.append_reply(&ui, &partial), 0);
     }
+}
+
+#[test]
+fn code_styling_is_limited_to_completed_answer_blocks() {
+    let ui = UIContext::new();
+    let mut layout = Layout {
+        width: 350.0,
+        ..Default::default()
+    };
+    let mut chat = super::Chat::default();
+    chat.questions.push_back("```".into());
+    chat.transcript
+        .push_back("You\n```\n\nAssistant\ntext\n```rust\n\tcode\n```\nafter".into());
+    layout.build(&ui, &chat);
+    assert_eq!(layout.lines[1], "```");
+    assert_eq!(layout.lines[6], "    code");
+    assert_eq!(layout.code_lines, [5, 6].into_iter().collect());
+    assert_eq!(layout.lines[7], "after");
 }
