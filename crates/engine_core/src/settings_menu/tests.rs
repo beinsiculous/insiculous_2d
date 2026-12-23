@@ -295,6 +295,31 @@ fn controls_capture_binds_keyboard_and_b_button_and_cancels_cleanly_on_escape() 
 }
 
 #[test]
+fn a_fixed_control_is_refused_as_a_binding_and_the_banner_says_what_it_does() {
+    let right_button = PlayerSource::Mouse(MouseButton::Right);
+    let descriptor = sample_descriptor().with_fixed_control(right_button, "test.bite", "Bite");
+    let mut harness = GameHarness::new(SettingsTestGame::new(descriptor), GameConfig::new("Fixed Control"));
+    harness.step(1.0 / 60.0, &[]);
+    tap_key(&mut harness, KeyCode::Tab);
+    tap_key(&mut harness, KeyCode::Tab);
+    for _ in 0..3 {
+        tap_key(&mut harness, KeyCode::ArrowDown);
+    }
+    let before = harness.context(|_, ctx| ctx.players.player(PlayerId::P1).expect("P1").bindings(GameAction::MoveUp).to_vec());
+
+    tap_key(&mut harness, KeyCode::Enter);
+    assert!(harness.game().menu.is_capturing());
+    harness.step(1.0 / 60.0, &[InputEvent::MouseButtonPressed(MouseButton::Right)]);
+
+    assert!(!harness.game().menu.is_capturing());
+    let banner = harness.game().menu.banner.as_ref().expect("the refusal is said");
+    assert!(banner.is_warning);
+    assert_eq!(banner.text, "RMB is fixed to Bite");
+    let after = harness.context(|_, ctx| ctx.players.player(PlayerId::P1).expect("P1").bindings(GameAction::MoveUp).to_vec());
+    assert_eq!(after, before);
+}
+
+#[test]
 fn protected_corrupt_slot_stays_read_only_until_explicit_replace() {
     let dir = std::env::temp_dir().join(format!(
         "insiculous_settings_menu_protected_{}",

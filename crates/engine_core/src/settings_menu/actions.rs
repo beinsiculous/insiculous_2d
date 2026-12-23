@@ -87,6 +87,21 @@ impl SettingsMenu {
             return;
         };
 
+        if let Some(fixed) =
+            self.descriptor.fixed_controls.iter().find(|fixed| fixed.source == captured.source)
+        {
+            self.banner = Some(BannerMessage {
+                text: format!(
+                    "{} {} {}",
+                    captured.source.display_label(),
+                    ctx.strings.tr_or("settings.controls.fixed", "is fixed to"),
+                    ctx.strings.tr_or(&fixed.label_key, &fixed.default_label)
+                ),
+                is_warning: true,
+            });
+            return;
+        }
+
         let required = self.descriptor.required_actions();
         let result = if let Some(pad_id) = captured.pad_id {
             ctx.players.assign_pad_and_rebind_for_actions(

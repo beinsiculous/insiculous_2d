@@ -54,6 +54,14 @@ impl<G: Game> GameHarness<G> {
     /// # Panics
     /// When the Controls tab lists no such action, its row does not start listening, or it refuses `key`.
     pub fn rebind_in_settings(&mut self, label: &str, key: KeyCode) {
+        self.await_a_binding_in_settings(label);
+        self.tap(key);
+        let bound = format!("{label} -> ");
+        assert!(self.drew_label(|drawn| drawn.starts_with(&bound)), "{label} took {key:?}");
+    }
+
+    /// The first half of `rebind_in_settings`: `label`'s row waits for the key or button to bind.
+    pub fn await_a_binding_in_settings(&mut self, label: &str) {
         self.tap(KeyCode::Tab);
         self.tap(KeyCode::Tab);
         let selected = format!("▶ {label}");
@@ -69,9 +77,6 @@ impl<G: Game> GameHarness<G> {
             ctx.strings.tr_or("settings.controls.capture_prompt", "Press key or button for").to_string()
         });
         assert!(self.drew_label(|drawn| drawn.starts_with(&prompt)), "{label} is waiting for a key");
-        self.tap(key);
-        let bound = format!("{label} -> ");
-        assert!(self.drew_label(|drawn| drawn.starts_with(&bound)), "{label} took {key:?}");
     }
 
     fn drew_label(&self, matches: impl Fn(&str) -> bool) -> bool {

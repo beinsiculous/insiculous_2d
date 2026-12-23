@@ -5,7 +5,7 @@
 //! and English fallbacks), whether per-game audio/visual overrides are shown,
 //! and any optional game-specific Gameplay rows.
 
-use input::{is_reserved_action, GameAction};
+use input::{is_reserved_action, GameAction, PlayerSource};
 
 /// The four top-level tabs of the shared Settings Menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -218,6 +218,15 @@ impl CustomSettingSpec {
     }
 }
 
+/// A control the game reads directly, which no action may be bound to here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixedControl {
+    pub source: PlayerSource,
+    /// Localization key of what the control does.
+    pub label_key: String,
+    pub default_label: String,
+}
+
 /// Game-provided configuration describing what the shared Settings Menu shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingsDescriptor {
@@ -230,6 +239,8 @@ pub struct SettingsDescriptor {
     pub actions: Vec<ActionLabel>,
     /// Optional game-specific persisted settings shown in the Gameplay tab.
     pub custom_settings: Vec<CustomSettingSpec>,
+    /// Controls the game reads directly, refused as a binding in the Controls tab.
+    pub fixed_controls: Vec<FixedControl>,
 }
 
 impl Default for SettingsDescriptor {
@@ -247,6 +258,7 @@ impl SettingsDescriptor {
             allow_game_overrides: true,
             actions: Vec::new(),
             custom_settings: Vec::new(),
+            fixed_controls: Vec::new(),
         }
     }
 
@@ -288,6 +300,23 @@ impl SettingsDescriptor {
     #[must_use]
     pub fn with_custom_setting(mut self, spec: CustomSettingSpec) -> Self {
         self.custom_settings.push(spec);
+        self
+    }
+
+    /// Name a control the game reads directly: binding an action to it is refused, and the
+    /// refusal says what the control does.
+    #[must_use]
+    pub fn with_fixed_control(
+        mut self,
+        source: PlayerSource,
+        label_key: impl Into<String>,
+        default_label: impl Into<String>,
+    ) -> Self {
+        self.fixed_controls.push(FixedControl {
+            source,
+            label_key: label_key.into(),
+            default_label: default_label.into(),
+        });
         self
     }
 

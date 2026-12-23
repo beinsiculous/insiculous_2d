@@ -16,7 +16,7 @@ mod rows;
 mod tests;
 
 pub use descriptor::{
-    ActionLabel, CustomSettingKind, CustomSettingOption, CustomSettingSpec, SettingsDescriptor,
+    ActionLabel, CustomSettingKind, CustomSettingOption, CustomSettingSpec, FixedControl, SettingsDescriptor,
     SettingsTab,
 };
 pub use layout::SettingsLayout;

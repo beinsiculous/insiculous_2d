@@ -149,7 +149,7 @@ pub use menu_panel::{MenuMouse, MenuPanel, MenuStyle};
 pub use title_art::{draw_title_art, title_layout, TitleArt, TitleLayout, TitleMenu};
 pub use pause::{PauseAction, PauseMenu, PauseMenuLabels};
 pub use settings_menu::{
-    ActionLabel, CustomSettingKind, CustomSettingOption, CustomSettingSpec, SettingsDescriptor,
+    ActionLabel, CustomSettingKind, CustomSettingOption, CustomSettingSpec, FixedControl, SettingsDescriptor,
     SettingsLayout, SettingsMenu, SettingsMenuUpdate, SettingsTab,
 };
 pub use input_settings_io::{load_or_create as load_input_settings, save as save_input_settings, InputSettingsError};

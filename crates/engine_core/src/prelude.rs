@@ -37,7 +37,7 @@ pub use crate::{
     title_art::{draw_title_art, title_layout, TitleArt, TitleLayout, TitleMenu},
     pause::{PauseAction, PauseMenu, PauseMenuLabels},
     settings_menu::{
-        ActionLabel, CustomSettingKind, CustomSettingOption, CustomSettingSpec, SettingsDescriptor,
+        ActionLabel, CustomSettingKind, CustomSettingOption, CustomSettingSpec, FixedControl, SettingsDescriptor,
         SettingsLayout, SettingsMenu, SettingsMenuUpdate, SettingsTab,
     },
     user_settings::{
@@ -88,7 +88,7 @@ pub use ecs::{StateMachine, EventBus, ResourceStorage};
 // Re-export input types (KeyCode/MouseButton re-exported through input crate, not directly from winit)
 pub use input::prelude::{
     remote_action_bit, AxisDirection, GameAction, GamepadAxis, GamepadButton, InputSettings,
-    KeyCode, MouseButton, PlayerId, RemotePlayerManager, RemotePlayerState,
+    KeyCode, MouseButton, PlayerId, PlayerSource, RemotePlayerManager, RemotePlayerState,
     DEFAULT_REMOTE_INPUT_TIMEOUT_SECONDS, REMOTE_ACTION_1, REMOTE_ACTION_2, REMOTE_ACTION_3,
     REMOTE_ACTION_4, REMOTE_ACTION_CANCEL, REMOTE_ACTION_KNOWN_MASK, REMOTE_ACTION_MENU,
     REMOTE_ACTION_MOVE_DOWN, REMOTE_ACTION_MOVE_LEFT, REMOTE_ACTION_MOVE_RIGHT,
