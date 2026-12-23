@@ -11,7 +11,7 @@
 #
 # How the reviewer is actually invoked lives in scripts/lib/headless-agent.sh, which this and
 # adversarial-review.sh both source — they used to spell it out separately and drifted apart.
-# The reviewer runs in the artifact's directory and may READ this whole repo (read-only; what each
+# The reviewer runs in the artifact's directory and may READ this whole repo, or the part --scope names (read-only; what each
 # CLI enforces is in lib/headless-agent.sh's header). The prompt still carries the whole artifact.
 #
 # Subjects. The artifact must live under review/<subject>/ — one directory per review
@@ -30,7 +30,7 @@ PROMPTS_DIR="$REPO_ROOT/prompts"
 
 usage() {
     cat >&2 <<EOF
-Usage: $(basename "$0") <plan|code> <artifact-path> --reviewer=claude|kimi|gemini|codex|deepseek [--out=path] [--image=path ...]
+Usage: $(basename "$0") <plan|code> <artifact-path> --reviewer=claude|kimi|gemini|codex|deepseek [--out=path] [--scope=dir] [--image=path ...]
 
   plan mode: artifact is a plan document (uses prompts/adversarial-plan-review.md)
   code mode: artifact is a diff        (uses prompts/adversarial-code-review.md)
@@ -41,18 +41,22 @@ Usage: $(basename "$0") <plan|code> <artifact-path> --reviewer=claude|kimi|gemin
   --image     a screenshot the reviewer should look at (codex only; repeatable) — the UI finding is
               about what is on the screen, so hand it the screen
   --out       output file (default: review-N.md beside the artifact, N auto-incremented)
+  --scope     the directory the reviewer may read, inside this repo (default: all of it). From the
+              working-set root, name the one nested repo the diff belongs to: the default there
+              includes every private clone
 
   The artifact must be under review/<subject>/ — see the header.
 EOF
     exit 1
 }
 
-MODE="${1:-}"; ARTIFACT="${2:-}"; REVIEWER=""; OUT=""; IMAGES=()
+MODE="${1:-}"; ARTIFACT="${2:-}"; REVIEWER=""; OUT=""; READ_SCOPE="$REPO_ROOT"; IMAGES=()
 shift 2 2>/dev/null || usage
 for arg in "$@"; do
     case "$arg" in
         --reviewer=claude|--reviewer=kimi|--reviewer=gemini|--reviewer=codex|--reviewer=deepseek) REVIEWER="${arg#--reviewer=}" ;;
         --out=*) OUT="${arg#--out=}" ;;
+        --scope=*) READ_SCOPE="${arg#--scope=}" ;;
         --image=*) IMAGES+=("${arg#--image=}") ;;
         *) echo "error: unknown argument '$arg'" >&2; usage ;;
     esac
@@ -61,6 +65,15 @@ done
 [[ "$MODE" == "plan" || "$MODE" == "code" ]] || usage
 [[ -n "$REVIEWER" ]] || usage
 [[ -f "$ARTIFACT" ]] || { echo "error: artifact not found: $ARTIFACT" >&2; exit 1; }
+[[ -d "$READ_SCOPE" ]] || { echo "error: --scope is not a directory: $READ_SCOPE" >&2; exit 1; }
+READ_SCOPE="$(realpath -- "$READ_SCOPE")"
+case "$READ_SCOPE/" in
+    "$(realpath -- "$REPO_ROOT")"/*) ;;
+    *) echo "error: --scope must be inside $REPO_ROOT (got $READ_SCOPE)" >&2; exit 1 ;;
+esac
+if [[ "$REVIEWER" == "claude" && "$READ_SCOPE" != "$(realpath -- "$REPO_ROOT")" ]]; then
+    echo "error: --scope cannot narrow --reviewer=claude, which runs unscoped in the caller's directory" >&2; exit 1
+fi
 for image in "${IMAGES[@]}"; do
     [[ -f "$image" ]] || { echo "error: image not found: $image" >&2; exit 1; }
 done
@@ -84,15 +97,15 @@ case "$SUBJECT_DIR" in
     *) echo "error: artifacts live in review/<subject>/ (got $ARTIFACT); mkdir review/<subject> and put it there" >&2; exit 1 ;;
 esac
 
-# Sweep what a killed run left behind — prompt temp files, kimi's handover, agy's raw output, codex's output and log —
-# but only when the owning process is dead AND the file is over an hour old: two reviewers may
-# share a subject directory at once, and a PID can be reused by something long-lived.
-for leftover in "$SUBJECT_DIR"/.request-prompt.* "$SUBJECT_DIR"/.headless-prompt.* "$SUBJECT_DIR"/.agy-output.* "$SUBJECT_DIR"/.codex-output.* "$SUBJECT_DIR"/.codex-log.* "$SUBJECT_DIR"/.driver-prompt.*; do
+# Sweep what a killed run left behind — prompt temp files, kimi's handover, agy's raw output,
+# codex's output and log — by age alone. The PID in a name says nothing here: sandboxes sharing
+# this directory number their processes separately, so a live PID may be a stranger's and a dead one
+# may belong to a review still running next door. A day is longer than any review runs, and a longer
+# timeout set for this one stretches it.
+stale_minutes="$(headless_stale_minutes)"
+for leftover in "$SUBJECT_DIR"/.request-prompt.* "$SUBJECT_DIR"/.headless-prompt.* "$SUBJECT_DIR"/.agy-output.* "$SUBJECT_DIR"/.agy-gate.* "$SUBJECT_DIR"/.codex-output.* "$SUBJECT_DIR"/.codex-log.* "$SUBJECT_DIR"/.driver-prompt.*; do
     [[ -e "$leftover" ]] || continue
-    owner="${leftover##*/.}"; owner="${owner#*.}"; owner="${owner%%.*}"
-    if [[ "$owner" =~ ^[0-9]+$ ]] && ! kill -0 "$owner" 2>/dev/null && [[ -n "$(find "$leftover" -mmin +60 2>/dev/null)" ]]; then
-        rm -f "$leftover"
-    fi
+    if [[ -n "$(find "$leftover" -mmin "+$stale_minutes" 2>/dev/null)" ]]; then rm -rf "$leftover"; fi
 done
 
 if [[ "$MODE" == "plan" ]]; then
@@ -108,15 +121,23 @@ fi
 # second overwrote the first, leaving one of them adjudicating a review of someone else's diff.
 # noclobber makes the create-or-fail atomic.
 if [[ -z "$OUT" ]]; then
-    n=1
+    # One past the highest number any record of this subject carries, not the lowest free one: pruned
+    # reviews leave their rebuttals and dispatch stamps behind, and a number is never used twice.
+    n=0
+    for record in "$SUBJECT_DIR"/review-* "$SUBJECT_DIR"/rebuttal-* "$SUBJECT_DIR"/dispatch-*; do
+        if [[ "${record##*/}" =~ ^(review|rebuttal|dispatch)-([0-9]{1,3})([.-]|$) ]] && (( 10#${BASH_REMATCH[2]} > n )); then
+            n=$((10#${BASH_REMATCH[2]}))
+        fi
+    done
+    n=$((n+1))
     while true; do
         candidate="$SUBJECT_DIR/review-$n.md"
-        if (set -o noclobber; : > "$candidate") 2>/dev/null; then OUT="$candidate"; break; fi
-        n=$((n+1))
         if [[ "$n" -gt 999 ]]; then
-            echo "error: $SUBJECT_DIR already holds 999 reviews; this subject is surely settled" >&2
+            echo "error: $SUBJECT_DIR already holds review 999; this subject is surely settled" >&2
             exit 1
         fi
+        if (set -o noclobber; : > "$candidate") 2>/dev/null; then OUT="$candidate"; break; fi
+        n=$((n+1))
     done
 else
     # An explicit --out gets the same claim, and must stay inside the subject: a reused name would
@@ -139,6 +160,9 @@ PROMPT_TMP="$(mktemp "$SUBJECT_DIR/.request-prompt.$$.XXXXXXXXXX")"
 trap 'rm -f "$PROMPT_TMP"' EXIT
 {
     cat "$PROMPT_FILE"
+    if [[ "$READ_SCOPE" != "$(realpath -- "$REPO_ROOT")" ]]; then
+        printf '\n=== READ SCOPE ===\nYou may read files under %s and nowhere else. The directories beside and above it hold private\nwork that is not part of this review: do not open, list or search them, by any path.\n' "$READ_SCOPE"
+    fi
     printf '\n=== %s UNDER REVIEW ===\n' "$LABEL"
     cat "$ARTIFACT"
 } > "$PROMPT_TMP"
@@ -151,7 +175,7 @@ trap 'rm -f "$PROMPT_TMP"' EXIT
 # had succeeded while writing none. Fail-open at the process level, at the one point that exists
 # to make failure visible. The status is captured in the else branch, where it is the real one.
 HEADLESS_IMAGES=("${IMAGES[@]}")
-if run_headless_agent "$REVIEWER" "$PROMPT_TMP" "$SUBJECT_DIR" "$REPO_ROOT" > "$OUT"; then
+if run_headless_agent "$REVIEWER" "$PROMPT_TMP" "$SUBJECT_DIR" "$READ_SCOPE" > "$OUT"; then
     # Exit 0 with nothing to say is not a review either: a CLI that printed a blank line and
     # exited clean would otherwise be reported as a settled, finding-free review, and the empty
     # file would burn its N for good (gemini's code review, round 5, F1).
