@@ -45,7 +45,7 @@ impl Outfit {
         }
     }
 
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         valid_key(&self.base) && self.accessory.as_deref().is_none_or(valid_key)
     }
 }
@@ -154,7 +154,7 @@ impl Document {
 }
 
 /// An editable local roster. Dropping the draft cancels all edits.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Players {
     pub(super) document: Document,
     guest_looks: [Option<Outfit>; 2],

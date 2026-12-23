@@ -165,15 +165,12 @@ pub struct WakeUp;
 /// - `AudioManager`: Sound playback
 /// - `GameLoopManager`: Frame timing and delta calculation
 pub(crate) struct GameRunner<G: Game> {
-    /// The user's game implementation
+    #[cfg(feature = "player-menu")]
+    player_access: crate::players_menu::access::Access,
     game: G,
-    /// Game configuration (title, size, etc.)
     config: GameConfig,
-    /// Window management
     window_manager: WindowManager,
-    /// Rendering management
     render_manager: RenderManager,
-    /// Asset loading and management
     asset_manager: Option<AssetManager>,
     /// Audio playback management. Falls back to a disabled (no-op) manager
     /// when no audio device is available, so the game always runs.
@@ -185,7 +182,6 @@ pub(crate) struct GameRunner<G: Game> {
     sound_emitters: crate::sound_emitters::SoundEmitters,
     #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
     harness: harness::Harness,
-    /// Input handling
     input: InputHandler,
     /// Gamepad hardware backend (gilrs); disabled no-op when unavailable.
     gamepad_backend: crate::gamepad_backend::GamepadBackend,
@@ -325,6 +321,8 @@ impl<G: Game> GameRunner<G> {
         Self {
             game,
             config,
+            #[cfg(feature = "player-menu")]
+            player_access: Default::default(),
             window_manager,
             render_manager: RenderManager::new(),
             asset_manager: None,
@@ -587,7 +585,6 @@ impl<G: Game> GameRunner<G> {
         self.capture_and_apply_post_init_settings();
     }
 
-    /// End UI frame and return draw commands
     fn update_ui_end(&mut self) -> Vec<DrawCommand> {
         #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
         self.draw_harness();
@@ -595,8 +592,9 @@ impl<G: Game> GameRunner<G> {
         self.ui.draw_list().commands().to_vec()
     }
 
-    /// Clear input state for next frame
     fn update_input_end(&mut self) {
+        #[cfg(all(feature = "player-menu", not(target_arch = "wasm32")))]
+        self.player_access.finish_frame(self.window_manager.window().map(AsRef::as_ref));
         self.input.end_frame();
     }
 

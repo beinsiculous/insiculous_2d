@@ -104,6 +104,8 @@ impl Roster {
         self.players.revision = Rc::new(());
         if changed && matches!(self.status, SaveStatus::Ready | SaveStatus::Saved) {
             self.submit(text, false);
+        } else if !changed && self.status == SaveStatus::Saved {
+            self.status = SaveStatus::Ready;
         }
         Ok(self.poll())
     }

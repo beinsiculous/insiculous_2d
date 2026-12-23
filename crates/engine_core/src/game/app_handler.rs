@@ -285,10 +285,16 @@ impl<G: Game> ApplicationHandler<WakeUp> for GameRunner<G> {
         }
 
         // Create window using window manager
-        if let Err(e) = self.window_manager.create(event_loop) {
+        let visible = !cfg!(all(feature = "player-menu", not(target_arch = "wasm32")));
+        if let Err(e) = self.window_manager.create_with_visibility(event_loop, visible) {
             log::error!("Failed to create window: {}", e);
             event_loop.exit();
             return;
+        }
+
+        #[cfg(all(feature = "player-menu", not(target_arch = "wasm32")))]
+        if let Some(window) = self.window_manager.window() {
+            self.player_access.attach(event_loop, window);
         }
 
         // Initialize renderer: native blocks (pollster at the outer edge);
@@ -332,6 +338,11 @@ impl<G: Game> ApplicationHandler<WakeUp> for GameRunner<G> {
         #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
         if self.harness.capture(&event, &self.input, &self.ui) {
             return;
+        }
+
+        #[cfg(all(feature = "player-menu", not(target_arch = "wasm32")))]
+        if let Some(window) = self.window_manager.window() {
+            self.player_access.event(window, &event);
         }
 
         // Forward to input handler

@@ -1,0 +1,115 @@
+// The canvas draws the focus ring. Browser controls expose the same rows to assistive technology.
+let dialog, heading, buttons, nameField, status;
+let commands = [];
+let syncing = false;
+const background = [];
+let canvas, focused;
+
+function keepFocus(event) {
+    if (dialog?.contains(event.target)) return;
+    // Pointer clicks on the drawn rows focus the canvas before the next game tick.
+    focused?.focus({preventScroll:true});
+}
+
+export function clear_player_input() { commands = []; }
+export function next_player_command() { return JSON.stringify(commands.shift()); }
+function enqueue(command) {
+    if (syncing) return;
+    // One browser frame can contain several edits. Only the last complete value matters.
+    if (command.Replace !== undefined && commands.at(-1)?.Replace !== undefined) commands.pop();
+    commands.push(command);
+}
+
+function create() {
+    dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.tabIndex = -1;
+    dialog.setAttribute('aria-labelledby', 'arcade-player-heading');
+    Object.assign(dialog.style, {
+        position: 'fixed', width: '1px', height: '1px', inset: '0 auto auto 0',
+        clipPath: 'inset(50%)', overflow: 'hidden',
+    });
+    heading = document.createElement('h2');
+    heading.id = 'arcade-player-heading';
+    buttons = document.createElement('div');
+    status = document.createElement('div');
+    status.setAttribute('role', 'status');
+    nameField = document.createElement('input');
+    nameField.autocomplete = 'off';
+    nameField.addEventListener('focus', () => enqueue({ Focus: 0 }));
+    nameField.setAttribute('aria-labelledby', heading.id);
+    nameField.addEventListener('input', event => {
+        if (!event.isComposing) enqueue({ Replace: nameField.value });
+    });
+    nameField.addEventListener('compositionend', () => enqueue({ Replace: nameField.value }));
+    dialog.append(heading, nameField, buttons, status);
+    canvas = document.getElementById('game-canvas');
+    if (canvas) canvas.after(dialog);
+    else document.body.append(dialog);
+    // Leave the drawing surface available to the game's pointer hit testing.
+    for (let branch = dialog; branch !== document.body; branch = branch.parentElement) {
+        for (const sibling of branch.parentElement.children) {
+            if (sibling === branch || sibling === canvas || sibling.inert) continue;
+            sibling.inert = true;
+            background.push(sibling);
+        }
+    }
+    document.addEventListener('focusin', keepFocus);
+    dialog.addEventListener('keydown', event => {
+        if (event.isComposing) return;
+        const editing = event.target === nameField;
+        let command;
+        const navigation = { w: "ArrowUp", s: "ArrowDown", a: "ArrowLeft", d: "ArrowRight" };
+        const key = editing ? event.key : navigation[event.key.toLowerCase()] ?? event.key;
+        switch (key) {
+            case 'Tab': command = { Navigate: event.shiftKey ? -1 : 1 }; break;
+            case 'Escape': command = 'Back'; break;
+            case 'Enter': if (editing) command = 'Done'; break;
+            case 'ArrowUp': command = { Navigate: -1 }; break;
+            case 'ArrowDown': command = { Navigate: 1 }; break;
+            case 'ArrowLeft': if (!editing) command = { Adjust: -1 }; break;
+            case 'ArrowRight': if (!editing) command = { Adjust: 1 }; break;
+        }
+        if (command) {
+            event.preventDefault();
+            if (!event.repeat) enqueue(command);
+        }
+    });
+}
+
+export function present_players(json) {
+    if (!dialog) create();
+    const view = JSON.parse(json);
+    syncing = true;
+    if (heading.textContent !== view.heading) heading.textContent = view.heading;
+    nameField.hidden = view.name === null;
+    if (!commands.some(command => command.Replace !== undefined) && nameField.value !== (view.name ?? '')) nameField.value = view.name ?? '';
+    if (status.textContent !== view.message) status.textContent = view.message;
+    while (buttons.children.length > view.labels.length) buttons.lastChild.remove();
+    view.labels.forEach((label, index) => {
+        let button = buttons.children[index];
+        if (!button) {
+            button = document.createElement('button');
+            button.type = 'button';
+            button.addEventListener('click', () => enqueue({ Press: index }));
+            button.addEventListener('focus', () => enqueue({ Focus: index }));
+            buttons.append(button);
+        }
+        button.hidden = index === 0 && view.name !== null;
+        if (button.textContent !== label) button.textContent = label;
+    });
+    focused = !nameField.hidden && view.focus === 0 ? nameField : buttons.children[view.focus] ?? dialog;
+    focused.focus({preventScroll:true});
+    syncing = false;
+}
+
+export function close_players() {
+    document.removeEventListener('focusin', keepFocus);
+    for (const sibling of background.splice(0)) sibling.inert = false;
+    dialog?.remove();
+    dialog = null;
+    clear_player_input();
+    canvas?.focus({preventScroll:true});
+    canvas = focused = null;
+}

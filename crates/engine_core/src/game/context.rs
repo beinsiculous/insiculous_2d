@@ -5,6 +5,8 @@ macro_rules! build_context {
         crate::contexts::GameContext {
             input: &$runner.input,
             key_auto_repeat: false,
+            #[cfg(feature = "player-menu")]
+            player_access: &mut $runner.player_access,
             players: &mut $runner.player_input,
             settings: &mut $runner.settings,
             world: &mut $runner.scene.world,

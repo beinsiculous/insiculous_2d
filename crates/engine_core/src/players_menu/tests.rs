@@ -1,0 +1,323 @@
+use super::*;
+use crate::{
+    assets::sprite_sheet::SpriteSheet, game::Game, game_config::GameConfig,
+    test_support::GameHarness,
+};
+use input::{InputEvent, REMOTE_ACTION_1, REMOTE_ACTION_MOVE_DOWN};
+
+const JAM: Choice = Choice::new("jam", "look.jam", "Jam");
+const LID: Choice = Choice::new("lid", "gear.lid", "Lid");
+const POSE: Choice = Choice::new("jump", "pose.jump", "Jump");
+struct Demo(PlayersMenu, Outcome);
+impl Game for Demo {
+    fn update(&mut self, ctx: &mut GameContext) {
+        self.1 = self.0.update(ctx);
+        self.0
+            .draw(ctx, |_, preview| assert!(preview.bounds.width > 0.));
+    }
+}
+fn start(entry: Entry) -> GameHarness<Demo> {
+    let catalog = Catalog::new(
+        vec![
+            Base {
+                choice: JAM,
+                gear: vec![LID],
+            },
+            Base {
+                choice: Choice::new("toast", "look.toast", "Toast"),
+                gear: vec![],
+            },
+        ],
+        vec![POSE],
+    )
+    .unwrap();
+    let demo = Demo(
+        PlayersMenu::new(Roster::default(), catalog),
+        Outcome::Editing,
+    );
+    let mut harness = GameHarness::new(demo, GameConfig::new("Wardrobe").with_size(480, 360));
+    harness.context(|game, ctx| assert!(game.0.open(ctx, entry)));
+    harness.step(0.016, &[]);
+    harness
+}
+fn pad(harness: &mut GameHarness<Demo>, button: GamepadButton) {
+    harness.step(0.016, &[InputEvent::GamepadButtonPressed(0, button)]);
+    harness.step(0.016, &[InputEvent::GamepadButtonReleased(0, button)]);
+}
+fn press(harness: &mut GameHarness<Demo>, row: Row) -> Outcome {
+    harness.context(|game, ctx| {
+        assert!(game.0.rows().contains(&row), "{row:?}");
+        game.0.activate(ctx, row, 1)
+    })
+}
+
+#[test]
+fn controller_creates_name_and_keyboard_cancel_discards_the_whole_draft() {
+    use GamepadButton::{DPadDown, DPadRight, A};
+    let mut harness = start(Entry::Title);
+    for button in [
+        DPadDown, DPadDown, A, DPadDown, DPadRight, DPadDown, A, DPadDown, DPadDown, A,
+    ] {
+        pad(&mut harness, button);
+    }
+    let menu = &harness.game().0;
+    assert_eq!(
+        menu.draft
+            .as_ref()
+            .unwrap()
+            .selected(Seat::One)
+            .unwrap()
+            .name(),
+        "B"
+    );
+    assert!(menu.players().profiles().is_empty());
+    harness.step(0.016, &[InputEvent::KeyPressed(KeyCode::Escape)]);
+    assert_eq!(harness.game().1, Outcome::Cancelled);
+    assert!(harness.game().0.players().profiles().is_empty());
+}
+
+#[test]
+fn matching_names_swap_distinct_seats_and_delete_requires_confirmation() {
+    let mut harness = start(Entry::Title);
+    for _ in 0..2 {
+        press(&mut harness, Row::New);
+        harness.game_mut().0.append("Crème");
+        press(&mut harness, Row::Done);
+        press(&mut harness, Row::Seat);
+    }
+    press(&mut harness, Row::Profile);
+    let draft = harness.game().0.draft.as_ref().unwrap();
+    assert_eq!(draft.selected(Seat::One).unwrap().label(), "Crème (2)");
+    assert_eq!(draft.selected(Seat::Two).unwrap().label(), "Crème (1)");
+    press(&mut harness, Row::Remove);
+    press(&mut harness, Row::Cancel);
+    assert_eq!(harness.game().0.draft.as_ref().unwrap().profiles().len(), 2);
+    press(&mut harness, Row::Remove);
+    press(&mut harness, Row::Confirm);
+    assert_eq!(press(&mut harness, Row::Apply), Outcome::Editing);
+    assert_eq!(harness.game().0.status, SaveStatus::Unavailable);
+    assert_eq!(press(&mut harness, Row::Continue), Outcome::Applied);
+    assert!(harness.game().0.players().selected(Seat::One).is_none());
+    assert_eq!(harness.game().0.players().profiles().len(), 1);
+}
+
+#[test]
+fn pause_exposes_only_active_humans_and_equipment_is_compatible() {
+    let mut harness = start(Entry::Pause([false, true]));
+    let rows = harness.game().0.rows();
+    for row in [
+        Row::Seat,
+        Row::New,
+        Row::Profile,
+        Row::Remove,
+        Row::Rename,
+        Row::Reload,
+    ] {
+        assert!(!rows.contains(&row));
+    }
+    press(&mut harness, Row::Gear);
+    press(&mut harness, Row::Base);
+    let menu = &harness.game().0;
+    assert_eq!(
+        *menu.catalog.look(menu.draft.as_ref().unwrap(), Seat::Two),
+        Outfit::new("toast", None)
+    );
+    press(&mut harness, Row::Base);
+    press(&mut harness, Row::Gear);
+    press(&mut harness, Row::Apply);
+    press(&mut harness, Row::Continue);
+    assert_eq!(
+        *harness.game().0.look(Some(Seat::Two)),
+        Outfit::new("jam", Some("lid"))
+    );
+    for seat in [None, Some(Seat::One)] {
+        assert_eq!(*harness.game().0.look(seat), Outfit::new("jam", None));
+    }
+}
+
+#[test]
+fn party_room_takeover_discards_unapplied_changes() {
+    let mut harness = start(Entry::Title);
+    press(&mut harness, Row::Gear);
+    harness.step(
+        0.016,
+        &[InputEvent::RemotePlayerUpdated {
+            player: PlayerId::P1,
+            action_mask: REMOTE_ACTION_1 | REMOTE_ACTION_MOVE_DOWN,
+            move_x: 0.,
+            move_y: -1.,
+        }],
+    );
+    assert_eq!(harness.game().1, Outcome::Cancelled);
+    assert!(harness.game().0.look(Some(Seat::One)).accessory.is_none());
+    harness.context(|game, ctx| {
+        assert!(!game.0.open(ctx, Entry::Pause([true, false])));
+    });
+}
+
+#[test]
+fn no_catalog_and_no_pose_do_not_offer_a_menu() {
+    assert!(Catalog::new(vec![], vec![POSE]).is_none());
+    assert!(Catalog::new(
+        vec![Base {
+            choice: JAM,
+            gear: vec![]
+        }],
+        vec![]
+    )
+    .is_none());
+}
+
+#[test]
+fn manual_preview_wraps_one_shots_and_wear_keeps_the_displayed_region() {
+    let mut sheet = SpriteSheet::placeholder();
+    sheet.clips.push((
+        "jump".into(),
+        ecs::sprite_components::AnimationClip::new([7, 4, 5], 2.).with_looping(false),
+    ));
+    let mut preview = Preview {
+        seat: Seat::One,
+        look: &Outfit::new("jam", None),
+        pose: POSE,
+        seconds: 0.5,
+        frame_offset: 0,
+        bounds: ui::Rect::new(0., 0., 48., 48.),
+    };
+    assert_eq!(preview.cell(&sheet, "jump"), Some(4));
+    preview.frame_offset = -2;
+    assert_eq!(preview.cell(&sheet, "jump"), Some(5));
+    sheet.clips[0].1.fps = f32::NAN;
+    assert_eq!(preview.cell(&sheet, "jump"), None);
+    let mut sprite = sheet.sprite();
+    let region = sprite.tex_region;
+    sheet.texture.id = 42;
+    wear(&mut sprite, &sheet);
+    assert_eq!(sprite.texture_handle, 42);
+    assert_eq!(sprite.tex_region, region);
+}
+
+#[test]
+fn pause_request_consumes_the_opening_confirm_and_keeps_pause_selection() {
+    struct Host(crate::pause::PauseMenu, PlayersMenu);
+    impl Game for Host {
+        fn update(&mut self, ctx: &mut GameContext) {
+            if self.1.is_open() {
+                self.1.update(ctx);
+                assert!(ctx.is_modal_input_active());
+            } else {
+                self.0.update_with_settings(ctx);
+                if self.0.take_players_request() {
+                    assert!(self.1.open(ctx, Entry::Pause([true, true])));
+                    assert!(!self.0.take_players_request());
+                }
+            }
+        }
+    }
+    let menu = PlayersMenu::new(
+        Roster::default(),
+        Catalog::new(
+            vec![Base {
+                choice: JAM,
+                gear: vec![],
+            }],
+            vec![POSE],
+        )
+        .unwrap(),
+    );
+    let mut harness = GameHarness::new(
+        Host(crate::pause::PauseMenu::new().with_players(), menu),
+        GameConfig::new("Paused"),
+    );
+    for key in [
+        KeyCode::Escape,
+        KeyCode::ArrowDown,
+        KeyCode::Enter,
+        KeyCode::Escape,
+        KeyCode::Enter,
+    ] {
+        harness.step(0.016, &[InputEvent::KeyPressed(key)]);
+        harness.steps(3, 0.016);
+        harness.step(0.016, &[InputEvent::KeyReleased(key)]);
+        assert!(harness.game().0.is_active());
+        if key == KeyCode::Enter {
+            assert!(harness.game().1.is_open());
+            assert_eq!(harness.game().1.seat, Seat::One);
+        }
+    }
+}
+
+#[test]
+fn repeated_updates_after_cancel_are_inactive() {
+    let mut harness = start(Entry::Title);
+    assert_eq!(press(&mut harness, Row::Cancel), Outcome::Cancelled);
+    harness.step(0.01, &[]);
+    assert_eq!(harness.game().1, Outcome::Inactive);
+}
+
+#[test]
+fn missing_equipment_survives_a_cycle_with_one_option() {
+    let mut harness = start(Entry::Title);
+    let menu = &mut harness.game_mut().0;
+    menu.catalog.bases.truncate(1);
+    menu.catalog.bases[0].gear.clear();
+    let draft = menu.draft.as_mut().unwrap();
+    let missing = Outfit::new("apricot", Some("cloth"));
+    let id = draft.create("Jo", missing.clone()).unwrap();
+    draft.select(Seat::One, Some(id)).unwrap();
+    for row in [Row::Base, Row::Gear, Row::Apply, Row::Continue] {
+        press(&mut harness, row);
+    }
+    assert_eq!(
+        harness
+            .game()
+            .0
+            .players()
+            .selected(Seat::One)
+            .unwrap()
+            .outfit(),
+        &missing
+    );
+}
+
+#[test]
+fn invalid_and_ambiguous_outfit_keys_are_rejected_up_front() {
+    let bad = Choice::new("fruit.png", "look", "Fruit");
+    for (choice, gear) in [(bad, vec![]), (JAM, vec![bad]), (JAM, vec![LID, LID])] {
+        assert!(Catalog::new(vec![Base { choice, gear }], vec![POSE]).is_none());
+    }
+}
+
+#[test]
+fn static_preview_only_advances_on_step_or_explicit_opt_in() {
+    let mut harness = start(Entry::Title);
+    let initial = harness.game().0.seconds;
+    harness.step(0.05, &[]);
+    assert_eq!(harness.game().0.seconds, initial);
+    press(&mut harness, Row::Step);
+    assert_eq!(harness.game().0.frame_offset, 1);
+    press(&mut harness, Row::Motion);
+    harness.step(0.05, &[]);
+    assert!(harness.game().0.seconds > initial);
+}
+
+#[test]
+fn first_frame_name_input_survives_the_transition() {
+    let mut harness = start(Entry::Title);
+    press(&mut harness, Row::New);
+    harness.step(0.016, &[InputEvent::KeyPressed(KeyCode::ArrowDown)]);
+    assert_eq!(harness.game().0.focus, 1);
+}
+
+#[test]
+fn legacy_pause_still_uses_four_fixed_actions() {
+    let mut pause = crate::pause::PauseMenu::new().with_players();
+    let mut input = input::InputHandler::new();
+    let bindings = input::InputSettings::default_two_player();
+    let mut action = crate::pause::PauseAction::Idle;
+    for key in [KeyCode::Escape, KeyCode::ArrowDown, KeyCode::Enter] {
+        crate::test_support::frame(&mut input, &[InputEvent::KeyPressed(key)]);
+        action = pause.update(&bindings, &input, glam::Vec2::new(800., 600.));
+    }
+    assert_eq!(action, crate::pause::PauseAction::Restart);
+    assert!(!pause.take_players_request());
+}

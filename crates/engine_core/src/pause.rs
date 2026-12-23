@@ -28,6 +28,10 @@
 //! // ctx.time_scale = pause.time_scale();   // freezes engine particles
 //! if pause.is_active() { /* skip gameplay; draw the overlay in the UI pass */ }
 //! ```
+//!
+//! The example uses the fixed four-row API. To add Players, use the
+//! context-aware pair `update_with_settings` and `draw_with_settings`
+//! and consume `take_players_request` before resuming play.
 
 use glam::Vec2;
 use input::{GameAction, InputHandler, InputSettings};
@@ -94,6 +98,8 @@ impl Default for PauseMenuLabels<'_> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PauseItem {
+    #[cfg(feature = "player-menu")]
+    Players,
     Resume,
     Settings,
     Restart,
@@ -109,6 +115,8 @@ pub struct PauseMenu {
     selection: u8,
     items: Vec<PauseItem>,
     settings: Option<SettingsMenu>,
+    #[cfg(feature = "player-menu")]
+    players_requested: bool,
     locale_changed: bool,
 }
 
@@ -130,6 +138,8 @@ impl PauseMenu {
                 PauseItem::ExitGame,
             ],
             settings: None,
+            #[cfg(feature = "player-menu")]
+            players_requested: false,
             locale_changed: false,
         }
     }
@@ -148,8 +158,28 @@ impl PauseMenu {
                 PauseItem::ExitGame,
             ],
             settings: Some(SettingsMenu::new(descriptor)),
+            #[cfg(feature = "player-menu")]
+            players_requested: false,
             locale_changed: false,
         }
+    }
+
+    /// Enable a local Players entry for [Self::update_with_settings] and
+    /// [Self::draw_with_settings]. The four-row [Self::update] and [Self::draw]
+    /// API has no local-only modal support and ignores optional entries.
+    #[cfg(feature = "player-menu")]
+    #[must_use]
+    pub fn with_players(mut self) -> Self {
+        if !self.items.contains(&PauseItem::Players) {
+            self.items.insert(1, PauseItem::Players);
+        }
+        self
+    }
+
+    /// Consume this frame's request without changing the paused state.
+    #[cfg(feature = "player-menu")]
+    pub fn take_players_request(&mut self) -> bool {
+        std::mem::take(&mut self.players_requested)
     }
 
     /// Drop the Restart and Quit to Title rows from a settings-enabled menu, for a game with
@@ -243,6 +273,11 @@ impl PauseMenu {
                 .copied()
                 .unwrap_or(PauseItem::Resume);
             return match chosen {
+                #[cfg(feature = "player-menu")]
+                PauseItem::Players => {
+                    self.players_requested = true;
+                    PauseAction::Idle
+                }
                 PauseItem::Settings => {
                     if let Some(settings) = self.settings.as_mut() {
                         settings.open();
@@ -375,6 +410,8 @@ impl PauseMenu {
         for (index, &item) in self.items.iter().enumerate() {
             let text = match item {
                 PauseItem::Resume => labels.items[0],
+                #[cfg(feature = "player-menu")]
+                PauseItem::Players => ctx.strings.tr_or("players.title", "Players"),
                 PauseItem::Settings => &settings_label,
                 PauseItem::Restart => labels.items[1],
                 PauseItem::QuitToTitle => labels.items[2],

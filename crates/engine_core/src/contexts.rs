@@ -52,6 +52,8 @@ impl GlyphCacheKey {
 pub struct GameContext<'a> {
     /// Input handler for keyboard, mouse, and gamepad
     pub input: &'a InputHandler,
+    #[cfg(feature = "player-menu")]
+    pub(crate) player_access: &'a mut crate::players_menu::access::Access,
     pub(crate) key_auto_repeat: bool,
     /// Player-aware input bindings: the universal per-player mapping layer.
     /// Query with `ctx.players.is_active(PlayerId::P1, GameAction::Action1,
@@ -296,6 +298,8 @@ impl GameContext<'_> {
         let mut scoped = GameContext {
             input,
             key_auto_repeat: self.key_auto_repeat,
+            #[cfg(feature = "player-menu")]
+            player_access: self.player_access,
             players: self.players,
             settings: self.settings,
             world: self.world,

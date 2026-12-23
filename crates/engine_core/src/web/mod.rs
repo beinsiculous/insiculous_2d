@@ -360,6 +360,12 @@ thread_local! {
 /// pong's `web_entry.rs::ASSET_BASE`). A divergence means every runtime
 /// read misses the map and each loader reports "not in vfs".
 pub async fn preload_assets(base_url: &str) -> Result<(), WebBootError> {
+    preload_assets_with_optional(base_url, |_| false).await
+}
+
+/// Load all required assets, letting the game disable optional outfit variants on failure.
+/// The default appearance must remain required.
+pub async fn preload_assets_with_optional(base_url: &str, optional: impl Fn(&str) -> bool) -> Result<(), WebBootError> {
     set_boot_status("Loading assets…");
     let entries = fetch_path_list(&format!("{base_url}/manifest.json")).await?;
     let deferred = fetch_path_list(&format!("{base_url}/manifest.deferred.json")).await?;
@@ -370,7 +376,14 @@ pub async fn preload_assets(base_url: &str) -> Result<(), WebBootError> {
     for (index, entry) in entries.iter().enumerate() {
         set_boot_status(&format!("Loading assets… {}/{}", index + 1, total));
         let url = format!("{base_url}/{entry}");
-        let bytes = fetch_bytes(&url).await?;
+        let bytes = match fetch_bytes(&url).await {
+            Ok(bytes) => bytes,
+            Err(error) if optional(entry) => {
+                log::warn!("Optional art unavailable: {error}");
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         common::vfs::insert(url, bytes);
     }
     crate::deferred_assets::set_arriving(!deferred.is_empty());

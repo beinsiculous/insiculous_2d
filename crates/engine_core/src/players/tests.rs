@@ -284,3 +284,16 @@ fn busy_apply_leaves_the_draft_available_for_retry() {
     assert_eq!(roster.apply(&draft), Ok(SaveStatus::Unavailable));
     assert_eq!(roster.players().profiles()[0].name(), "Jo");
 }
+
+#[test]
+fn guest_only_change_cannot_repeat_a_previous_saved_notice() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("guest");
+    let mut roster = open(&path);
+    assert_eq!(add(&mut roster, "Ada"), SaveStatus::Saved);
+    let before = std::fs::read(&path).unwrap();
+    let mut draft = roster.players().clone();
+    draft.equip(Seat::Two, grape()).unwrap();
+    assert_eq!(roster.apply(&draft), Ok(SaveStatus::Ready));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
