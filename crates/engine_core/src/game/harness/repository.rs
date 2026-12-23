@@ -1,6 +1,6 @@
 //! Native-only local Git worker. Assistant messages have no entry into this protocol.
 use super::{project_files::Project, retained::directory_identity, test_runner::launcher_path};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
     path::PathBuf,
@@ -118,8 +118,11 @@ impl Scope {
             }
         };
         const LIMIT: u64 = 2 * 1024 * 1024;
-        let mut input = child.stdin.take().expect("piped");
-        let output = child.stdout.take().expect("piped");
+        let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(Err("Git worker pipes unavailable. No request sent.".into()));
+        };
         let (send, receive) = mpsc::channel();
         let pipes = std::thread::Builder::new()
             .name("git-pipes".into())
@@ -153,7 +156,7 @@ impl Scope {
                 Ok(Some(_)) => {
                     return Ok(Err(
                         "Git failed. Inspect HEAD and index before retrying.".into()
-                    ))
+                    ));
                 }
                 Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
                 Err(error) => {

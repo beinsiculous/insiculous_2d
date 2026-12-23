@@ -9,17 +9,19 @@ fn write(root: &Path, name: &str, text: &str) {
 }
 
 fn git(root: &Path, args: &[&str]) {
-    assert!(Command::new("git")
-        .current_dir(root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .env("HOME", root)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .args(["-c", "core.hooksPath=disabled"])
-        .args(args)
-        .status()
-        .unwrap()
-        .success());
+    assert!(
+        Command::new("git")
+            .current_dir(root)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["-c", "core.hooksPath=disabled"])
+            .args(args)
+            .status()
+            .unwrap()
+            .success()
+    );
 }
 
 fn worktree() -> tempfile::TempDir {

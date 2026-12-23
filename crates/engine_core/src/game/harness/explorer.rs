@@ -9,9 +9,9 @@ use super::{
 use std::{
     path::PathBuf,
     sync::{
+        Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, TryRecvError},
-        Arc,
     },
 };
 
@@ -303,7 +303,12 @@ impl Explorer {
                 .skip(self.approval_page * ROOT_CHARS)
                 .take(ROOT_CHARS)
                 .collect();
-            return format!("Project files   /   Root {}/{}\n{part}\n\n{}\n\nTrusted local projects only. Search stays local.\nExcludes hidden, linked, sensitive and generated paths.\n{notice}",self.approval_page+1,self.pages(),project.operation());
+            return format!(
+                "Project files   /   Root {}/{}\n{part}\n\n{}\n\nTrusted local projects only. Search stays local.\nExcludes hidden, linked, sensitive and generated paths.\n{notice}",
+                self.approval_page + 1,
+                self.pages(),
+                project.operation()
+            );
         }
         if self.direct {
             return format!("Project   /   {root}\nType an exact relative source path.\n{notice}");
@@ -320,7 +325,8 @@ impl Explorer {
         };
         format!(
             "Project snapshot   /   {root}\n{status}\n{} of {count} · {} entries excluded at listing",
-            if count == 0 { 0 } else { self.selected + 1 }, self.omitted
+            if count == 0 { 0 } else { self.selected + 1 },
+            self.omitted
         )
     }
 

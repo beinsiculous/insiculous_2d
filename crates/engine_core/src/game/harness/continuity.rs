@@ -23,11 +23,7 @@ impl Chat {
     }
 
     pub fn assistant(&self) -> &'static str {
-        if self.claude {
-            "Claude"
-        } else {
-            "Codex"
-        }
+        if self.claude { "Claude" } else { "Codex" }
     }
 
     pub fn can_switch(&self, other: &Chat) -> bool {
@@ -48,7 +44,14 @@ impl Chat {
         } else {
             ""
         };
-        format!("{}   ·   {} of 4 turns   ·   oldest expires\n{}\n\nF1    Switch to {} without sharing\nF2    Preview {exchange} for {}\nF3    Reuse question from {exchange}{recovery}\n\nCodex can read project files. Claude gets text.\nHistory is local until sent or manually saved.",self.assistant(),self.transcript.len(),root,other.assistant(),other.assistant())
+        format!(
+            "{}   ·   {} of 4 turns   ·   oldest expires\n{}\n\nF1    Switch to {} without sharing\nF2    Preview {exchange} for {}\nF3    Reuse question from {exchange}{recovery}\n\nCodex can read project files. Claude gets text.\nHistory is local until sent or manually saved.",
+            self.assistant(),
+            self.transcript.len(),
+            root,
+            other.assistant(),
+            other.assistant()
+        )
     }
 
     pub fn transfer(&self, other: &Chat, index: Option<usize>) -> Result<String, &'static str> {
@@ -82,7 +85,9 @@ impl Chat {
         } else {
             "Codex · project read access"
         };
-        format!("Draft for {destination}. Check for secrets.\nAnswers may quote attachments. F3 copies without sending.\n\n{message}")
+        format!(
+            "Draft for {destination}. Check for secrets.\nAnswers may quote attachments. F3 copies without sending.\n\n{message}"
+        )
     }
 
     fn turn(&self, index: Option<usize>) -> Result<usize, &'static str> {
@@ -121,7 +126,13 @@ impl Chat {
             usize::from(self.retained.is_some()) + usize::from(self.verification.is_some());
         let previous = self.recovery.as_ref().map_or(0, String::len)
             + self.next_recovery.as_ref().map_or(0, String::len);
-        format!("Reset {} for this project?\n{root}\n\nDiscard draft ({bytes} bytes) and recovery ({previous} bytes)\n{} turns, {} staged items, {results} results, {} undo entries\nForget Git selection and subject. Staging stays in Git.\nSaved checkpoints and the other chat stay intact.\n\nF6    Confirm reset    Esc    Cancel",self.assistant(),self.transcript.len(),self.items().count(),self.undo.len())
+        format!(
+            "Reset {} for this project?\n{root}\n\nDiscard draft ({bytes} bytes) and recovery ({previous} bytes)\n{} turns, {} staged items, {results} results, {} undo entries\nForget Git selection and subject. Staging stays in Git.\nSaved checkpoints and the other chat stay intact.\n\nF6    Confirm reset    Esc    Cancel",
+            self.assistant(),
+            self.transcript.len(),
+            self.items().count(),
+            self.undo.len()
+        )
     }
 
     pub fn change_project(&mut self, draft: String) {

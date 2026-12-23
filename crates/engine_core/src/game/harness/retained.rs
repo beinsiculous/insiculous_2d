@@ -294,12 +294,13 @@ mod tests {
         tests.operation.choice = 4;
         tests.choose_operation(&chat.retained, &chat.verification);
         chat.library_action(3);
-        assert!(chat
-            .library
-            .as_ref()
-            .unwrap()
-            .instructions()
-            .contains("UpperCase"));
+        assert!(
+            chat.library
+                .as_ref()
+                .unwrap()
+                .instructions()
+                .contains("UpperCase")
+        );
         chat.library_action(2);
         assert!(chat.can_clear_staged());
         chat.clear_staged_results();
@@ -388,11 +389,13 @@ mod tests {
         ] {
             finish(&mut chat, root.path(), attempt);
             let retained = chat.retained.as_ref().unwrap();
-            assert!(retained
-                .output
-                .output()
-                .text
-                .contains("Passed · partial output"));
+            assert!(
+                retained
+                    .output
+                    .output()
+                    .text
+                    .contains("Passed · partial output")
+            );
         }
         finish(&mut chat, root.path(), "Failed (exit 101)\nfailure");
         chat.preview_tests(&mut Chat::default(), Some(root.path().into()));
@@ -447,14 +450,16 @@ mod tests {
         chat.library_action(3);
         assert!(chat.retained.is_none());
         assert!(chat.library.unwrap().instructions().contains("cleared"));
-        assert!(other
-            .retained
-            .as_ref()
-            .unwrap()
-            .output
-            .output()
-            .text
-            .contains("second"));
+        assert!(
+            other
+                .retained
+                .as_ref()
+                .unwrap()
+                .output
+                .output()
+                .text
+                .contains("second")
+        );
         other.send(true);
         assert!(other.retained.is_none());
     }
@@ -500,12 +505,13 @@ mod tests {
         assert!(preview.instructions().contains("partial output"));
         assert!(!preview.instructions().contains("private"));
         chat.library_action(3);
-        assert!(chat
-            .library
-            .as_ref()
-            .unwrap()
-            .instructions()
-            .contains("private"));
+        assert!(
+            chat.library
+                .as_ref()
+                .unwrap()
+                .instructions()
+                .contains("private")
+        );
         assert!(chat.attachment.is_none());
     }
 

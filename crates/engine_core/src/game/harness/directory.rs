@@ -105,7 +105,7 @@ impl Tool {
                 } else {
                     "Preview song    F10"
                 }
-                .into()
+                .into();
             }
             Window => return "Preview window    F10".into(),
             Scene => return "Scene tools    F4".into(),

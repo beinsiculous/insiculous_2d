@@ -1,5 +1,5 @@
 //! Bind the answer in request order before grouping changes by local file.
-use super::{diff_rows, Excerpt, STALE};
+use super::{Excerpt, STALE, diff_rows};
 use std::ops::Range;
 
 const INVALID: &str = "Expected one JSON array with one string per target. Nothing changed.";

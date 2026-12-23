@@ -246,27 +246,7 @@ impl Harness {
         }
         ui.label_styled("Harness", Vec2::new(x, 34.0), ink, 22.0);
         ui.label_styled(
-            if self.chat.library.is_some() {
-                if self.chat.claude {
-                    "Claude    /    Esc back"
-                } else {
-                    "Codex    /    Esc back"
-                }
-            } else if self.tools.active {
-                "Scene tools    /    F4 return"
-            } else if self.available_tools() {
-                if available < 355. {
-                    ""
-                } else if self.chat.claude {
-                    "Claude"
-                } else {
-                    "Codex"
-                }
-            } else if self.chat.claude {
-                "Claude    /    F5 sessions    /    Esc close"
-            } else {
-                "Codex    /    F5 sessions    /    Esc close"
-            },
+            self.panel_heading(available),
             Vec2::new(x + 120.0, 33.0),
             ink,
             14.0,

@@ -1,7 +1,7 @@
 //! Bind each replacement before grouping. A confirmation writes exactly one file.
 use super::{
+    Attachment, FAILED, PAGE, Review, Undo,
     replacements::{self, Change},
-    Attachment, Review, Undo, FAILED, PAGE,
 };
 
 #[derive(Default)]

@@ -6,7 +6,7 @@ use super::{
     project_files::eligible,
     repository::{Scope, Worker},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::PathBuf, sync::mpsc::TryRecvError};
 
 #[derive(Default)]
@@ -179,27 +179,69 @@ impl Changes {
         };
         let path = self.path();
         let body = match self.view {
-            View::Start=>format!("{header}\n\nInspect branch, status and selected diffs?\nLocal Git only. Trust this repository and its configuration. Outside source scope stays untouched. No data sent to assistants."),
+            View::Start => format!(
+                "{header}\n\nInspect branch, status and selected diffs?\nLocal Git only. Trust this repository and its configuration. Outside source scope stays untouched. No data sent to assistants."
+            ),
             View::List => {
-                let mut text = format!("{header}\nBranch {branch}  {short} · {files} staged by F8\nSource index / worktree · {} changes · {} hidden",self.entries.len(),self.omitted);
-                for (index, (status, path)) in self.entries.iter().enumerate().skip(self.index.saturating_sub(2)).take(5) {
-                    let marker=if index==self.index{">"}else{" "};
-                    let owned=if selection.owned.contains_key(path){" [F8]"}else{""};
-                    text.push_str(&format!("\n{marker} {status}  {}{owned}",path.escape_default()));
+                let mut text = format!(
+                    "{header}\nBranch {branch}  {short} · {files} staged by F8\nSource index / worktree · {} changes · {} hidden",
+                    self.entries.len(),
+                    self.omitted
+                );
+                for (index, (status, path)) in self
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .skip(self.index.saturating_sub(2))
+                    .take(5)
+                {
+                    let marker = if index == self.index { ">" } else { " " };
+                    let owned = if selection.owned.contains_key(path) {
+                        " [F8]"
+                    } else {
+                        ""
+                    };
+                    text.push_str(&format!(
+                        "\n{marker} {status}  {}{owned}",
+                        path.escape_default()
+                    ));
                 }
                 text
             }
-            View::Patch|View::Commit=>{
-                let title=if self.view==View::Patch{path.escape_default().to_string()}else{format!("Local commit · {count} · {branch} {short}\n{}",selection.subject.escape_default())};
-                format!("{title}\nPage {} of {} · escaped text\n{}",self.page+1,self.pages.len(),self.pages[self.page].1)
+            View::Patch | View::Commit => {
+                let title = if self.view == View::Patch {
+                    path.escape_default().to_string()
+                } else {
+                    format!(
+                        "Local commit · {count} · {branch} {short}\n{}",
+                        selection.subject.escape_default()
+                    )
+                };
+                format!(
+                    "{title}\nPage {} of {} · escaped text\n{}",
+                    self.page + 1,
+                    self.pages.len(),
+                    self.pages[self.page].1
+                )
             }
-            View::Stage|View::Unstage=>{
-                let operation=if self.view==View::Stage{"Stage entire reviewed file"}else{"Unstage reviewed F8 file"};
-                format!("{operation}?\n{header}\n{branch} {short}\n{}\nChanges the index only.",path.escape_default())
+            View::Stage | View::Unstage => {
+                let operation = if self.view == View::Stage {
+                    "Stage entire reviewed file"
+                } else {
+                    "Unstage reviewed F8 file"
+                };
+                format!(
+                    "{operation}?\n{header}\n{branch} {short}\n{}\nChanges the index only.",
+                    path.escape_default()
+                )
             }
-            View::Release=>format!("Forget all {count} selected by F8?\n{header}\n{branch} {short}\nFiles and Git staging stay intact. F8 cannot unstage them afterward."),
-            View::Subject=>format!("Commit {count} staged by this F8 chat.\nOther staged changes stay out.\n{header}\n{branch} {short}\nEnter a single-line subject (1–120 bytes)."),
-            View::Done=>String::new(),
+            View::Release => format!(
+                "Forget all {count} selected by F8?\n{header}\n{branch} {short}\nFiles and Git staging stay intact. F8 cannot unstage them afterward."
+            ),
+            View::Subject => format!(
+                "Commit {count} staged by this F8 chat.\nOther staged changes stay out.\n{header}\n{branch} {short}\nEnter a single-line subject (1–120 bytes)."
+            ),
+            View::Done => String::new(),
         };
         format!("{body}\n{}", self.notice)
     }

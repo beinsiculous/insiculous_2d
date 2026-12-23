@@ -289,12 +289,13 @@ fn context_needs_each_current_preview_and_freezes_while_pending() {
     assert_eq!(chat.draft, "keep");
     assert!(!chat.approved());
     chat.manifest(4);
-    assert!(chat
-        .library
-        .as_ref()
-        .unwrap()
-        .instructions()
-        .contains("4/8192"));
+    assert!(
+        chat.library
+            .as_ref()
+            .unwrap()
+            .instructions()
+            .contains("4/8192")
+    );
     chat.library_action(2);
     assert_eq!(chat.items().count(), 1);
     assert!(chat.validate_send().is_err());
@@ -402,20 +403,22 @@ fn edit_targets_keep_request_order_and_need_independent_review() {
 fn application_summary_is_checked_before_it_can_replace_anything() {
     let mut chat = Chat::default();
     for summary in [String::new(), "x".repeat(1025), "π".to_owned()] {
-        assert!(chat
-            .add_item(Attachment {
+        assert!(
+            chat.add_item(Attachment {
                 summary,
                 png_hex: None,
                 selection: None
             })
-            .is_err());
+            .is_err()
+        );
         assert!(chat.attachment.is_none());
     }
-    assert!(chat
-        .add_item(Attachment {
+    assert!(
+        chat.add_item(Attachment {
             summary: "x".repeat(1024),
             png_hex: None,
             selection: None
         })
-        .is_ok());
+        .is_ok()
+    );
 }

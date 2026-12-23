@@ -25,6 +25,30 @@ impl Navigator {
     }
 }
 impl Harness {
+    pub(super) fn panel_heading(&self, available: f32) -> &'static str {
+        if self.chat.library.is_some() {
+            if self.chat.claude {
+                "Claude    /    Esc back"
+            } else {
+                "Codex    /    Esc back"
+            }
+        } else if self.tools.active {
+            "Scene tools    /    F4 return"
+        } else if self.available_tools() {
+            if available < 355. {
+                ""
+            } else if self.chat.claude {
+                "Claude"
+            } else {
+                "Codex"
+            }
+        } else if self.chat.claude {
+            "Claude    /    F5 sessions    /    Esc close"
+        } else {
+            "Codex    /    F5 sessions    /    Esc close"
+        }
+    }
+
     pub(super) fn available_tools(&self) -> bool {
         self.open
             && !self.chat.pending
@@ -229,7 +253,9 @@ impl Harness {
             .nth(120)
             .map_or(0, |(index, _)| index)..];
         while ui.measure_text_styled(tail, 14.).x > width - 80. && !tail.is_empty() {
-            tail = &tail[tail.chars().next().unwrap().len_utf8()..];
+            let mut characters = tail.chars();
+            characters.next();
+            tail = characters.as_str();
         }
         let prefix = if tail == root { "" } else { "…" };
         ui.label_styled(

@@ -297,7 +297,10 @@ impl Chat {
         } else {
             "Codex · read-only project access"
         };
-        let mut details=format!("Next request   /   {provider}\nDraft {draft_bytes}/8192 B · History {}/4 exchanges\nReplies can quote earlier attachments.\n\nOne turn only · frozen previews discarded on close\n", self.questions.len());
+        let mut details = format!(
+            "Next request   /   {provider}\nDraft {draft_bytes}/8192 B · History {}/4 exchanges\nReplies can quote earlier attachments.\n\nOne turn only · frozen previews discarded on close\n",
+            self.questions.len()
+        );
         let active = self.attachment.as_ref().map(Attachment::kind);
         for (index, item) in self.request_items().iter().enumerate() {
             let marker = if Some(item.kind()) == active {

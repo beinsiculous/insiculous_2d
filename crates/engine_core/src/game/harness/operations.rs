@@ -164,7 +164,7 @@ impl Operation {
         };
         let command = self.args().join(" ");
         let preflight = "cargo locate-project --workspace --locked --offline";
-        let warning="Trusted code can write files and use network. Output stays local. Build artifacts may change.";
+        let warning = "Trusted code can write files and use network. Output stays local. Build artifacts may change.";
         if command.len() > 92 {
             pages.push(format!("Review arguments\n{command}"));
         }
