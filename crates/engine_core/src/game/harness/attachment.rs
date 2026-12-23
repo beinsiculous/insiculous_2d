@@ -32,6 +32,10 @@ pub(super) enum Kind {
 
 impl Harness {
     pub(super) fn toggle(&mut self, kind: Kind) {
+        if self.chat.claude {
+            self.chat.error = Some("Engine previews require Codex.");
+            return;
+        }
         if self.preview.busy() {
             return;
         }

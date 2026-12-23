@@ -1,4 +1,5 @@
 mod markup;
+pub(super) mod navigation;
 mod preview;
 mod project;
 use super::{
@@ -203,6 +204,9 @@ fn question_hint(depth: usize, count: usize) -> String {
 
 impl Harness {
     pub(in crate::game) fn draw(&mut self, ui: &mut UIContext) {
+        if self.captured.is_empty() {
+            self.navigator.barrier = false;
+        }
         self.poll_paste();
         if self.chat.poll_library() {
             self.chat.validate_tests(&mut self.sessions.other);
@@ -234,6 +238,12 @@ impl Harness {
         ui.push_clip_rect(bounds);
         ui.rect(bounds, theme.panel.background.with_alpha(1.0));
         ui.rect(Rect::new(left, 0.0, 2.0, window.y), accent);
+        self.composer.update_pointer_space(ui);
+        if self.draw_directory(ui, x, available, window.y) {
+            ui.pop_clip_rect();
+            ui.end_overlay();
+            return;
+        }
         ui.label_styled("Harness", Vec2::new(x, 34.0), ink, 22.0);
         ui.label_styled(
             if self.chat.library.is_some() {
@@ -244,6 +254,14 @@ impl Harness {
                 }
             } else if self.tools.active {
                 "Scene tools    /    F4 return"
+            } else if self.available_tools() {
+                if available < 355. {
+                    ""
+                } else if self.chat.claude {
+                    "Claude"
+                } else {
+                    "Codex"
+                }
             } else if self.chat.claude {
                 "Claude    /    F5 sessions    /    Esc close"
             } else {

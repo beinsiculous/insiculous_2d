@@ -10,6 +10,7 @@ mod composer;
 mod context;
 mod continuity;
 mod diagnostics;
+mod directory;
 mod explorer;
 mod library;
 mod library_keys;
@@ -51,6 +52,7 @@ pub(super) struct Harness {
     sessions: sessions::Sessions,
     preview: attachment::Preview,
     scroll: usize,
+    navigator: panel::navigation::Navigator,
     layout: panel::Layout,
 }
 
@@ -63,6 +65,7 @@ impl Harness {
     ) -> bool {
         match event {
             WindowEvent::Focused(false) => {
+                self.navigator = Default::default();
                 self.captured.clear();
                 self.clipboard.cancel();
                 self.clipboard_notice = None;
@@ -70,6 +73,7 @@ impl Harness {
                 self.modifiers = Default::default();
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.navigator.invalidate();
                 self.sessions.reviewed = false;
                 self.preview.visible = false;
                 self.layout.invalidate_hits()
@@ -124,7 +128,10 @@ impl Harness {
                 ..
             } if self.open => return true,
             WindowEvent::MouseWheel { delta, .. } if self.open => {
-                if self.showing_transcript() {
+                if let Some(menu) = &mut self.navigator.menu {
+                    menu.step(-self.layout.wheel_lines(delta));
+                    self.navigator.invalidate();
+                } else if self.showing_transcript() {
                     let lines = self.layout.wheel_lines(delta);
                     self.scroll_by(lines);
                 }
@@ -212,7 +219,8 @@ impl Harness {
             self.chat.error = Some("Two parked drafts. F5 then F4 to recover before typing.");
             return;
         }
-        if self.library_key(key, text, repeat)
+        if self.directory_key(key, repeat)
+            || self.library_key(key, text, repeat)
             || self.tool_key(key, repeat)
             || self.session_key(key, repeat)
         {
@@ -303,6 +311,54 @@ mod tests {
         assert_eq!(panel.chat.reading, None);
         assert_eq!(panel.draft.text, "typing");
         assert!(!panel.open);
+    }
+
+    #[test]
+    fn claude_cannot_stage_engine_previews_and_directory_close_leaves_the_reader() {
+        use KeyCode::*;
+        let mut panel = Harness::default();
+        panel.bind_project("assets");
+        panel.open = true;
+        panel.chat.claude = true;
+        panel.chat.reading = Some(0);
+        panel.modifiers = clipboard::COMMAND;
+        panel.press(PhysicalKey::Code(KeyK), None, false);
+        panel.modifiers = Default::default();
+        for index in [9, 10] {
+            let menu = panel.navigator.menu.as_mut().unwrap();
+            menu.index = index;
+            panel.navigator.ready = true;
+            panel.press(PhysicalKey::Code(Enter), None, false);
+            assert!(!panel.preview.busy() && panel.chat.attachment.is_none());
+        }
+        panel.press(PhysicalKey::Code(F8), None, false);
+        assert!(!panel.open && panel.navigator.menu.is_none() && panel.chat.reading.is_none());
+    }
+
+    #[test]
+    fn the_directory_owns_keys_and_cannot_approve_a_command() {
+        use KeyCode::*;
+        let mut panel = Harness::default();
+        panel.bind_project("assets");
+        panel.open = true;
+        panel.draft.insert_char('q');
+        panel.modifiers = clipboard::COMMAND;
+        panel.press(PhysicalKey::Code(KeyK), None, false);
+        panel.modifiers = Default::default();
+        for _ in 0..3 {
+            panel.press(PhysicalKey::Code(ArrowDown), None, false);
+        }
+        panel.press(PhysicalKey::Code(Enter), None, false);
+        panel.press(PhysicalKey::Code(F6), None, false);
+        assert!(panel.chat.library.is_none());
+        panel.navigator.ready = true;
+        panel.press(PhysicalKey::Code(Enter), None, false);
+        panel.press(PhysicalKey::Code(F6), None, false);
+        assert!(
+            matches!(&panel.chat.library,Some(library::Library::Tests(tests)) if !tests.busy())
+        );
+        assert_eq!(panel.draft.text, "q");
+        assert!(!panel.chat.pending);
     }
 
     #[test]

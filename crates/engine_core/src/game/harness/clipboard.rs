@@ -20,6 +20,9 @@ pub(super) fn shortcut(
         return Some(key);
     }
     match logical {
+        Key::Character(letter) if letter.eq_ignore_ascii_case("k") => {
+            Some(PhysicalKey::Code(KeyCode::KeyK))
+        }
         Key::Character(letter) if letter.eq_ignore_ascii_case("g") => {
             Some(PhysicalKey::Code(KeyCode::KeyG))
         }
@@ -67,6 +70,7 @@ pub(super) fn shortcut(
                         | KeyCode::KeyF
                         | KeyCode::KeyJ
                         | KeyCode::KeyL
+                        | KeyCode::KeyK
                         | KeyCode::KeyG
                         | KeyCode::KeyI
                         | KeyCode::KeyP

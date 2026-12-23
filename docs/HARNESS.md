@@ -162,6 +162,21 @@ the previous contents only if the saved file is unchanged. A successful
 restore removes that record. Reset clears them all. Records stay out of
 snapshots, handoffs and provider messages.
 
+## Finding tools in F8
+
+Choose **Open tools** or press **Ctrl+K** (**Command+K** on macOS)
+from idle chat. Check the assistant and source root. Use Up and Down
+or Home and End to select a row, then Enter to open it. With the mouse,
+select the row and choose Open. Read the explanation for an unavailable
+action. Escape returns to chat without changing the draft.
+
+The directory opens existing views. Choose Build, check and test for
+the command preview, then F2 for the list. Git inspection and working
+in a Git-backed project each require confirmation. Source undo has
+its own review. App previews stay local until explicitly shared.
+Open Sessions to switch, preview a transfer or recover a parked draft.
+Review attachments before sending. Ordinary questions use Enter.
+
 ## Local Git review
 
 Use **Ctrl+G** (Command+G on macOS) with no attachment or pending work.
