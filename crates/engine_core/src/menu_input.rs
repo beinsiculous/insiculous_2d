@@ -99,6 +99,14 @@ impl MenuInput {
         menu
     }
 
+    /// Whether this machine confirmed a title row: [`read_local`](Self::read_local)'s confirm, or a
+    /// local pad's Start, which a title screen has no pause to reserve it for. For the rows a
+    /// Party Room guest must not reach. Never inspects `remote_players()`.
+    #[must_use]
+    pub fn read_local_title_confirm(input: &InputHandler) -> bool {
+        Self::read_local(input).confirm || Self::read_local_start_pressed(input)
+    }
+
     /// Local-only horizontal step (`-1`, `0`, or `+1`) for sliders and cycle rows.
     /// Never inspects `remote_players()`.
     #[must_use]
@@ -291,6 +299,7 @@ mod tests {
         assert!(!local.up && !local.down && !local.confirm && !local.back, "Start and remote actions must not trigger read_local");
         assert_eq!(MenuInput::read_local_horizontal(&handler), 0);
         assert!(MenuInput::read_local_start_pressed(&handler));
+        assert!(MenuInput::read_local_title_confirm(&handler), "a title row still takes Start");
 
         // Local LB/RB and horizontal stick edges work cleanly.
         frame(
@@ -304,6 +313,7 @@ mod tests {
         assert_eq!(MenuInput::read_local_tab_delta(&handler), 1);
         assert_eq!(MenuInput::read_local_horizontal(&handler), 1);
         assert!(!MenuInput::read_local_start_pressed(&handler));
+        assert!(!MenuInput::read_local_title_confirm(&handler), "and never a guest");
 
         // Shift+Tab cycles backward.
         frame(

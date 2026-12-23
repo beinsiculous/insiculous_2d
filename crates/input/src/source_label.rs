@@ -48,6 +48,19 @@ impl InputSettings {
         }
         labels.join(" / ")
     }
+
+    /// The one control an on-screen prompt names for `action`, in capitals (`"SPACE"`): the
+    /// player's first keyboard key, or their first source of any kind when no key is bound.
+    /// A prompt built from it stays true after a remap.
+    #[must_use]
+    pub fn prompt_label(&self, player: PlayerId, action: GameAction) -> String {
+        let sources = self.player(player).map_or(&[][..], |bindings| bindings.bindings(action));
+        sources
+            .iter()
+            .find(|source| matches!(source, PlayerSource::Keyboard(_)))
+            .or_else(|| sources.first())
+            .map_or_else(|| "UNBOUND".to_string(), |source| source.display_label().to_uppercase())
+    }
 }
 
 fn legacy_axis_summary_label(action: GameAction) -> Option<&'static str> {
@@ -191,6 +204,19 @@ mod tests {
             PlayerSource::PadAxis(GamepadAxis::LeftTrigger, AxisDirection::Positive).display_label(),
             "LT"
         );
+    }
+
+    #[test]
+    fn a_prompt_names_the_players_key_and_follows_a_remap() {
+        let mut settings = InputSettings::default_two_player();
+        assert_eq!(settings.prompt_label(PlayerId::P1, GameAction::Action1), "SPACE");
+        assert_eq!(settings.prompt_label(PlayerId::P2, GameAction::MoveUp), "UP");
+
+        settings
+            .rebind_with_swap(PlayerId::P1, GameAction::Action1, PlayerSource::Keyboard(KeyCode::KeyI))
+            .expect("a free key binds");
+        assert_eq!(settings.prompt_label(PlayerId::P1, GameAction::Action1), "I");
+        assert_eq!(settings.prompt_label(PlayerId(9), GameAction::Action1), "UNBOUND");
     }
 
     #[test]

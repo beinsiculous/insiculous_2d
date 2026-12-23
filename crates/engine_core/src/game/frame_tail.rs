@@ -79,6 +79,7 @@ impl<G: Game> GameRunner<G> {
         self.grid_backdrops.update(
             &mut self.scene.world,
             scaled_delta,
+            self.settings.screen_shake_multiplier(),
             &mut self.lines,
             &mut self.behind_lines,
         );

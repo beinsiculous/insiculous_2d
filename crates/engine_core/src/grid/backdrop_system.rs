@@ -26,7 +26,8 @@ pub struct GridImpulses(pub Vec<GridImpulse>);
 pub struct GridBackdropReset;
 
 /// Queue an impulse for every backdrop in the world (applied on the next
-/// engine frame with positive time; dropped while time is frozen).
+/// engine frame with positive time; dropped while time is frozen), at the
+/// strength the player's screen-shake setting leaves it.
 pub fn ripple(world: &mut World, impulse: GridImpulse) {
     match world.resource_mut::<GridImpulses>() {
         Some(queue) => queue.0.push(impulse),
@@ -65,11 +66,13 @@ impl GridBackdropSystem {
     /// `over_lines` gets an over-sprites grid prepended (so the game's own
     /// lines stay on top of it), `behind_lines` gets a behind-sprites grid
     /// appended (it draws before the sprites, so there is nothing to
-    /// interleave with).
+    /// interleave with). `shake` scales every queued impulse: the player's
+    /// screen-shake multiplier, `1.0` for the ripple as authored.
     pub fn update(
         &mut self,
         world: &mut World,
         delta_time: f32,
+        shake: f32,
         over_lines: &mut Vec<LineVertex>,
         behind_lines: &mut Vec<LineVertex>,
     ) {
@@ -84,7 +87,7 @@ impl GridBackdropSystem {
         if delta_time > 0.0 {
             for entry in self.entries.values_mut() {
                 for impulse in &impulses {
-                    entry.mesh.apply_impulse(impulse);
+                    entry.mesh.apply_impulse(&impulse.scaled(shake));
                 }
             }
         }
@@ -185,9 +188,9 @@ mod tests {
         let mut system = GridBackdropSystem::default();
         let mut out = Vec::new();
         let mut behind = Vec::new();
-        system.update(&mut world, 1.0 / 60.0, &mut out, &mut behind);
+        system.update(&mut world, 1.0 / 60.0, 1.0, &mut out, &mut behind);
         kick(&mut world);
-        system.update(&mut world, 1.0 / 60.0, &mut out, &mut behind);
+        system.update(&mut world, 1.0 / 60.0, 1.0, &mut out, &mut behind);
         assert!(system.mesh(entity).unwrap().total_energy() > 0.0, "setup: the grid ripples");
         (world, entity, system, out)
     }
@@ -207,7 +210,7 @@ mod tests {
             config.stiffness = 90.0;
             config.visible = false;
         }
-        system.update(&mut world, 0.0, &mut out, &mut behind);
+        system.update(&mut world, 0.0, 1.0, &mut out, &mut behind);
         let mesh = system.mesh(entity).unwrap();
         assert_eq!(mesh.config.color, glam::Vec4::new(1.0, 0.0, 0.0, 1.0));
         assert_eq!(mesh.config.stiffness, 90.0);
@@ -217,22 +220,22 @@ mod tests {
         // A NaN tunable: built once (falls back to the preset), then left
         // alone — the energy survives the next update, proving no rebuild.
         world.get_mut::<GridBackdrop>(entity).unwrap().stiffness = f32::NAN;
-        system.update(&mut world, 1.0 / 60.0, &mut out, &mut behind);
+        system.update(&mut world, 1.0 / 60.0, 1.0, &mut out, &mut behind);
         assert!(system.mesh(entity).unwrap().total_energy() > 0.0, "still the same simulation");
         assert_eq!(system.mesh(entity).unwrap().config.stiffness, GridBackdrop::default().stiffness);
 
         // A shape change rebuilds: more columns, more nodes, at rest.
         world.get_mut::<GridBackdrop>(entity).unwrap().cols = 10;
-        system.update(&mut world, 0.0, &mut out, &mut behind);
+        system.update(&mut world, 0.0, 1.0, &mut out, &mut behind);
         assert!(system.mesh(entity).unwrap().node_count() > nodes_before, "more columns, more nodes");
         assert_eq!(system.mesh(entity).unwrap().total_energy(), 0.0);
 
         // The editor's Stop marker rebuilds every grid at rest and is consumed.
         kick(&mut world);
-        system.update(&mut world, 1.0 / 60.0, &mut out, &mut behind);
+        system.update(&mut world, 1.0 / 60.0, 1.0, &mut out, &mut behind);
         assert!(system.mesh(entity).unwrap().total_energy() > 0.0);
         request_backdrop_reset(&mut world);
-        system.update(&mut world, 0.0, &mut out, &mut behind);
+        system.update(&mut world, 0.0, 1.0, &mut out, &mut behind);
         assert_eq!(system.mesh(entity).unwrap().total_energy(), 0.0);
         assert!(!world.has_resource::<GridBackdropReset>(), "the marker is consumed");
 
@@ -240,7 +243,7 @@ mod tests {
         world.remove_component::<GridBackdrop>(&entity).ok();
         out.clear();
         behind.clear();
-        system.update(&mut world, 1.0 / 60.0, &mut out, &mut behind);
+        system.update(&mut world, 1.0 / 60.0, 1.0, &mut out, &mut behind);
         assert!(system.mesh(entity).is_none());
         assert!(out.is_empty());
         assert!(behind.is_empty());
@@ -257,7 +260,7 @@ mod tests {
         world.get_mut::<Transform2D>(entity).unwrap().position = Vec2::new(100.0, -50.0);
         let mut out = Vec::new();
         let mut behind = Vec::new();
-        system.update(&mut world, 0.0, &mut out, &mut behind);
+        system.update(&mut world, 0.0, 1.0, &mut out, &mut behind);
         let moved = system.mesh(entity).unwrap();
         assert_eq!(moved.origin, Vec2::new(100.0, -50.0));
         assert!((moved.total_energy() - energy).abs() < 1e-3, "the simulation state survives the move");
@@ -268,11 +271,11 @@ mod tests {
         // Impulses queued while frozen are drained, not banked: once the
         // ripple has been rebuilt away, a frozen kick adds no energy later.
         request_backdrop_reset(&mut world);
-        system.update(&mut world, 0.0, &mut out, &mut behind);
+        system.update(&mut world, 0.0, 1.0, &mut out, &mut behind);
         kick(&mut world);
-        system.update(&mut world, 0.0, &mut out, &mut behind);
+        system.update(&mut world, 0.0, 1.0, &mut out, &mut behind);
         assert!(!world.has_resource::<GridImpulses>(), "the queue is drained even when frozen");
-        system.update(&mut world, 1.0 / 60.0, &mut out, &mut behind);
+        system.update(&mut world, 1.0 / 60.0, 1.0, &mut out, &mut behind);
         assert!(system.mesh(entity).unwrap().total_energy() < 1e-6, "no energy was banked");
     }
 
@@ -291,7 +294,7 @@ mod tests {
         let mut system = GridBackdropSystem::default();
         let mut out = Vec::new();
         let mut behind = Vec::new();
-        system.update(&mut world, 0.0, &mut out, &mut behind);
+        system.update(&mut world, 0.0, 1.0, &mut out, &mut behind);
         assert_eq!(system.mesh(parented).unwrap().origin, Vec2::new(300.0, 40.0));
 
         // Three grids: two over-order ones in entity order ahead of the
@@ -314,7 +317,7 @@ mod tests {
         let game_line = LineVertex { position: [-1.0, -1.0], color: [1.0; 4], emissive: 0.0 };
         let mut out = vec![game_line, game_line];
         let mut behind = Vec::new();
-        system.update(&mut world, 1.0 / 60.0, &mut out, &mut behind);
+        system.update(&mut world, 1.0 / 60.0, 1.0, &mut out, &mut behind);
 
         let square_vertices = build_grid_mesh(&square, Vec2::new(1000.0, 0.0)).build_line_vertices().len();
         let hex_vertices = build_grid_mesh(&hex, Vec2::ZERO).build_line_vertices().len();
@@ -326,5 +329,22 @@ mod tests {
         assert_eq!(out[out.len() - 1].position, [-1.0, -1.0], "game lines draw last (on top)");
         assert_eq!(behind.len(), behind_vertices, "a behind-order grid goes to its own buffer");
         assert!(behind[0].position[0] < -900.0, "and it is that grid's vertices");
+    }
+
+    #[test]
+    fn the_shake_level_scales_a_ripple_and_off_leaves_the_grid_at_rest() {
+        let energy_at = |shake: f32| {
+            let mut world = World::new();
+            let entity = spawn(&mut world, small(), Vec2::ZERO);
+            let mut system = GridBackdropSystem::default();
+            let (mut out, mut behind) = (Vec::new(), Vec::new());
+            system.update(&mut world, 1.0 / 60.0, shake, &mut out, &mut behind);
+            kick(&mut world);
+            system.update(&mut world, 1.0 / 60.0, shake, &mut out, &mut behind);
+            system.mesh(entity).expect("the backdrop is simulated").total_energy()
+        };
+        let (full, reduced, off) = (energy_at(1.0), energy_at(0.5), energy_at(0.0));
+        assert!(reduced > 0.0 && reduced < full, "reduced ripples less: {reduced} of {full}");
+        assert!(off < 1e-6, "off adds no energy to a resting grid: {off}");
     }
 }

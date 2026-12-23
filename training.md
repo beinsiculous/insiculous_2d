@@ -1337,6 +1337,12 @@ carries:
 engine_core = { path = "../../insiculous_2d/crates/engine_core", features = ["test-support"] }
 ```
 
+A game's Settings menu is driven the same way: `harness.tap(key)`,
+`harness.tap_remote(player, REMOTE_ACTION_1)` for a Party Room guest,
+`harness.rebind_in_settings("Jump", key)` with the menu just opened, and
+`with_settings_saved_in(config, &directory)`, whose second harness on the same
+directory is the game restarted.
+
 Cargo turns the feature on for the test build only; `cargo build`, the wasm
 build and `--features editor` never see it. The model is
 `crates/engine_core/tests/headless_game.rs`.
