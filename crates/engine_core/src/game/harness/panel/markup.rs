@@ -101,6 +101,12 @@ impl Harness {
             self.composer.cancel();
             return false;
         }
+        if self.directory_click() {
+            return true;
+        }
+        if self.pick_project_row() {
+            return true;
+        }
         self.clipboard.cancel();
         self.clipboard_notice = None;
         if self.chat.library.is_none()

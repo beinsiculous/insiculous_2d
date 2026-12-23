@@ -1,12 +1,13 @@
-//! Mirrored in the engine and MIDI Evil. Local diagnostics never enter a conversation.
-use super::bridge::SCRIPT;
+//! Mirrored in the engine and MIDI Evil. Only selected lines can leave the test view.
+use super::{diagnostics::Diagnostics, operations::Operation, retained::Roots};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 const UNAVAILABLE: &str = "No Cargo.toml in the project or its parent.";
-const FAILED: &str = "Could not run tests. Check Cargo and Python on PATH.";
+const FAILED: &str = "Could not run operation. Check Cargo and Python on PATH.";
+#[cfg(test)]
 const COMMAND: &str = "cargo test --workspace --locked --offline --color never";
 
 // Windows canonicalization adds a verbatim prefix that command shims may reject.
@@ -27,8 +28,7 @@ pub(super) fn launcher_path(path: std::path::PathBuf) -> std::path::PathBuf {
     path
 }
 
-fn directory(project: &Path) -> Option<PathBuf> {
-    let root = project.canonicalize().ok()?;
+pub(super) fn directory(root: &Path) -> Option<PathBuf> {
     if !root.is_dir() || root.to_str()?.chars().any(char::is_control) {
         return None;
     }
@@ -43,54 +43,102 @@ fn directory(project: &Path) -> Option<PathBuf> {
 }
 
 pub(super) struct Tests {
-    project: Option<PathBuf>,
-    directory: Option<PathBuf>,
+    pub roots: Option<Box<Roots>>,
+    pub operation: Operation,
+    pub summary: Option<String>,
+    pub cleared: bool,
     worker: Option<Receiver<String>>,
     ready: Option<Receiver<ChildStdin>>,
     input: Option<ChildStdin>,
-    result: Option<String>,
+    pub result: Option<Diagnostics>,
 }
 
 impl Tests {
     pub fn preview(project: Option<PathBuf>) -> Self {
-        let directory = project.as_deref().and_then(directory);
+        let roots = project.and_then(Roots::resolve).map(Box::new);
         Self {
-            project,
-            directory,
+            roots,
+            operation: Operation::default(),
+            summary: None,
+            cleared: false,
             worker: None,
             ready: None,
             input: None,
             result: None,
         }
     }
+    pub fn previous(&self) -> bool {
+        self.result.as_ref().is_some_and(|result| result.previous)
+    }
+    pub fn current(&self) -> bool {
+        self.roots.as_deref().is_some_and(Roots::current)
+    }
     pub fn busy(&self) -> bool {
         self.worker.is_some()
     }
     pub fn confirming(&self) -> bool {
-        self.directory.is_some() && !self.busy() && self.result.is_none()
+        !self.operation.choosing && self.roots.is_some() && !self.busy() && self.result.is_none()
     }
     pub fn instructions(&self) -> String {
-        let Some(directory) = &self.directory else {
+        let Some(roots) = &self.roots else {
             return UNAVAILABLE.into();
         };
         if let Some(output) = &self.result {
-            return format!("Workspace tests · {output}");
+            return output.output().text;
         }
-        let status = if self.busy() {
-            if self.ready.is_some() || self.input.is_some() {
-                "Running… F1 cancels."
+        if self.operation.choosing {
+            return self.operation.menu();
+        }
+        if self.busy() {
+            let status = if self.ready.is_some() || self.input.is_some() {
+                "Running or waiting for Cargo lock · F1 cancel"
             } else {
                 "Cancelling…"
-            }
+            };
+            let elapsed = self
+                .operation
+                .started
+                .map_or(0, |started| started.elapsed().as_secs());
+            return format!("{}   {elapsed}s\n{status}", self.operation.args().join(" "));
+        }
+        let pages = self.operation.pages(roots);
+        let mut text = pages[self.operation.page].clone();
+        if pages.len() > 1 {
+            text.push_str(&format!(
+                "\nReview {} of {}",
+                self.operation.page + 1,
+                pages.len()
+            ));
+        }
+        if self.cleared {
+            text.push_str("\nPrevious results cleared.");
+        }
+        if let Some(summary) = &self.summary {
+            text.push_str(&format!("\n{summary}"));
+        }
+        text
+    }
+    pub fn has_next_page(&self) -> bool {
+        self.roots
+            .as_ref()
+            .is_some_and(|roots| self.operation.page + 1 < self.operation.pages(roots).len())
+    }
+    pub fn controls(&self) -> &'static [&'static str] {
+        if self.operation.choosing {
+            &["Up/Down select   Enter preview   Esc back"]
+        } else if self.has_next_page() {
+            &["F6 Next page   F2 Commands   Esc back"]
         } else {
-            "Verify Cargo root and run trusted workspace code? Build scripts and tests have your permissions, including network access. Output stays local."
-        };
-        format!(
-            "{COMMAND}\n{}\n\n{status}",
-            launcher_path(directory.clone())
-                .to_string_lossy()
-                .replace(['\r', '\n'], " ")
-        )
+            &["F6 Run    F2 Commands    Esc back"]
+        }
+    }
+    pub fn target(&mut self) -> Option<(PathBuf, super::markdown::Reference)> {
+        let roots = self.roots.as_ref()?;
+        let target = self
+            .result
+            .as_mut()?
+            .target(&roots.workspace, &roots.project)?;
+        Some((roots.project.clone(), target))
     }
     pub fn action(&mut self, number: usize) {
         if number == 1 {
@@ -101,15 +149,24 @@ impl Tests {
         if number != 6 || !self.confirming() {
             return;
         }
-        let (Some(project), Some(root)) = (self.project.clone(), self.directory.clone()) else {
+        let Some(roots) = self.roots.clone() else {
             return;
         };
+        if !self.operation.valid() {
+            return;
+        }
+        if self.has_next_page() {
+            self.operation.page += 1;
+            return;
+        }
+        self.operation.started = Some(std::time::Instant::now());
+        let request = self.operation.request(&roots);
         let (hold, ready) = mpsc::channel();
         let (sender, worker) = mpsc::channel();
         if std::thread::Builder::new()
-            .name("workspace-tests".into())
+            .name("workspace-verification".into())
             .spawn(move || {
-                if directory(&project).as_ref() != Some(&root) {
+                if !roots.current() {
                     let _ = sender.send("Project moved. Reopen tests.".to_owned());
                     return;
                 }
@@ -117,20 +174,26 @@ impl Tests {
                 static ACTIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
                 let Ok(permit) = ACTIVE.try_lock() else {
                     let _ = sender
-                        .send("Another test run is active. Reopen tests after it exits.".into());
+                        .send("Another operation is active. Try again when it finishes.".into());
                     return;
                 };
-                let output = run(&root, hold).unwrap_or_else(|_| FAILED.to_owned());
+                let output =
+                    run(&roots.workspace, hold, &request).unwrap_or_else(|_| FAILED.to_owned());
                 drop(permit);
                 let _ = sender.send(output);
             })
             .is_err()
         {
-            self.result = Some(FAILED.into());
+            self.record_output(FAILED.into());
             return;
         }
         self.worker = Some(worker);
         self.ready = Some(ready);
+    }
+    fn record_output(&mut self, output: String) {
+        let mut result = Diagnostics::new(output);
+        result.operation = self.operation.label();
+        self.result = Some(result);
     }
     pub fn poll(&mut self) -> bool {
         let Some(worker) = &self.worker else {
@@ -140,12 +203,12 @@ impl Tests {
         // frame drops the pipe without granting permission to start Cargo.
         if let Some(mut input) = self.ready.as_ref().and_then(|ready| ready.try_recv().ok()) {
             self.ready = None;
-            if input.write_all(b"1").is_ok() {
+            if self.current() && input.write_all(b"1").is_ok() {
                 self.input = Some(input);
             }
         }
         let cancelled = self.ready.is_none() && self.input.is_none();
-        self.result = Some(match worker.try_recv() {
+        self.record_output(match worker.try_recv() {
             Ok(_) if cancelled => "Cancelled".into(),
             Ok(output) => output,
             Err(TryRecvError::Empty) => return false,
@@ -158,9 +221,9 @@ impl Tests {
     }
 }
 
-fn run(root: &Path, hold: mpsc::Sender<ChildStdin>) -> std::io::Result<String> {
+fn run(root: &Path, hold: mpsc::Sender<ChildStdin>, request: &str) -> std::io::Result<String> {
     let mut child = Command::new(if cfg!(windows) { "python" } else { "python3" })
-        .args(["-I", "-c", SCRIPT, "--workspace-tests"])
+        .args(["-I", "-c", include_str!("verification.py"), request])
         .current_dir(launcher_path(root.to_owned()))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -190,12 +253,28 @@ fn run(root: &Path, hold: mpsc::Sender<ChildStdin>) -> std::io::Result<String> {
 
 #[cfg(test)]
 mod tests {
+    fn review_directory(tests: &mut Tests) {
+        while tests.has_next_page() {
+            assert!(tests.instructions().contains("Working directory"));
+            tests.action(6);
+            assert!(!tests.busy());
+        }
+    }
+    #[test]
+    fn a_synchronous_failure_names_the_selected_operation() {
+        let mut tests = Tests::preview(None);
+        tests.operation.choice = 3;
+        tests.record_output(FAILED.into());
+        assert!(tests.instructions().contains("No Cargo.toml"));
+        assert_eq!(tests.result.unwrap().operation, "Build");
+    }
     use super::*;
     #[test]
     fn a_cancel_before_start_never_grants_the_launch_byte() {
         let temporary = tempfile::tempdir().unwrap();
         std::fs::write(temporary.path().join("Cargo.toml"), "[workspace]").unwrap();
         let mut tests = Tests::preview(Some(temporary.path().into()));
+        review_directory(&mut tests);
         tests.action(6);
         tests.action(1);
         assert!(tests.input.is_none() && tests.ready.is_none());
@@ -217,8 +296,12 @@ mod tests {
         std::fs::create_dir_all(&nested).unwrap();
         std::fs::write(root.join("Cargo.toml"), "[workspace]").unwrap();
         let mut tests = Tests::preview(Some(child.clone()));
+        review_directory(&mut tests);
         assert!(tests.confirming() && tests.instructions().contains(COMMAND));
-        assert_eq!(tests.directory, root.canonicalize().ok());
+        assert_eq!(
+            tests.roots.as_ref().unwrap().workspace,
+            root.canonicalize().unwrap()
+        );
         tests.action(1);
         assert!(!tests.busy());
         assert!(!Tests::preview(Some(nested)).confirming());
@@ -235,7 +318,7 @@ mod tests {
 }
 
 #[cfg(windows)]
-mod windows_job {
+pub(super) mod windows_job {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
     use std::{io, process::Child, ptr};
 
@@ -275,7 +358,7 @@ mod windows_job {
 
     // Assign the blocked launcher before it receives its start byte. Holding
     // the job until it exits also covers grandchildren that outlive Cargo.
-    pub(super) fn contain(child: &Child) -> io::Result<OwnedHandle> {
+    pub(in super::super) fn contain(child: &Child) -> io::Result<OwnedHandle> {
         const EXTENDED_LIMIT_INFORMATION: u32 = 9;
         const KILL_ON_JOB_CLOSE: u32 = 0x2000;
         let limits = ExtendedLimits {

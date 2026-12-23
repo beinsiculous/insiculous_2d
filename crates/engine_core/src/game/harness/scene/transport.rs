@@ -268,7 +268,9 @@ mod tests {
 
     #[test]
     fn duplicate_listener_cannot_remove_the_first_editors_socket() {
-        let directory = std::env::temp_dir().join(format!("scene-test-{}", std::process::id()));
+        // A long TMPDIR can exceed sockaddr_un before the listener is exercised.
+        let fixture = tempfile::tempdir_in("/tmp").unwrap();
+        let directory = fixture.path().join("listener");
         let first = Listener::start(directory.clone()).unwrap();
         assert!(Listener::start(directory.clone()).is_err());
         let _connection = UnixStream::connect(directory.join("editor.sock")).unwrap();

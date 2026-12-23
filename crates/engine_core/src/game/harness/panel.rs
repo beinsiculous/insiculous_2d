@@ -1,4 +1,7 @@
 mod markup;
+pub(super) mod navigation;
+mod preview;
+mod project;
 use super::{
     replies::{blocks, Block},
     Harness,
@@ -14,6 +17,7 @@ pub(super) const PAD: f32 = 16.0;
 pub(super) struct Layout {
     pub(super) confirm_visible: bool,
     markup: markup::Markup,
+    project: project::Rows,
     width: f32,
     lines: Vec<String>,
     fractional_lines: f64,
@@ -26,6 +30,7 @@ impl Layout {
     pub(super) fn invalidate_hits(&mut self) {
         self.confirm_visible = false;
         self.markup.visible.clear();
+        self.project.visible.clear();
     }
 
     fn text(&mut self, ui: &UIContext, text: &str) {
@@ -59,9 +64,42 @@ impl Layout {
         }
     }
 
+    fn diagnostic_scroll(
+        &mut self,
+        ui: &UIContext,
+        output: super::diagnostics::Output,
+        visible: usize,
+    ) -> usize {
+        let (before, current_and_later) = output.text.split_at(output.focus);
+        self.text(ui, before);
+        let cursor_row = self.lines.len();
+        self.text(ui, current_and_later);
+        cursor_row.saturating_sub(visible / 2)
+    }
+
     fn build(&mut self, ui: &UIContext, chat: &super::Chat) {
         if let Some(library) = &chat.library {
+            if self.project_rows(ui, library) {
+                return;
+            }
             self.text(ui, &library.instructions());
+            if matches!(library,super::library::Library::Changes(changes) if changes.typing()) {
+                self.text(
+                    ui,
+                    &format!(
+                        "> {} ({} bytes)",
+                        chat.git_selection.subject.escape_default(),
+                        chat.git_selection.subject.len()
+                    ),
+                );
+            }
+            if matches!(library, super::library::Library::Manifest(_))
+                && !chat.claude
+                && !chat.has_state()
+                && !chat.editing()
+            {
+                self.text(ui, "F3 add state   F10 add window");
+            }
             if matches!(library, super::library::Library::Find(_)) {
                 let results = chat.matches();
                 if results.is_empty() {
@@ -166,8 +204,12 @@ fn question_hint(depth: usize, count: usize) -> String {
 
 impl Harness {
     pub(in crate::game) fn draw(&mut self, ui: &mut UIContext) {
+        if self.captured.is_empty() {
+            self.navigator.barrier = false;
+        }
         self.poll_paste();
         if self.chat.poll_library() {
+            self.chat.validate_tests(&mut self.sessions.other);
             self.scroll = 0;
             self.layout = Layout::default();
         }
@@ -182,6 +224,7 @@ impl Harness {
             return;
         }
         self.layout.markup.visible.clear();
+        self.layout.project.visible.clear();
         let window = ui.window_size();
         let width = self.composer.width(window.x);
         let left = window.x - width;
@@ -195,21 +238,15 @@ impl Harness {
         ui.push_clip_rect(bounds);
         ui.rect(bounds, theme.panel.background.with_alpha(1.0));
         ui.rect(Rect::new(left, 0.0, 2.0, window.y), accent);
+        self.composer.update_pointer_space(ui);
+        if self.draw_directory(ui, x, available, window.y) {
+            ui.pop_clip_rect();
+            ui.end_overlay();
+            return;
+        }
         ui.label_styled("Harness", Vec2::new(x, 34.0), ink, 22.0);
         ui.label_styled(
-            if self.chat.library.is_some() {
-                if self.chat.claude {
-                    "Claude    /    Esc back"
-                } else {
-                    "Codex    /    Esc back"
-                }
-            } else if self.tools.active {
-                "Scene tools    /    F4 return"
-            } else if self.chat.claude {
-                "Claude    /    F5 sessions    /    Esc close"
-            } else {
-                "Codex    /    F5 sessions    /    Esc close"
-            },
+            self.panel_heading(available),
             Vec2::new(x + 120.0, 33.0),
             ink,
             14.0,
@@ -227,60 +264,20 @@ impl Harness {
             );
         }
         let mut can_send = true;
-        if let Some(attachment) = self.chat.attachment.as_ref().filter(|_| !self.chat.pending) {
-            let screenshot = attachment.png_hex.is_some();
-            let label = if let Some(source) = &attachment.source {
-                if source.propose {
-                    "Edit request    /    F7 remove"
-                } else {
-                    "Source question    /    F7 remove"
-                }
-            } else if screenshot {
-                "Window attached    /    F10 to remove"
-            } else {
-                "State attached    /    F7 to remove"
-            };
-            let lines = wrap(ui, &attachment.summary.replace('\t', "    "), available);
-            let mut shown = &lines[..];
-            let heading;
-            let label = if attachment.source.is_some() {
-                let count = (((field.y - 151.0) / STEP) as usize).max(1);
-                self.preview.source_pages = lines.len().div_ceil(count);
-                let page = self
-                    .preview
-                    .source_page
-                    .min(self.preview.source_pages.saturating_sub(1));
-                self.preview.source_page = page;
-                let start = page * count;
-                shown = &lines[start..(start + count).min(lines.len())];
-                heading = format!(
-                    "{label}    {}/{}   PgUp/Dn",
-                    page + 1,
-                    self.preview.source_pages
-                );
-                &heading
-            } else {
-                label
-            };
-            ui.label_styled(label, Vec2::new(x, 80.0), ink, SIZE);
-            let mut top = 110.0;
-            for line in shown {
-                can_send &= ui.measure_text_styled(line, SIZE).x <= available;
-                ui.label_styled(line, Vec2::new(x, top), ink, SIZE);
-                top += STEP;
+        if !hidden {
+            if self.preview.font != ui.default_font() {
+                self.preview.font = ui.default_font();
+                self.chat.context.invalidate();
             }
-            can_send &= top < field.y - 40.0;
-            if let Some((texture, ratio)) = self.preview.texture {
-                let height = (field.y - top - 42.0).min(available / ratio);
-                can_send &= height >= 64.0;
-                if height > 0.0 {
-                    ui.image(
-                        Rect::new(x, top, height * ratio, height),
-                        texture.id,
-                        ui::Color::WHITE,
-                    );
-                }
-            }
+            self.preview.moved = false;
+            self.chat.context.resize(available, window.y, field.y);
+        }
+        if self.preview.revision != self.chat.context.revision {
+            self.preview.revision = self.chat.context.revision;
+            self.preview.source_page = 0;
+        }
+        if self.chat.attachment.is_some() && !self.chat.pending && !hidden {
+            can_send = self.draw_attachment(ui, x, available, field.y);
         } else {
             let visible = ((field.y - 112.0) / STEP).max(0.0) as usize;
             if self.layout.width != available || self.layout.font != ui.default_font() {
@@ -294,7 +291,22 @@ impl Harness {
                 } else if let Some(menu) = &self.sessions.menu {
                     layout.text(ui, menu);
                 } else {
-                    layout.build(ui, &self.chat);
+                    let diagnostics = match &self.chat.library {
+                        Some(super::library::Library::Tests(tests)) => tests.result.as_ref(),
+                        _ => None,
+                    };
+                    if let Some(result) = diagnostics {
+                        let centered = layout.diagnostic_scroll(ui, result.output(), visible);
+                        // Navigation clears the layout. A width or font change only reflows it.
+                        if self.layout.lines.is_empty() {
+                            self.scroll = centered;
+                        }
+                    } else {
+                        layout.build(ui, &self.chat);
+                        if let Some(row) = layout.project.selected {
+                            self.scroll = (row + 1).saturating_sub(visible);
+                        }
+                    }
                     if let Some(bookmarks) = self.bookmarks.as_ref().filter(|_| {
                         !self.tools.active
                             && self.chat.reading.is_none()
@@ -354,6 +366,7 @@ impl Harness {
                 );
                 ui.label_styled(&range, Vec2::new(x, field.y - 35.0), ink, 14.0);
             }
+            self.layout.project.visible_rows(start, end, x, available);
             for row in start..end {
                 let index = row - start;
                 let baseline = 80.0 + index as f32 * STEP;
@@ -400,15 +413,33 @@ impl Harness {
                 );
             }
         }
-        let more = self.chat.excerpt().is_some()
-            && self.preview.source_page + 1 < self.preview.source_pages;
-        self.preview.visible = can_send && !more && !self.chat.pending;
+        let more =
+            self.chat.has_selection() && self.preview.source_page + 1 < self.preview.source_pages;
+        self.preview.visible = can_send
+            && !more
+            && !self.chat.pending
+            && !hidden
+            && (self.chat.attachment.is_none() || self.chat.context.complete());
         let hint;
         let status = if let Some(library) = &self.chat.library {
-            hint = if matches!(library, super::library::Library::Source(_)) {
+            hint = if matches!(library, super::library::Library::Source(viewer) if viewer.explorer.is_some())
+            {
+                "Shift+click extend   F2 attach   F3 edit   Esc results".into()
+            } else if matches!(library, super::library::Library::Source(_)) {
                 "Left/Right file   Enter open   F2 attach   F3 edit".into()
             } else if matches!(library, super::library::Library::Find(_)) {
                 "Type to find    F1-F4 open reply    Esc back".to_owned()
+            } else if let super::library::Library::Project(browser) = library {
+                if browser.confirming() && !self.layout.confirm_visible {
+                    "Enlarge window to confirm".into()
+                } else {
+                    browser.controls().into()
+                }
+            } else if matches!(library, super::library::Library::Tests(tests) if tests.operation.choosing)
+            {
+                library.controls().join(" ")
+            } else if matches!(library, super::library::Library::Tests(tests) if tests.previous()) {
+                "Previous · may be stale   F4 next   Enter open   Esc back".into()
             } else if matches!(library, super::library::Library::Tests(_)) && library.busy() {
                 library.controls().join(" ")
             } else if library.busy() {
@@ -425,7 +456,7 @@ impl Harness {
             } else {
                 "Working...    Ctrl+. cancel"
             }
-        } else if self.tools.active {
+        } else if self.tools.active && self.sessions.menu.is_none() {
             self.tools.status()
         } else if self.tools.reviewing() && self.sessions.menu.is_none() {
             "F4 review edit (clear attachments first)"
@@ -433,10 +464,12 @@ impl Harness {
             self.menu_status()
         } else if self.preview.busy() {
             "Preparing preview..."
+        } else if !can_send {
+            "Widen panel or window to review"
         } else if more {
             "PgDown to review remaining selection"
-        } else if !can_send {
-            "Enlarge window to review before sending"
+        } else if self.chat.attachment.is_some() && !self.chat.context.complete() {
+            "PgUp to first page, then review each page"
         } else if let Some(position) = self.chat.position() {
             hint = format!(
                 "{position}    {}",
@@ -453,11 +486,45 @@ impl Harness {
             error
         } else if let Some(notice) = self.clipboard_notice {
             notice
-        } else if self.chat.excerpt().is_some() {
-            if cfg!(target_os = "macos") {
-                "Cmd+Enter send selection"
+        } else if self.chat.combined() {
+            hint = if self.chat.approved() {
+                format!(
+                    "{}+Enter send {}",
+                    if cfg!(target_os = "macos") {
+                        "Cmd"
+                    } else {
+                        "Ctrl"
+                    },
+                    self.chat.names()
+                )
             } else {
-                "Ctrl+Enter send selection"
+                format!(
+                    "F1 next  F2 {}  {}",
+                    if self.chat.active_reviewed() {
+                        "Reviewed"
+                    } else {
+                        "Review"
+                    },
+                    self.chat.names()
+                )
+            };
+            if ui.measure_text_styled(&hint, 15.).x > available {
+                self.preview.visible = false;
+                "Widen panel to review all items"
+            } else {
+                &hint
+            }
+        } else if self.chat.can_clear_staged() {
+            if cfg!(target_os = "macos") {
+                "Cmd+Enter send   F4 clear results, keep selection"
+            } else {
+                "Ctrl+Enter send   F4 clear results, keep selection"
+            }
+        } else if self.chat.attachment.is_some() {
+            if cfg!(target_os = "macos") {
+                "Cmd+Enter send   Cmd+I context"
+            } else {
+                "Ctrl+Enter send   Ctrl+I context"
             }
         } else if self.chat.recall_depth > 0 {
             hint = question_hint(self.chat.recall_depth, self.chat.questions.len());
@@ -469,9 +536,9 @@ impl Harness {
                 "Up edit    Ctrl+PgUp read    Ctrl+F find    Ctrl+J history"
             }
         } else if cfg!(target_os = "macos") {
-            "Enter send    Shift+Enter newline    Cmd+T tests"
+            "Enter send   Cmd+P project   Cmd+T tests   Cmd+I context"
         } else {
-            "Enter send    Shift+Enter newline    Ctrl+T tests"
+            "Enter send   Ctrl+P project   Ctrl+T tests   Ctrl+I context"
         };
         ui.label_styled(status, Vec2::new(x, field.y - 14.0), ink, 15.0);
         if hidden {
@@ -488,19 +555,19 @@ impl Harness {
         ui.label_styled(
             if self.tools.active {
                 "F4 return    PgUp/Dn scroll    F9 reset"
-            } else if self.chat.excerpt().is_some() {
-                "F7 remove source    F9 reset"
+            } else if self.chat.has_selection() {
+                "F7 remove selection    F9 reset"
             } else if self.chat.reading.is_some() {
                 if cfg!(target_os = "macos") {
                     "Cmd+PgUp older    Cmd+PgDn newer / all"
                 } else {
                     "Ctrl+PgUp older    Ctrl+PgDn newer / all"
                 }
-            } else if self.chat.undo.is_some() {
+            } else if !self.chat.undo.is_empty() {
                 if cfg!(target_os = "macos") {
-                    "Cmd+U undo edit    Cmd+T tests    F9 reset"
+                    "Cmd+U undo edit    Cmd+G Git    F9 reset"
                 } else {
-                    "Ctrl+U undo edit    Ctrl+T tests    F9 reset"
+                    "Ctrl+U undo edit    Ctrl+G Git    F9 reset"
                 }
             } else if self.tools.enabled() && self.chat.claude {
                 "F4 scene tools    Text only    F9 reset"
@@ -520,72 +587,5 @@ impl Harness {
     }
 }
 
-#[test]
-fn history_hints_show_only_available_moves_and_warn_before_returning_to_blank() {
-    assert_eq!(
-        question_hint(1, 1),
-        "Question 1 of 1   Down blank / Enter send"
-    );
-    assert_eq!(
-        question_hint(1, 4),
-        "Question 4 of 4   Up older / Down blank / Enter send"
-    );
-    assert_eq!(
-        question_hint(2, 4),
-        "Question 3 of 4   Up older / Down newer / Enter send"
-    );
-    assert_eq!(
-        question_hint(4, 4),
-        "Question 1 of 4   Down newer / Enter send"
-    );
-}
-
-#[test]
-fn incremental_rows_match_full_wrapping_across_unicode_tabs_and_newlines() {
-    let ui = UIContext::new();
-    let mut layout = Layout {
-        width: 72.0,
-        ..Default::default()
-    };
-    let mut partial = String::new();
-    for chunk in [
-        "one",
-        " two",
-        "\n",
-        "\n",
-        "♬",
-        "\tlonger line",
-        " here",
-        "\nend",
-    ] {
-        partial.push_str(chunk);
-        layout.append_reply(&ui, &partial);
-        assert_eq!(
-            layout.lines,
-            wrap(
-                &ui,
-                &format!("Assistant (in progress)\n{}", partial.replace('\t', "    ")),
-                layout.width
-            )
-        );
-        assert_eq!(layout.append_reply(&ui, &partial), 0);
-    }
-}
-
-#[test]
-fn code_styling_is_limited_to_completed_answer_blocks() {
-    let ui = UIContext::new();
-    let mut layout = Layout {
-        width: 350.0,
-        ..Default::default()
-    };
-    let mut chat = super::Chat::default();
-    chat.questions.push_back("```".into());
-    chat.transcript
-        .push_back("You\n```\n\nAssistant\ntext\n```rust\n\tcode\n```\nafter".into());
-    layout.build(&ui, &chat);
-    assert_eq!(layout.lines[1], "```");
-    assert_eq!(layout.lines[6], "    code");
-    assert_eq!(layout.code_lines, [5, 6].into_iter().collect());
-    assert_eq!(layout.lines[7], "after");
-}
+#[cfg(test)]
+mod tests;
