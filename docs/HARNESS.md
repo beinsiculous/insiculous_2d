@@ -120,12 +120,28 @@ Use Ctrl+Up/Down to move one line and Shift+Up/Down to extend the selection.
 **F2** stages a question about those lines. **F3** stages an edit request.
 Check the preview and write your prompt. **Ctrl+Enter** (Command+Enter on
 macOS) sends the relative path, range and selected lines once, up to 4096
-UTF-8 bytes. F7 removes it. Use Page Down to reach the end of a long preview. Replies can quote source
+UTF-8 bytes per selection. F7 removes the visible item. Use Page Down to reach the end of a long preview. Replies can quote source
 and travel with history. Closing chat keeps a pending edit request available
 for review when you return. A malformed proposal keeps the source and prompt
 for retry.
 
-Only an edit request can open a proposed replacement. A single complete
+Use **Ctrl+P** or **Ctrl+L** again and **F3** for up to four disjoint
+ranges. The order in **Ctrl+I** binds each replacement to a local selection.
+Review each preview with **F2** before sending. Multiple targets require a
+JSON array of replacement strings in order. One surrounding untagged or
+json code fence is allowed. Each string can use up to 4096
+decoded bytes. The whole reply including JSON escaping must fit 32768 bytes.
+An empty string deletes that selection. Unchanged targets are skipped.
+
+In a multi-target proposal **F3 Next** advances pages. On the last page,
+even for a single-page change, **F3 Omit** excludes that change. Use
+**F2 Include** to keep it. Review each composed file separately.
+**F4** goes back. **F1** returns the question and unwritten targets for
+revision. **F2** on a file review skips that file. Previous writes remain
+on disk after a failure or cancellation. Use **F3** after saving to
+continue to the next file. Reply history includes rejected proposals.
+
+Only an edit request can open a proposed replacement. For one target, a single complete
 untagged fenced block supplies the new lines. Adjacent fence lines propose
 deletion. Review the quoted, escaped
 old and new lines with **F3**, then check the destination and press **F6**
@@ -139,12 +155,13 @@ attributes, ACLs or Windows ownership and special file attributes. A new file
 may lose those settings. Wait for the save result. F6 can retry a transient
 failure with the same replacement.
 
-**Ctrl+U** (Command+U on macOS) reviews the last source edit made by this
-assistant in this window. Step through the reverse diff with **F3** and
-confirm with **F6**. Undo restores the previous file contents only if the
-saved file is unchanged. It also works after deleting lines. A successful
-undo, reset or new edit clears or replaces the one in-memory undo record.
-It stays out of snapshots, handoffs and provider messages.
+**Ctrl+U** (Command+U on macOS) opens the newest source undo record.
+This assistant keeps the latest edit for each of up to four files in memory.
+A fifth file evicts the oldest record. **F2 Next file** cycles between records.
+Review the reverse diff with **F3** and confirm with **F6**. Undo restores
+the previous contents only if the saved file is unchanged. A successful
+restore removes that record. Reset clears them all. Records stay out of
+snapshots, handoffs and provider messages.
 
 **Ctrl+T** (Command+T on macOS) previews a local test run. It looks for
 Cargo.toml in the source root and then its immediate parent. Check the

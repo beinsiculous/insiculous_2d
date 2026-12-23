@@ -349,3 +349,51 @@ fn oversized_frames_have_no_identifier_but_never_succeed() {
         Update::Finished(Err(DISCONNECTED))
     );
 }
+
+#[test]
+fn edit_targets_keep_request_order_and_need_independent_review() {
+    use super::super::{markdown::Reference, proposal::Excerpt, source};
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(root.join("test.rs"), "one\ntwo\nthree\nfour\nfive").unwrap();
+    let target = |line: usize| {
+        let reference = Reference {
+            path: "test.rs".into(),
+            line,
+        };
+        let original = source::load(root, &reference).unwrap();
+        Excerpt::stage(original, reference, line - 1..=line - 1, true).unwrap()
+    };
+    let mut chat = Chat {
+        project: Some(root.into()),
+        ..Default::default()
+    };
+    for line in 1..=4 {
+        chat.add_item(target(line)).unwrap();
+        assert!(chat.add_item(target(line)).is_err());
+    }
+    assert!(chat.add_item(target(5)).is_err());
+    for _ in 0..4 {
+        chat.context.show_range(0., 1., 1.);
+        assert!(chat.validate_send().is_err());
+        chat.review_item();
+    }
+    assert!(chat.validate_send().is_ok());
+    chat.next_item();
+    let frame = Question {
+        text: "go".into(),
+        attachments: chat.request_items(),
+    }
+    .frame(0);
+    assert_eq!(
+        frame["edits"],
+        serde_json::json!([
+            "test.rs:1-1\none",
+            "test.rs:2-2\ntwo",
+            "test.rs:3-3\nthree",
+            "test.rs:4-4\nfour"
+        ])
+    );
+    chat.remove_item();
+    assert!(!chat.approved());
+}

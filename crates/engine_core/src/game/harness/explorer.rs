@@ -70,7 +70,7 @@ pub(super) struct Explorer {
 
 impl Chat {
     pub fn browse_project(&mut self, requested: Option<PathBuf>) {
-        if self.pending || self.library.is_some() || self.editing() {
+        if self.pending || self.library.is_some() {
             return;
         }
         let Some(requested) = requested else {

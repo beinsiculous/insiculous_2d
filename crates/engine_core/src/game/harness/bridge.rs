@@ -46,6 +46,16 @@ struct Question {
 impl Question {
     fn frame(&self, identifier: u32) -> Value {
         let mut frame = serde_json::json!({"id":identifier, "message":self.text});
+        if self.attachments.len() > 1 && self.attachments.iter().all(|item| item.target().is_some())
+        {
+            frame["edits"] = Value::Array(
+                self.attachments
+                    .iter()
+                    .map(|item| Value::from(item.summary.as_str()))
+                    .collect(),
+            );
+            return frame;
+        }
         if self.attachments.len() > 1 {
             frame["combined"] = Value::Bool(true);
         }
@@ -79,7 +89,7 @@ pub(super) struct Chat {
     pub recall_depth: usize,
     pub reading: Option<usize>,
     pub code: Option<usize>,
-    pub undo: Option<Box<super::proposal::Undo>>,
+    pub undo: Vec<super::proposal::Undo>,
     pub retained: Option<Box<super::retained::Retained>>,
     pub library: Option<super::library::Library>,
     pub attachment: Option<Attachment>,
@@ -134,7 +144,7 @@ impl Chat {
         self.error = None;
         let question = Question {
             text: self.draft.clone(),
-            attachments: self.items().cloned().collect(),
+            attachments: self.request_items(),
         };
         let history = self.history();
         match Bridge::start(
@@ -211,10 +221,13 @@ impl Chat {
 
         match answer {
             Ok(reply) => {
-                if let Some(source) = self.excerpt().cloned().filter(|source| source.propose) {
-                    match source.review(&reply) {
-                        Ok(mut review) => {
-                            review.verify();
+                if self.editing() {
+                    match super::proposal::Workflow::propose(
+                        self.request_items(),
+                        &reply,
+                        self.draft.clone(),
+                    ) {
+                        Ok(review) => {
                             self.library = Some(super::library::Library::Review(Box::new(review)))
                         }
                         Err(error) => {
@@ -269,6 +282,15 @@ impl Bridge {
         std::thread::Builder::new()
             .name("harness".into())
             .spawn(move || {
+                if let Some(error) = question
+                    .attachments
+                    .iter()
+                    .filter_map(Attachment::target)
+                    .find_map(|target| target.current().err())
+                {
+                    let _ = outgoing.send(Update::Finished(Err(error)));
+                    return;
+                }
                 let mut request = question.frame(0);
                 request["history"] = Value::Array(history);
                 if origin.as_ref().is_some_and(|origin| !origin.current()) {

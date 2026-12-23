@@ -18,7 +18,7 @@ pub(super) struct Original {
     pub path: PathBuf,
     pub text: String,
     pub metadata: std::fs::Metadata,
-    root_identity: Option<(u64, u64)>,
+    pub(super) root_identity: Option<(u64, u64)>,
     pub identity: Option<(u64, u64, i64, i64)>,
     pub lines: Vec<String>,
 }
@@ -193,7 +193,7 @@ impl Chat {
         clicked: Option<&Reference>,
         return_scroll: usize,
     ) {
-        if self.pending || self.editing() || self.library.is_some() || self.code.is_some() {
+        if self.pending || self.library.is_some() || self.code.is_some() {
             return;
         }
         let mut targets = Vec::new();

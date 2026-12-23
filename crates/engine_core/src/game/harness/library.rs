@@ -9,7 +9,7 @@ pub(super) enum Library {
     Manifest(String),
     Project(Box<super::explorer::Explorer>),
     Tests(super::test_runner::Tests),
-    Review(Box<super::proposal::Review>),
+    Review(Box<super::proposal::Workflow>),
     Source(super::source::Viewer),
     Find(String),
     History {
@@ -151,8 +151,10 @@ impl Library {
 
 impl Chat {
     pub fn review_undo(&mut self) {
-        if let Some(undo) = &self.undo {
-            self.library = Some(Library::Review(Box::new(undo.review())));
+        if !self.undo.is_empty() {
+            self.library = Some(Library::Review(Box::new(super::proposal::Workflow::undo(
+                &self.undo, 0,
+            ))));
         } else {
             self.error = Some("No source edit to undo in this chat.");
         }
@@ -254,7 +256,27 @@ impl Chat {
             return;
         }
         if let Some(Library::Review(review)) = &mut self.library {
-            review.action(number);
+            if number == 1 {
+                if let Some((items, request)) = review.revision() {
+                    let mut staged = Chat::default();
+                    staged.project = self.project.clone();
+                    staged.claude = self.claude;
+                    for item in items {
+                        if let Err(error) = staged.add_item(item) {
+                            self.error = Some(error);
+                            return;
+                        }
+                    }
+                    self.clear_items();
+                    self.attachment = staged.attachment;
+                    self.context = staged.context;
+                    self.library = None;
+                    self.draft = request;
+                    self.error = Some("Revise the question, then review again.");
+                }
+            } else {
+                review.action(number, &self.undo);
+            }
             return;
         }
         if matches!(self.library, Some(Library::Find(_))) {

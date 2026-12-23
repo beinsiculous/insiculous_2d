@@ -552,7 +552,7 @@ impl Harness {
                 } else {
                     "Ctrl+PgUp older    Ctrl+PgDn newer / all"
                 }
-            } else if self.chat.undo.is_some() {
+            } else if !self.chat.undo.is_empty() {
                 if cfg!(target_os = "macos") {
                     "Cmd+U undo edit    Cmd+T tests    F9 reset"
                 } else {

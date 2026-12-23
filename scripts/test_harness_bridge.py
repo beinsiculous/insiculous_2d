@@ -135,6 +135,31 @@ class ConversationTests(unittest.TestCase):
         bridge.respond(dict(id=2, message="next"), history, provider)
         self.assertEqual(seen[1], (dict(question="next", history=[dict(question="why", answer="ok")]), None))
 
+    def test_edit_array_is_exclusive_and_never_changes_ordinary_request_mode(self):
+        seen = []
+        def provider(prompt, image=None):
+            instructions, body = prompt.split("\n", 1)
+            seen.append((instructions, json.loads(body)))
+            return '["new", "other"]'
+        edits = ["lib.rs:1-1\nold", "b.rs:2-2\na"]
+        history = []
+        request = dict(id=0, message="change", edits=edits)
+        for invalid in [dict(request, source={"text":"a", "propose":True}),
+                        dict(request, context="state"), dict(request, diagnostics="data"),
+                        dict(request, combined=True), dict(request, edits=edits*3),
+                        dict(request, edits=["a"]), dict(request, edits=[None,"b"]),
+                        dict(request, edits=["a","x"*4097])]:
+            self.assertIn("error", bridge.respond(invalid, history, provider))
+        self.assertFalse(seen)
+        bridge.respond(request, history, provider)
+        self.assertEqual(seen[0][1]["edits"], edits)
+        self.assertIn("JSON array", seen[0][0])
+        bridge.respond(dict(id=1, message="one", source=dict(text="old", propose=True)), history, provider)
+        self.assertIn("fenced block", seen[1][0])
+        bridge.respond(dict(id=2, message="why"), history, provider)
+        self.assertEqual(set(seen[2][1]), {"history","question"})
+        self.assertIn("advice only", seen[2][0])
+
     def test_worst_case_combined_frame_includes_full_history_and_image(self):
         turn = dict(question="\x01" * bridge.MAX_MESSAGE_BYTES, answer="\x01" * bridge.MAX_REPLY_BYTES)
         request = dict(id=1, message=turn["question"], history=[turn] * bridge.HISTORY_TURNS,

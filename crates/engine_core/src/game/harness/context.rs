@@ -77,7 +77,8 @@ impl Attachment {
         shown.into()
     }
     fn kind(&self) -> u8 {
-        match self.selection {
+        match &self.selection {
+            Some(Selection::Source(target)) if target.propose => 8 << target.slot,
             Some(Selection::Source(_)) => 1,
             Some(Selection::Diagnostics) => 2,
             None => 4,
@@ -99,6 +100,12 @@ impl Attachment {
             size.push_str(&format!(" + PNG {}/4194304 B", image.len() / 2));
         }
         size
+    }
+    pub fn target(&self) -> Option<&super::proposal::Excerpt> {
+        match &self.selection {
+            Some(Selection::Source(target)) if target.propose => Some(target),
+            _ => None,
+        }
     }
     fn editing(&self) -> bool {
         matches!(&self.selection,Some(Selection::Source(source)) if source.propose)
@@ -128,6 +135,13 @@ impl Chat {
     pub fn items(&self) -> impl Iterator<Item = &Attachment> {
         self.attachment.iter().chain(self.context.others.iter())
     }
+    pub fn request_items(&self) -> Vec<Attachment> {
+        let mut items: Vec<_> = self.items().cloned().collect();
+        if self.editing() {
+            items.sort_by_key(|item| item.target().map(|source| source.slot));
+        }
+        items
+    }
     pub fn combined(&self) -> bool {
         !self.context.others.is_empty()
     }
@@ -138,6 +152,9 @@ impl Chat {
         self.attachment.as_ref().is_some_and(Attachment::editing)
     }
     pub fn names(&self) -> String {
+        if self.editing() {
+            return format!("{} edit targets", self.items().count());
+        }
         self.items()
             .map(Attachment::label)
             .collect::<Vec<_>>()
@@ -154,12 +171,25 @@ impl Chat {
             .as_ref()
             .is_some_and(|item| self.context.reviewed & item.kind() != 0)
     }
-    pub fn add_item(&mut self, item: Attachment) -> Result<(), &'static str> {
+    pub fn add_item(&mut self, mut item: Attachment) -> Result<(), &'static str> {
         if self.pending {
             return Err("Wait for the current reply.");
         }
-        if self.editing() || (item.editing() && self.attachment.is_some()) {
-            return Err("Remove other attachments before requesting an edit.");
+        if self.attachment.is_some() && self.editing() != item.editing() {
+            return Err("Edits require a separate request. Remove other items first.");
+        }
+        if item.editing() {
+            let Some(Selection::Source(target)) = &mut item.selection else {
+                unreachable!()
+            };
+            let mut taken = 0u8;
+            for previous in self.items().filter_map(Attachment::target) {
+                target.compatible(previous)?;
+                taken |= 1 << previous.slot;
+            }
+            target.slot = (0..4)
+                .find(|slot| taken & (1 << slot) == 0)
+                .ok_or("At most four edit targets.")?;
         }
         if self.items().any(|old| old.kind() == item.kind()) {
             return Err("Already staged. Remove that item before replacing it.");
@@ -263,19 +293,25 @@ impl Chat {
             "Codex · read-only project access"
         };
         let mut details=format!("Next request   /   {provider}\nDraft {draft_bytes}/8192 B · History {}/4 exchanges\nReplies can quote earlier attachments.\n\nOne turn only · frozen previews discarded on close\n", self.questions.len());
-        for (index, item) in self.items().enumerate() {
-            let marker = if index == 0 { ">" } else { " " };
+        let active = self.attachment.as_ref().map(Attachment::kind);
+        for (index, item) in self.request_items().iter().enumerate() {
+            let marker = if Some(item.kind()) == active {
+                ">"
+            } else {
+                " "
+            };
             let reviewed = if self.context.reviewed & item.kind() != 0 {
                 " · reviewed"
             } else {
                 ""
             };
             details.push_str(&format!(
-                "{marker} {}  {}{reviewed}\n",
+                "{marker} {}. {}  {}{reviewed}\n",
+                index + 1,
                 item.label(),
                 item.size()
             ));
-            if item.kind() == 1 {
+            if item.kind() == 1 || item.editing() {
                 details.push_str(item.summary.lines().next().unwrap_or_default());
                 details.push('\n');
             }
@@ -283,7 +319,7 @@ impl Chat {
         if self.attachment.is_none() {
             details.push_str("Nothing attached.\n");
         }
-        details.push_str("\nAdd source with Ctrl+P or Ctrl+L.\nCtrl+T reopens results while staging. Otherwise use F3 there.\nF2 in each viewer stages the selected lines.\nFor combined items use F2 in chat to review each.\nAn edit request needs an empty list.");
+        details.push_str("\nAdd source with Ctrl+P or Ctrl+L.\nCtrl+T reopens results while staging. Otherwise use F3 there.\nF2 in each viewer stages the selected lines.\nFor combined items use F2 in chat to review each.\nF3 stages up to four edit targets separately.");
         if cfg!(target_os = "macos") {
             details = details.replace("Ctrl+", "Cmd+");
         }

@@ -183,6 +183,8 @@ impl Harness {
                             self.preview.source_pages = 0;
                             self.preview.visible = false;
                         }
+                        let revise =
+                            code == F1 && matches!(self.chat.library, Some(Library::Review(_)));
                         self.chat.library_action(match code {
                             F1 => 1,
                             F2 => 2,
@@ -190,6 +192,11 @@ impl Harness {
                             F4 => 4,
                             _ => 6,
                         });
+                        if revise && self.chat.library.is_none() {
+                            self.draft.text.clone_from(&self.chat.draft);
+                            self.draft.cursor = self.draft.text.chars().count();
+                            self.draft.selection_anchor = None;
+                        }
                     }
                 }
                 _ if matches!(self.chat.library, Some(Library::Tests(_))) => return true,
@@ -216,8 +223,8 @@ impl Harness {
                 || (self.chat.attachment.is_some()
                     && !(self.modifiers == clipboard::COMMAND
                         && (key == PhysicalKey::Code(KeyI)
-                            || !self.chat.editing()
-                                && matches!(key, PhysicalKey::Code(KeyL | KeyP | KeyT)))))
+                            || matches!(key, PhysicalKey::Code(KeyL | KeyP))
+                            || !self.chat.editing() && key == PhysicalKey::Code(KeyT))))
             {
                 return false;
             }
@@ -237,7 +244,7 @@ impl Harness {
                     if repeat {
                         return true;
                     }
-                    if code == KeyU && self.chat.undo.is_none() {
+                    if code == KeyU && self.chat.undo.is_empty() {
                         self.clipboard_notice = Some("No source edit to undo in this chat.");
                         return true;
                     }
