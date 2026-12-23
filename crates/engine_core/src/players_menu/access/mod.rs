@@ -6,7 +6,7 @@ pub(crate) use native::Access;
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use web::Access;
+pub(crate) use web::{page_tab, Access};
 
 #[derive(Clone, PartialEq, Default, serde::Serialize)]
 pub(super) struct View {

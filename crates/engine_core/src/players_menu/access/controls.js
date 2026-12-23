@@ -5,6 +5,22 @@ let syncing = false;
 const background = [];
 let canvas, focused;
 
+// Winit cancels every key at the canvas. Let the browser move focus in either
+// direction when the game has no use for Tab. The dialog handles its own keys.
+function leaveCanvas(event) {
+    if (!dialog && event.key === 'Tab' && event.target === document.getElementById('game-canvas')) {
+        event.stopPropagation();
+    }
+}
+
+let tabEnabled = false;
+export function page_tab(enabled) {
+    if (enabled === tabEnabled) return;
+    tabEnabled = enabled;
+    if (enabled) document.addEventListener('keydown', leaveCanvas, true);
+    else document.removeEventListener('keydown', leaveCanvas, true);
+}
+
 function keepFocus(event) {
     if (dialog?.contains(event.target)) return;
     // Pointer clicks on the drawn rows focus the canvas before the next game tick.

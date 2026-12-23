@@ -8,6 +8,7 @@ extern "C" {
     fn next_player_command() -> Option<String>;
     fn close_players();
     fn clear_player_input();
+    pub(crate) fn page_tab(enabled: bool);
 }
 
 #[derive(Default)]

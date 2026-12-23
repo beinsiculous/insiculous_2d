@@ -4,6 +4,8 @@ pub(crate) mod access;
 mod catalog;
 mod controls;
 mod render;
+mod tab;
+pub use tab::{route_page_tab, TabUse};
 #[cfg(test)]
 mod tests;
 use crate::{
