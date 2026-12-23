@@ -81,6 +81,7 @@ pub mod menu_input;
 pub mod menu_panel;
 pub mod title_art;
 pub mod pause;
+pub mod players;
 pub mod settings_menu;
 pub mod spawn_helpers;
 #[cfg(feature = "physics")]

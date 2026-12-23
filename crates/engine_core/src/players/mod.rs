@@ -1,0 +1,158 @@
+//! Optional local arcade profiles. Games open one roster at startup, edit a clone
+//! of its players, and submit only on Apply. Dropping a clone leaves play unchanged.
+
+mod model;
+mod storage;
+#[cfg(target_arch = "wasm32")]
+mod web;
+pub use model::{
+    EditError, Outfit, Players, Profile, ProfileId, Seat, NAME_CHARACTERS, NAME_LIMIT,
+    PROFILE_LIMIT,
+};
+
+use std::{path::PathBuf, rc::Rc};
+
+/// Status for the host's localized notice. Play can continue in every state.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SaveStatus {
+    /// Loaded successfully or no document exists yet.
+    Ready,
+    /// Browser lock request in flight. Keep Apply disabled.
+    Saving,
+    /// The last submitted bytes were read back successfully.
+    Saved,
+    /// In-memory roster, failed read, or oversized document.
+    Unavailable,
+    /// A different schema owns the slot.
+    Unsupported,
+    /// Invalid document preserved. Only confirmed recovery can replace it.
+    Damaged,
+    /// All recovery slots hold different backups. No data was overwritten.
+    BackupsFull,
+    /// A peer changed the roster. Reload explicitly before further saves.
+    Conflict,
+    /// Session-only after a failed write or lock request. Retry explicitly.
+    Retry,
+}
+
+/// A game's active roster and last observed storage baseline.
+pub struct Roster {
+    path: Option<PathBuf>,
+    players: Players,
+    baseline: Option<String>,
+    status: SaveStatus,
+    pending: Option<(storage::Completion, String)>,
+}
+
+impl Default for Roster {
+    fn default() -> Self {
+        Self::open(None)
+    }
+}
+
+impl Roster {
+    /// Open an isolated game roster. Invalid slugs fall back to memory.
+    pub fn for_game(slug: &str) -> Self {
+        Self::open(storage::slot(slug))
+    }
+
+    fn open(path: Option<PathBuf>) -> Self {
+        let (document, baseline, status) = path.as_deref().map(storage::load).unwrap_or((
+            model::Document::default(),
+            None,
+            SaveStatus::Unavailable,
+        ));
+        Self {
+            path,
+            players: Players::from_document(document),
+            baseline,
+            status,
+            pending: None,
+        }
+    }
+
+    /// Clone to edit, or borrow to render the committed look.
+    pub fn players(&self) -> &Players {
+        &self.players
+    }
+
+    /// Poll once per frame while the browser is saving.
+    pub fn poll(&mut self) -> SaveStatus {
+        if let Some((completion, text)) = &mut self.pending {
+            if let Some(status) = completion.take() {
+                if status == SaveStatus::Saved {
+                    self.baseline = Some(std::mem::take(text));
+                }
+                self.status = status;
+                self.pending = None;
+            }
+        }
+        self.status
+    }
+
+    /// Apply a complete draft in memory, then persist only changes to named players or seats.
+    pub fn apply(&mut self, draft: &Players) -> Result<SaveStatus, EditError> {
+        if self.poll() == SaveStatus::Saving {
+            return Err(EditError::Busy);
+        }
+        if !Rc::ptr_eq(&self.players.revision, &draft.revision) {
+            return Err(EditError::Stale);
+        }
+        let changed = self.players.document != draft.document;
+        let text = storage::encode(&draft.document).ok_or(EditError::Invalid)?;
+        self.players = draft.clone();
+        self.players.revision = Rc::new(());
+        if changed && matches!(self.status, SaveStatus::Ready | SaveStatus::Saved) {
+            self.submit(text, false);
+        }
+        Ok(self.poll())
+    }
+
+    fn submit(&mut self, text: String, recover: bool) {
+        if let Some(path) = self.path.clone() {
+            let completion = storage::save(path, self.baseline.clone(), text.clone(), recover);
+            self.pending = Some((completion, text));
+            self.status = SaveStatus::Saving;
+        }
+    }
+
+    /// Retry a failed write with all session edits. Never overrides a peer conflict.
+    pub fn retry(&mut self) -> SaveStatus {
+        if self.poll() == SaveStatus::Retry {
+            if let Some(text) = storage::encode(&self.players.document) {
+                self.submit(text, false);
+            }
+        }
+        self.poll()
+    }
+
+    /// After confirmation, preserve the damaged bytes separately before saving session data.
+    pub fn recover_confirmed(&mut self) -> SaveStatus {
+        if self.poll() == SaveStatus::Damaged {
+            if let Some(text) = storage::encode(&self.players.document) {
+                self.submit(text, true);
+            }
+        }
+        self.poll()
+    }
+
+    /// At title only, discard session edits after explicit confirmation and a successful read.
+    pub fn reload_confirmed(&mut self) -> SaveStatus {
+        if self.poll() == SaveStatus::Saving {
+            return SaveStatus::Saving;
+        }
+        let fresh = Self::open(self.path.clone());
+        let status = fresh.status;
+        if status == SaveStatus::Ready {
+            *self = fresh;
+        } else {
+            self.status = status;
+            self.baseline = fresh.baseline;
+            self.players.revision = Rc::new(());
+        }
+        status
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
