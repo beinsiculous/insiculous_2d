@@ -16,13 +16,16 @@ pub(super) struct Output {
 enum Outcome {
     Passed,
     Failed,
+    Unverified,
     Incomplete,
 }
 
 #[derive(Clone)]
 pub(super) struct Diagnostics {
     outcome: Outcome,
+    pub identity: std::sync::Arc<()>,
     pub previous: bool,
+    pub operation: String,
     status: String,
     lines: std::sync::Arc<[String]>,
     cursor: usize,
@@ -38,6 +41,8 @@ impl Diagnostics {
         let header = status.strip_suffix(" · partial output").unwrap_or(status);
         let outcome = if header == "Passed" {
             Outcome::Passed
+        } else if header == "No matching test verified" {
+            Outcome::Unverified
         } else if header
             .strip_prefix("Failed (exit ")
             .and_then(|code| code.strip_suffix(')'))
@@ -50,7 +55,9 @@ impl Diagnostics {
         };
         Self {
             previous: false,
+            operation: "Workspace tests".into(),
             outcome,
+            identity: std::sync::Arc::new(()),
             status: status.into(),
             lines: lines.map(str::to_owned).collect(),
             cursor: 0,
@@ -70,8 +77,8 @@ impl Diagnostics {
             ""
         };
         format!(
-            "{notice}Previous: {}\nF3 Reopen    F4 Clear    Local to this chat",
-            self.status
+            "{notice}Previous {} · {}\nF3 Reopen    F4 Clear    Local to this chat",
+            self.operation, self.status
         )
     }
 
@@ -101,7 +108,9 @@ impl Diagnostics {
         let count = self.lines.len();
         for offset in 1..=count {
             let index = (self.cursor + offset) % count;
-            if location(&self.lines[index]).is_some() {
+            if location(&self.lines[index]).is_some()
+                || format_location(&self.lines[index]).is_some()
+            {
                 self.cursor = index;
                 self.anchor = index;
                 self.notice = None;
@@ -113,7 +122,24 @@ impl Diagnostics {
 
     pub fn target(&mut self, workspace: &Path, project: &Path) -> Option<Reference> {
         self.notice = Some("Select a compiler location with F4.");
-        let mut target = location(self.lines.get(self.cursor)?)?;
+        let line = self.lines.get(self.cursor)?;
+        if let Some((absolute, number)) = format_location(line) {
+            self.notice = Some("Formatting location outside the source project.");
+            let root = super::test_runner::launcher_path(project.to_owned());
+            let absolute = super::test_runner::launcher_path(absolute.to_owned());
+            let relative = absolute.strip_prefix(&root).ok()?.to_str()?;
+            #[cfg(windows)]
+            let normalized = relative.replace('\\', "/");
+            #[cfg(windows)]
+            let relative = normalized.as_str();
+            if !super::project_files::eligible(relative) {
+                return None;
+            }
+            let target = markdown::project_reference(relative, number)?;
+            self.notice = None;
+            return Some(target);
+        }
+        let mut target = location(line)?;
         // Cargo can run one directory above the viewer. Never widen edit access.
         self.notice = Some("Location outside the source project.");
         let path = workspace.join(&target.path);
@@ -139,7 +165,7 @@ impl Diagnostics {
             return None;
         }
         Some(Attachment {
-            selection: Some(Selection::Diagnostics),
+            selection: Some(Selection::Diagnostics(self.identity.clone())),
             summary,
             png_hex: None,
         })
@@ -148,9 +174,9 @@ impl Diagnostics {
     pub fn output(&self) -> Output {
         let mut focus = 0;
         let title = if self.previous {
-            "Previous tests · may be stale"
+            format!("Previous {} · may be stale", self.operation)
         } else {
-            "Workspace tests"
+            self.operation.clone()
         };
         let mut text = format!("{title} · {}", self.status);
         if self.available() {
@@ -183,6 +209,17 @@ impl Diagnostics {
     }
 }
 
+fn format_location(line: &str) -> Option<(&Path, usize)> {
+    let (path, line) = line
+        .strip_prefix("Diff in ")?
+        .strip_suffix(':')?
+        .rsplit_once(':')?;
+    let path = Path::new(path);
+    let number = line.parse().ok()?;
+    (path.is_absolute() && number > 0 && path.extension()?.to_str()? == "rs")
+        .then_some((path, number))
+}
+
 fn location(line: &str) -> Option<Reference> {
     let line = line.trim();
     let token = line
@@ -209,6 +246,32 @@ fn location(line: &str) -> Option<Reference> {
 mod tests {
     use super::super::{bridge::Chat, library::Library, test_runner::Tests};
     use super::*;
+
+    #[test]
+    fn format_navigation_stays_inside_the_source_project() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let mut result = Diagnostics::new(format!(
+            "Failed (exit 1)\nheader\nDiff in {}/src/lib.rs:4:",
+            source.display()
+        ));
+        result.next_location();
+        let target = result.target(root.path(), &source).unwrap();
+        assert_eq!(target.path, "src/lib.rs");
+        assert_eq!(target.line, 4);
+        for path in [
+            "other.rs",
+            "source/../other.rs",
+            "source/credentials.rs",
+            "source/target/lib.rs",
+        ] {
+            let mut result = Diagnostics::new(format!(
+                "Failed (exit 1)\nDiff in {}/{path}:4:",
+                root.path().display()
+            ));
+            assert!(result.target(root.path(), &source).is_none());
+        }
+    }
 
     #[test]
     fn moving_forward_preserves_context_and_marks_the_whole_range() {

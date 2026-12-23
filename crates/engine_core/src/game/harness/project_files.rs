@@ -173,7 +173,7 @@ fn permitted(name: &str) -> bool {
                 .any(|part| matches!(part, "key" | "keys" | "auth" | "config")))
 }
 
-fn eligible(path: &str) -> bool {
+pub(super) fn eligible(path: &str) -> bool {
     markdown::project_reference(path, 1).is_some() && path.split('/').all(permitted)
 }
 

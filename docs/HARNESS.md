@@ -163,29 +163,54 @@ the previous contents only if the saved file is unchanged. A successful
 restore removes that record. Reset clears them all. Records stay out of
 snapshots, handoffs and provider messages.
 
-**Ctrl+T** (Command+T on macOS) previews a local test run. It looks for
-Cargo.toml in the source root and then its immediate parent. Check the
-directory and press **F6**. The runner checks the workspace with
-`cargo locate-project --workspace --locked --offline`. A different root
-blocks the run. Open the workspace root to run its tests. A matching root runs
-`cargo test --workspace --locked --offline --color never`. Use trusted
-workspaces only. Tests and build scripts can read files, write files and
-access the network with your permissions. Offline mode applies to Cargo
-dependency fetching. **F1** cancels. Closing the test view also requests
-cancellation. Wait for the previous run to stop before starting another. Runs time out after ten minutes. Page Up and Page Down scroll
-the last 16 KiB of combined output. Neither edits nor assistant replies run tests.
+**Ctrl+T** (Command+T on macOS) previews workspace tests. **F2** opens
+Development commands. Use Up and Down to choose, then Enter to preview.
 
-To revisit the last completed run, open **Ctrl+T** and press **F3**.
-Each assistant keeps one result and line selection in memory for the current
-source project and Cargo workspace. Check the directory before reopening.
-Source may have changed since the run. **F6** starts a fresh run only from
-the command preview. A cancelled, timed-out or blocked attempt leaves the
-last completed result available.
+| Operation | Scope | Timeout |
+| --- | --- | --- |
+| Workspace tests | All workspace tests with default features | 10 min |
+| Filtered tests | One test-name substring across the workspace | 10 min |
+| Check | Type-check the workspace | 30 min |
+| Build | Debug workspace build | 30 min |
+| Clippy | All targets, warnings treated as errors | 30 min |
+| Formatting check | Check workspace formatting without rewriting source | 3 min |
 
-**F4** in the command preview clears the previous result. While diagnostics
-are staged, **F4** clears the result and keeps the staged lines and draft.
-Resetting chat clears that assistant’s result. Results stay out of saved
-snapshots. Closing the application forgets them.
+Filtered tests accept 1–96 ASCII bytes of letters, digits, underscores
+and paired Rust path separators such as `module::test_name`. A successful
+exit without a passing libtest count shows “No matching test verified”.
+The unverified result is retained. If capture stops before a passing count
+is available, “Test count unknown” preserves the previous result instead.
+Esc in the list returns to the previous preview.
+
+Review the arguments and working directory. **F6** advances long previews.
+Only the final **F6** runs the operation. The runner looks for Cargo.toml
+in the source root and then its immediate parent. It checks the workspace
+with `cargo locate-project --workspace --locked --offline` before running.
+A different root blocks the operation. Open the Cargo workspace root to retry.
+
+Use trusted projects only. Cargo dependency fetching is offline. Build
+scripts and tests can read files, write files and access the network with
+your permissions. **F1** cancels. Closing the command view also requests
+cancellation. Wait for the previous run to stop before starting another.
+Page Up and Page Down scroll the last 16 KiB of combined output.
+Edits and assistant replies never launch commands.
+
+A build leaves the running application and its unsaved work open. It cannot
+replace the running code or reconstruct live state. Save work before manually
+relaunching. On Windows the Build action uses `target/f8-build` to avoid
+overwriting a running executable.
+
+To revisit workspace tests, open **Ctrl+T** and press **F3**. To revisit
+the most recent other operation, preview any other command and press **F3**.
+Each assistant keeps both results and their line selections in memory for
+the current project and workspace. Check the operation name and directory.
+Source may have changed since the run. A cancelled, timed-out or blocked
+attempt leaves the last completed result available.
+
+**F4** in the command preview clears the displayed previous result. While
+diagnostics are staged, **F4** clears their retained result and keeps the
+staged lines and draft. Resetting chat clears that assistant’s results.
+Results stay out of saved snapshots. Closing the application forgets them.
 
 After the run, **Up/Down** moves one line and **Shift+Up/Down** extends
 the selection. The cursor uses `>` and other selected lines use `+`.

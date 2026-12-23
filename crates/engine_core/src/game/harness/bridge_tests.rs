@@ -241,7 +241,7 @@ fn replies_must_match_the_request_and_kind() {
 
 fn text_item(diagnostics: bool, body: &str) -> Attachment {
     Attachment {
-        selection: diagnostics.then_some(Selection::Diagnostics),
+        selection: diagnostics.then_some(Selection::Diagnostics(std::sync::Arc::new(()))),
         summary: body.into(),
         png_hex: None,
     }

@@ -427,6 +427,9 @@ impl Harness {
                 } else {
                     browser.controls().into()
                 }
+            } else if matches!(library, super::library::Library::Tests(tests) if tests.operation.choosing)
+            {
+                library.controls().join(" ")
             } else if matches!(library, super::library::Library::Tests(tests) if tests.previous()) {
                 "Previous · may be stale   F4 next   Enter open   Esc back".into()
             } else if matches!(library, super::library::Library::Tests(_)) && library.busy() {

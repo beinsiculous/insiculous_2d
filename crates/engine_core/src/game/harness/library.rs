@@ -83,8 +83,10 @@ impl Library {
         match self {
             Self::Manifest(_) => &["F1 Next preview", "F2 Remove shown"],
             Self::Project(_) => &[],
-            Self::Tests(tests) if tests.confirming() => &["F6 Run tests    Esc back"],
-            Self::Tests(tests) if tests.busy() => &["F1 Cancel tests"],
+            Self::Tests(tests) if tests.confirming() || tests.operation.choosing => {
+                tests.controls()
+            }
+            Self::Tests(tests) if tests.busy() => &["F1 Cancel operation"],
             Self::Tests(tests)
                 if tests
                     .result
@@ -238,7 +240,9 @@ impl Chat {
             if let Some(result) = &mut tests.result {
                 if number == 4 {
                     result.next_location();
-                    tests.remember_selection(&mut self.retained);
+                    tests.remember_selection(
+                        tests.saved_slot(&mut self.retained, &mut self.verification),
+                    );
                 } else if number == 2 {
                     let Some(attachment) = result.attachment() else {
                         return;
@@ -251,7 +255,8 @@ impl Chat {
                 return;
             }
             if self.attachment.is_none() {
-                tests.preview_action(number, &mut self.retained);
+                let slot = tests.saved_slot(&mut self.retained, &mut self.verification);
+                tests.preview_action(number, slot);
             }
             return;
         }
@@ -347,7 +352,7 @@ impl Chat {
         if let Some(Library::Tests(tests)) = &mut self.library {
             let changed = tests.poll();
             if changed {
-                tests.save_completion(&mut self.retained);
+                tests.save_completion(tests.saved_slot(&mut self.retained, &mut self.verification));
             }
             return changed;
         }

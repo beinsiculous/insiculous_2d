@@ -80,7 +80,7 @@ impl Attachment {
         match &self.selection {
             Some(Selection::Source(target)) if target.propose => 8 << target.slot,
             Some(Selection::Source(_)) => 1,
-            Some(Selection::Diagnostics) => 2,
+            Some(Selection::Diagnostics(_)) => 2,
             None => 4,
         }
     }
@@ -88,7 +88,7 @@ impl Attachment {
         match &self.selection {
             Some(Selection::Source(source)) if source.propose => "Edit",
             Some(Selection::Source(_)) => "Source",
-            Some(Selection::Diagnostics) => "Diagnostics",
+            Some(Selection::Diagnostics(_)) => "Diagnostics",
             None if self.png_hex.is_some() => "Window",
             None => "State",
         }

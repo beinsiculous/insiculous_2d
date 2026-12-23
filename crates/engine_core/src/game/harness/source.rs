@@ -128,7 +128,7 @@ impl Chat {
     pub fn excerpt(&self) -> Option<&Excerpt> {
         match self.attachment.as_ref()?.selection.as_ref()? {
             super::bridge::Selection::Source(source) => Some(source),
-            super::bridge::Selection::Diagnostics => None,
+            super::bridge::Selection::Diagnostics(_) => None,
         }
     }
     pub fn stage_source(&mut self, propose: bool) -> bool {

@@ -28,7 +28,7 @@ enum Update {
 #[derive(Clone)]
 pub(super) enum Selection {
     Source(super::proposal::Excerpt),
-    Diagnostics,
+    Diagnostics(Arc<()>),
 }
 
 #[derive(Clone)]
@@ -60,7 +60,7 @@ impl Question {
             frame["combined"] = Value::Bool(true);
         }
         for attachment in &self.attachments {
-            if matches!(attachment.selection, Some(Selection::Diagnostics)) {
+            if matches!(attachment.selection, Some(Selection::Diagnostics(_))) {
                 frame["diagnostics"] = Value::from(attachment.summary.as_str());
                 continue;
             }
@@ -90,6 +90,7 @@ pub(super) struct Chat {
     pub reading: Option<usize>,
     pub code: Option<usize>,
     pub undo: Vec<super::proposal::Undo>,
+    pub verification: Option<Box<super::retained::Retained>>,
     pub retained: Option<Box<super::retained::Retained>>,
     pub library: Option<super::library::Library>,
     pub attachment: Option<Attachment>,

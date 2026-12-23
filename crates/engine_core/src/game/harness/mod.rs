@@ -21,6 +21,7 @@ mod scene;
 mod sessions;
 mod snapshot;
 mod source;
+mod operations;
 mod test_runner;
 
 use bridge::{Chat, MAX_MESSAGE_BYTES as PROMPT_BYTES};

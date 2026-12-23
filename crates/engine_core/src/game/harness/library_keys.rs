@@ -43,6 +43,36 @@ impl Harness {
             self.scroll = 0;
             return true;
         }
+        if let Some(Library::Tests(tests)) = &mut self.chat.library {
+            if tests.operation.choosing && !matches!(key, PhysicalKey::Code(F8)) {
+                match key {
+                    PhysicalKey::Code(ArrowDown) => tests.operation.choose(true),
+                    PhysicalKey::Code(ArrowUp) => tests.operation.choose(false),
+                    PhysicalKey::Code(Enter | NumpadEnter) if !repeat => {
+                        tests.choose_operation(&self.chat.retained, &self.chat.verification)
+                    }
+                    PhysicalKey::Code(Escape) if !repeat => tests.operation.menu_cancel(),
+                    PhysicalKey::Code(Backspace) if tests.operation.choice == 1 => {
+                        tests.operation.filter.pop();
+                    }
+                    _ if tests.operation.choice == 1 && accepts_query_text(self.modifiers) => {
+                        if let Some(text) = text.filter(|text| !text.chars().any(char::is_control))
+                        {
+                            if tests.operation.filter.len() <= 96 {
+                                tests
+                                    .operation
+                                    .filter
+                                    .extend(text.chars().take(97 - tests.operation.filter.len()));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                self.layout = Layout::default();
+                self.scroll = 0;
+                return true;
+            }
+        }
         if let Some(Library::Project(browser)) = &mut self.chat.library {
             match key {
                 PhysicalKey::Code(Escape | F8) if !repeat => {
@@ -149,7 +179,12 @@ impl Harness {
                     if let Some(Library::Tests(tests)) = &mut self.chat.library {
                         if let Some(result) = &mut tests.result {
                             result.step(direction == ArrowDown, self.modifiers.shift_key());
-                            tests.remember_selection(&mut self.chat.retained);
+                            tests.remember_selection(
+                                tests.saved_slot(
+                                    &mut self.chat.retained,
+                                    &mut self.chat.verification,
+                                ),
+                            );
                         }
                     }
                 }

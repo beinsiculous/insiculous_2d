@@ -12,8 +12,8 @@ pub(super) struct Roots {
     pub project: PathBuf,
     pub workspace: PathBuf,
     requested: PathBuf,
-    project_identity: (u64, u64),
-    workspace_identity: (u64, u64),
+    pub project_identity: (u64, u64),
+    pub workspace_identity: (u64, u64),
 }
 
 // A directory can be renamed and replaced while the approval prompt is visible.
@@ -64,33 +64,60 @@ pub(super) struct Retained {
     roots: Roots,
     output: Diagnostics,
     interrupted: bool,
+    choice: usize,
+    filter: String,
+}
+
+enum Origin {
+    Workspace,
+    Other,
+    Unavailable,
 }
 
 impl Chat {
     pub fn preview_tests(&mut self, other: &mut Chat, project: Option<PathBuf>) {
         let mut tests = Tests::preview(project);
         self.discard_mismatched(other, tests.roots.as_deref());
+        if let Some(saved) = &self.verification {
+            tests.operation.suggestion.clone_from(&saved.filter);
+        }
         if let Some(saved) = &self.retained {
             tests.summary = Some(saved.output.summary(saved.interrupted));
         }
         if self.attachment.is_some() {
-            if self.retained.is_none() {
+            let verification = match self.staged_result() {
+                Some(Origin::Workspace) => false,
+                Some(Origin::Other) => true,
+                Some(Origin::Unavailable) => {
+                    self.error =
+                        Some("No previous results for these lines. Selection still staged.");
+                    return;
+                }
+                None => self.retained.is_none(),
+            };
+            let saved = if verification {
+                &mut self.verification
+            } else {
+                &mut self.retained
+            };
+            if saved.is_none() {
                 self.error = Some("No previous results. Remove attachments before running tests.");
                 return;
             }
-            tests.preview_action(3, &mut self.retained);
+            tests.preview_action(3, saved);
         }
         self.library = Some(Library::Tests(tests));
     }
 
     fn discard_mismatched(&mut self, other: &mut Chat, roots: Option<&Roots>) {
         for chat in [self, other] {
-            if chat
-                .retained
-                .as_ref()
-                .is_some_and(|saved| Some(&saved.roots) != roots)
-            {
-                chat.retained = None;
+            for entry in [&mut chat.retained, &mut chat.verification] {
+                if entry
+                    .as_ref()
+                    .is_some_and(|saved| Some(&saved.roots) != roots)
+                {
+                    *entry = None;
+                }
             }
         }
     }
@@ -109,22 +136,73 @@ impl Chat {
         false
     }
 
+    // A cancelled run may have useful diagnostics but must never clear its predecessor.
+    fn staged_result(&self) -> Option<Origin> {
+        self.items().find_map(|item| {
+            let Some(Selection::Diagnostics(identity)) = &item.selection else {
+                return None;
+            };
+            let matches =
+                |saved: &Retained| std::sync::Arc::ptr_eq(identity, &saved.output.identity);
+            Some(if self.retained.as_deref().is_some_and(matches) {
+                Origin::Workspace
+            } else if self.verification.as_deref().is_some_and(matches) {
+                Origin::Other
+            } else {
+                Origin::Unavailable
+            })
+        })
+    }
     pub fn can_clear_staged(&self) -> bool {
-        self.retained.is_some()
-            && !self.pending
-            && self
-                .items()
-                .any(|item| matches!(item.selection, Some(Selection::Diagnostics)))
+        !self.pending
+            && matches!(
+                self.staged_result(),
+                Some(Origin::Workspace | Origin::Other)
+            )
     }
 
     pub fn clear_staged_results(&mut self) {
-        if self.can_clear_staged() {
-            self.retained = None;
+        if self.pending {
+            return;
+        }
+        match self.staged_result() {
+            Some(Origin::Other) => self.verification = None,
+            Some(Origin::Workspace) => self.retained = None,
+            _ => {}
         }
     }
 }
 
 impl Tests {
+    pub fn saved_slot<'a>(
+        &self,
+        workspace: &'a mut Option<Box<Retained>>,
+        other: &'a mut Option<Box<Retained>>,
+    ) -> &'a mut Option<Box<Retained>> {
+        if self.operation.workspace_tests() {
+            workspace
+        } else {
+            other
+        }
+    }
+    pub fn choose_operation(
+        &mut self,
+        workspace: &Option<Box<Retained>>,
+        other: &Option<Box<Retained>>,
+    ) {
+        if !self.operation.choosing || !self.operation.accept() {
+            return;
+        }
+        let saved = if self.operation.workspace_tests() {
+            workspace
+        } else {
+            other
+        };
+        self.cleared = false;
+        self.summary = saved
+            .as_ref()
+            .map(|saved| saved.output.summary(saved.interrupted));
+    }
     pub fn save_completion(&self, saved: &mut Option<Box<Retained>>) {
         let (Some(output), Some(roots)) = (&self.result, &self.roots) else {
             return;
@@ -134,6 +212,8 @@ impl Tests {
                 roots: (**roots).clone(),
                 output: output.clone(),
                 interrupted: false,
+                choice: self.operation.choice,
+                filter: self.operation.filter.clone(),
             }));
         }
     }
@@ -148,19 +228,26 @@ impl Tests {
     }
 
     pub fn preview_action(&mut self, number: usize, saved: &mut Option<Box<Retained>>) {
+        if number == 2 && self.confirming() {
+            self.operation.menu_start();
+            return;
+        }
         if let (true, Some(previous)) = (self.confirming(), saved.as_mut()) {
             match number {
                 3 if self.current() && self.roots.as_deref() == Some(&previous.roots) => {
+                    self.operation.choice = previous.choice;
+                    self.operation.filter.clone_from(&previous.filter);
                     self.result = Some(previous.output.reopen());
                     return;
                 }
                 4 => {
                     *saved = None;
-                    self.summary = Some("Previous results cleared.".into());
+                    self.summary = None;
+                    self.cleared = true;
                     return;
                 }
                 // Dropping the receiver on close also cancels an attempt.
-                6 => previous.interrupted = true,
+                6 if !self.has_next_page() => previous.interrupted = true,
                 _ => {}
             }
         }
@@ -183,6 +270,106 @@ mod tests {
         tests.result = Some(Diagnostics::new(message.into()));
         tests.save_completion(&mut chat.retained);
         chat.library = Some(Library::Tests(tests));
+    }
+
+    #[test]
+    fn reopening_a_filter_preserves_the_workspace_test_and_clears_only_its_own_result() {
+        let directory = workspace();
+        let mut chat = Chat::default();
+        finish(&mut chat, directory.path(), "Passed\nworkspace");
+        let mut filtered = Tests::preview(Some(directory.path().into()));
+        filtered.operation.choice = 1;
+        filtered.operation.filter = "UpperCase".into();
+        let mut result = Diagnostics::new("Failed (exit 101)\nerror".into());
+        result.operation = filtered.operation.label();
+        filtered.result = Some(result);
+        filtered.save_completion(&mut chat.verification);
+        chat.library = None;
+        chat.preview_tests(&mut Chat::default(), Some(directory.path().into()));
+        chat.library_action(2);
+        let Some(Library::Tests(tests)) = &mut chat.library else {
+            panic!()
+        };
+        assert_eq!(tests.operation.filter, "UpperCase");
+        tests.operation.choice = 4;
+        tests.choose_operation(&chat.retained, &chat.verification);
+        chat.library_action(3);
+        assert!(chat
+            .library
+            .as_ref()
+            .unwrap()
+            .instructions()
+            .contains("UpperCase"));
+        chat.library_action(2);
+        assert!(chat.can_clear_staged());
+        chat.clear_staged_results();
+        assert!(chat.verification.is_none() && chat.retained.is_some());
+        chat.preview_tests(&mut Chat::default(), Some(directory.path().into()));
+        assert!(chat.library.is_none());
+        assert!(chat.error.unwrap().contains("No previous results"));
+        chat.verification = chat.retained.take();
+
+        chat.preview_tests(&mut Chat::default(), Some(directory.path().into()));
+        assert!(chat.library.is_none());
+    }
+    #[test]
+    fn incomplete_output_cannot_clear_the_previous_run() {
+        let root = workspace();
+        let mut chat = Chat::default();
+        finish(&mut chat, root.path(), "Passed\nprior");
+        chat.verification = chat.retained.take();
+        let mut tests = Tests::preview(Some(root.path().into()));
+        tests.operation.choice = 1;
+        tests.result = Some(Diagnostics::new(
+            "Test count unknown · partial output".into(),
+        ));
+        let prior = chat.verification.as_ref().unwrap().output.identity.clone();
+        tests.save_completion(&mut chat.verification);
+        assert!(std::sync::Arc::ptr_eq(
+            &prior,
+            &chat.verification.as_ref().unwrap().output.identity
+        ));
+        tests.operation.choice = 3;
+        tests.result = Some(Diagnostics::new("Timed out\npartial".into()));
+        chat.library = Some(Library::Tests(tests));
+        chat.library_action(2);
+        assert!(!chat.can_clear_staged());
+        chat.clear_staged_results();
+        assert!(chat.verification.is_some());
+        chat.preview_tests(&mut Chat::default(), Some(root.path().into()));
+        assert!(chat.library.is_none());
+        assert_eq!(chat.attachment.unwrap().summary, "partial");
+        assert!(Diagnostics::new("No matching test verified".into()).completed());
+    }
+    #[test]
+    fn long_command_review_requires_each_page_and_restarts_after_changes() {
+        let root = workspace();
+        let mut tests = Tests::preview(Some(root.path().into()));
+        let mut saved = None;
+        tests.preview_action(2, &mut saved);
+        tests.operation.choice = 1;
+        tests.operation.filter = "a".repeat(96);
+        tests.choose_operation(&None, &None);
+        while tests.instructions().starts_with("Working directory") {
+            tests.preview_action(6, &mut saved);
+            assert!(!tests.busy());
+        }
+        assert!(tests.instructions().contains(&"a".repeat(96)));
+        assert!(tests.has_next_page());
+        tests.preview_action(6, &mut saved);
+        assert!(!tests.busy());
+        assert!(tests.instructions().contains("Trusted code"));
+        tests.preview_action(2, &mut saved);
+        tests.operation.filter = "b".repeat(96);
+        tests.choose_operation(&None, &None);
+        assert!(tests.has_next_page());
+        assert_eq!(tests.operation.page, 0);
+        while tests.instructions().starts_with("Working directory") {
+            tests.preview_action(6, &mut saved);
+            assert!(!tests.busy());
+        }
+        assert!(tests.instructions().contains(&"b".repeat(96)));
+        assert!(!tests.busy());
     }
 
     #[test]
