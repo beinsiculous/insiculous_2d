@@ -10,7 +10,7 @@ cargo run --features harness --example hello_world
 
 Press **F8** to open chat and **Enter** to send. Arrow keys, Home, End,
 Backspace and Delete edit the prompt. Scroll with the wheel, a trackpad,
-or Page Up and Page Down. Long transcripts show the visible line range. Press F9
+or Page Up and Page Down. Long transcripts show the visible line range. Press F9 then F6
 to reset the conversation or Escape to close. Closing preserves the draft
 and lets a pending request finish. After an error, edit the draft or press
 Enter to retry. Plain chat attaches no snapshot, screen or audio.
@@ -26,7 +26,7 @@ With an empty prompt, press **Up** to browse this assistant’s last four
 answered questions, newest first. **Down** moves forward and returns to a
 blank prompt after the newest question. Editing stops browsing so the arrows
 cannot overwrite your draft. Only the text returns. Check any current preview
-before pressing Enter. F9 clears recall along with the conversation.
+before pressing Enter. F9 then F6 clears recall along with the conversation.
 
 ## Read one answer
 
@@ -38,8 +38,7 @@ Use **Page Up** and **Page Down** or the wheel to scroll. On macOS use Command.
 In this view **F2** copies the full reply until you select a code block. It includes original code
 fences, indentation and line breaks. Visual wraps, the question and the reply
 number stay out of the clipboard. The draft remains editable. Sending, closing,
-opening sessions or attaching context leaves this view. F5 handoff still
-uses the latest completed exchange.
+opening sessions or attaching context leaves this view. F5 uses the selected exchange for handoff.
 
 Remove attachments before searching chat history or reading individual replies.
 Use **Ctrl+F** to search the active assistant’s four most recent completed
@@ -336,18 +335,39 @@ the panel discards unsent attachments. Closing during a send cannot recall it.
 A successful request consumes its attachment. A failed send leaves it ready
 to retry while chat stays open. Attachments are excluded from subsequent
 requests, although the assistant's answer may describe the attachment and
-remain in conversation history. Use F9 to clear that history.
+remain in conversation history. Use F9 then F6 to clear that history.
 
 ## Select a session or hand off an exchange
 
-Press **F5** in chat to check the project directory and destination. Remove
-attachments and wait for any pending turn first. **F1** switches to the
-other session without sending anything. Each keeps a separate draft and up
-to four completed turns in this window. F9 clears only the selected session.
-A new window starts fresh. There is no terminal session lookup, last-session
-fallback or provider-side resume. A disconnected turn leaves the previous answers
-intact for retry. Switching scenes within a project keeps
-history. Changing the asset base clears both sessions.
+Each window starts fresh. The last four completed turns travel with the
+next question. A failed turn keeps the draft for manual retry.
+
+Open **F5** in idle chat. The chooser identifies the project, active
+assistant and number of completed turns. **F1** switches without copying
+anything. Remove attachments first. Wait for any pending work.
+
+Read an older answer with Ctrl+Page Up before opening F5 to choose its
+exchange. Otherwise the latest completed exchange is selected. **F3**
+from the chooser reuses the exact question in an empty draft. Finish
+recall first. No attachment or permission comes with the question.
+
+**F2** previews the selected question and answer for the other assistant.
+Check for secrets, including attachments quoted in a reply. **F3** in
+this preview copies the displayed text into the other assistant’s draft.
+Nothing is sent until you send the draft yourself. Escape cancels.
+The destination needs an empty draft and history. The preview converts
+CRLF to LF and tabs to four spaces. For text beyond printable ASCII
+and line breaks, over 8192 bytes or too long to display in full, use
+F1 and write a summary.
+
+**F9** lists what the current assistant will lose. **F6** confirms,
+Escape cancels. Reset leaves manual checkpoints and actual Git staging
+alone. On project change the new chat starts without the old history.
+**F5** then **F4** restores the oldest parked draft for that assistant.
+With two parked drafts, recover one before continuing. Review private
+details and shorten oversized messages before sending. Replacing a
+document cancels a pending reply, even with chat closed. The question
+may already have reached the provider.
 
 Codex starts in the editor project directory. For games the directory is
 the asset base, stripping a final `assets` component. Use trusted projects.
@@ -363,22 +383,6 @@ directory with tools, MCP servers and session persistence disabled. Safe
 mode skips customizations such as CLAUDE.md. Managed policies and managed
 plugin hooks may still apply. The bridge does not copy Codex credentials.
 If unavailable, use F5 then F1 to return to Codex. No automatic retries.
-
-To try a transfer, ask Codex to remember “apricot” and reply OK, using
-plain ASCII. After the reply, press F5 then **F2**. Check the complete
-message for private text, including any secrets quoted by the assistant.
-**Esc** discards it. **F3** sends the preview to a fresh Claude session.
-Ask Claude which word it received. F5 then F1 returns to the Codex draft.
-
-Only the last successful question and answer travel with the displayed
-continuation instruction. No draft, attachment bytes, earlier turns or
-authentication data are copied by the bridge. Text is not redacted.
-The preview normalizes Windows line endings to LF and expands tabs to
-four spaces. A failed handoff stays editable in the Claude draft. Press
-Enter to retry. The input field displays line breaks as spaces.
-The destination must have no history or draft. Reset it first if needed.
-For text outside printable ASCII and line breaks, messages over 8192 bytes or a preview too large to fit,
-switch with F1 and type a short summary instead.
 
 For a game using the path dependency, run `cargo run --features engine_core/harness`
 from its checkout. The overlay uses the game's UI font. The native debug feature
@@ -468,7 +472,7 @@ Remove any pending or visible attachment preview to use these panel controls.
   synchronous and uses a new file for each save. Non-finite values such as
   NaN cause an explicit error before any file is written.
 - **F6** in the panel clears both pins and rolling history. Recording resumes
-  immediately. Existing files remain. F9 only resets chat.
+  immediately. Existing files remain. F9 then F6 only resets chat.
 
 The recorder sees gameplay events after chat capture, including physical
 keys, pointer coordinates, gamepad input and focus loss. Keys typed in game
@@ -564,7 +568,7 @@ INSICULOUS_SCENE_ADAPTER="$PWD/scripts/scene_adapter.py" target/debug/editor exa
 Select coin_1 in the hierarchy. Press F8, then F4. Enter `right`. Wait for the
 entire preview. Esc rejects it. Try again and press F3 to apply. Close the
 panel with Esc and use Ctrl+Z. F4 switches back to the previous chat and draft.
-F9 clears the local conversation. The included example uses no network or account.
+F9 then F6 clears the local conversation. The included example uses no network or account.
 
 The adapter is a trusted executable running as you with inherited environment
 and working directory. Approval protects editor operations only. Use an absolute

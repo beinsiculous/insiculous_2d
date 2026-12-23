@@ -11,6 +11,9 @@ pub(super) struct Sessions {
     other_draft: TextEditState,
     pub menu: Option<String>,
     transfer: Option<String>,
+    selected: Option<usize>,
+    reset: bool,
+    identity: Option<(u64, u64)>,
     pub reviewed: bool,
 }
 
@@ -48,17 +51,31 @@ impl Harness {
             self.composer.clear_project();
             self.clipboard.cancel();
             self.clipboard_notice = None;
+            if self.tools.active {
+                self.switch_tools();
+            }
             self.tools = super::scene::Tools::default();
-            self.chat = Chat::default();
-            self.sessions = Sessions::default();
+            self.chat
+                .change_project(std::mem::take(&mut self.draft.text));
+            self.sessions
+                .other
+                .change_project(std::mem::take(&mut self.sessions.other_draft.text));
+
+            self.sessions = Sessions {
+                other: std::mem::take(&mut self.sessions.other),
+                ..Sessions::default()
+            };
             self.draft = TextEditState::default();
             self.preview.cancel();
             self.refresh();
         }
+        self.sessions.identity = project
+            .as_deref()
+            .and_then(super::retained::directory_identity);
         self.chat.project = project.clone();
         self.sessions.assets = Some(assets.to_owned());
         self.sessions.other.project = project;
-        self.sessions.other.claude = true;
+        self.sessions.other.claude = !self.chat.claude;
     }
 
     pub(super) fn project_ready(&mut self) -> bool {
@@ -72,11 +89,24 @@ impl Harness {
                 self.chat.error = Some("Project unavailable. Check the asset directory.");
                 return false;
             };
+            self.sessions.identity = super::retained::directory_identity(&root);
+            if self.sessions.identity.is_none() {
+                self.chat.error = Some("Cannot verify project identity. Draft kept.");
+                return false;
+            }
             self.chat.project = Some(root.clone());
             self.sessions.other.project = Some(root);
             return true;
         }
-        if project_root(&assets) == previous {
+        let current = project_root(&assets);
+        let identity = current
+            .as_deref()
+            .and_then(super::retained::directory_identity);
+        if identity.is_none() || self.sessions.identity.is_none() {
+            self.chat.error = Some("Cannot verify project identity. Draft kept.");
+            return false;
+        }
+        if current == previous && identity == self.sessions.identity {
             return true;
         }
         if self.chat.attachment.is_some() {
@@ -85,7 +115,7 @@ impl Harness {
         }
         self.sessions.assets = None;
         self.bind_project(&assets);
-        self.chat.error = Some("Project changed or unavailable. Chat cleared.");
+
         false
     }
 
@@ -100,120 +130,169 @@ impl Harness {
         std::mem::swap(&mut self.draft, &mut self.sessions.other_draft);
     }
 
-    fn choose(&mut self) {
-        let Some(root) = &self.chat.project else {
-            self.chat.error = Some("Project unavailable. Reopen the project.");
-            return;
-        };
-        let target = if self.chat.claude { "Codex" } else { "Claude" };
-        let action = if self.sessions.other.transcript.is_empty() {
-            "Start"
-        } else {
-            "Resume"
-        };
-        let mut menu = format!(
-            "Project\n{}\n\nF1   {action} {target} without sharing\nEsc   Cancel\n\nLocal snapshots are saved manually.\nClaude uses your login or API key.\nIt may see your email and use your plan quota.",
-            root.display()
-        );
-        if !self.chat.claude {
-            menu.push_str("\n\nF2   Preview latest exchange for Claude");
+    fn session_prompt(&self, reset: bool) -> String {
+        let root = self
+            .chat
+            .project
+            .as_ref()
+            .map(|path| super::continuity::visible_path(path))
+            .unwrap_or_else(|| "Project unavailable".into());
+        if reset && self.tools.active {
+            return format!("Reset scene tools?\nDiscard {} draft bytes, scene replies and the last result.\nF6 confirm    Esc cancel",self.draft.text.len());
         }
-        self.leave_reader();
-        self.sessions.menu = Some(menu);
-        self.chat.error = None;
+        if reset {
+            self.chat.reset_preview(&root, self.draft.text.len())
+        } else {
+            self.chat
+                .chooser(&self.sessions.other, &root, self.sessions.selected)
+        }
     }
 
     fn prepare_transfer(&mut self) {
-        if self.sessions.other.pending
-            || !self.sessions.other.draft.is_empty()
-            || !self.sessions.other.transcript.is_empty()
-            || !self.sessions.other_draft.text.is_empty()
-        {
-            self.chat.error = Some("Switch to Claude and reset with F9 first.");
+        if !self.sessions.other_draft.text.is_empty() {
+            self.chat.error = Some("Destination has a draft. Switch first.");
             return;
         }
-        let Some(latest) = self.chat.transcript.back() else {
-            self.chat.error = Some("No completed exchange. F1 starts a separate chat.");
-            return;
-        };
-        let latest = latest.replace("\r\n", "\n").replace('\t', "    ");
-        let message = format!("Continue this conversation.\n\n{latest}");
-        if message.len() > 8192
-            || !message
-                .chars()
-                .all(|value| value == '\n' || (' '..='~').contains(&value))
+        match self
+            .chat
+            .transfer(&self.sessions.other, self.sessions.selected)
         {
-            self.chat.error = Some("Use F1 and type a short summary instead.");
-            return;
+            Err(reason) => self.chat.error = Some(reason),
+            Ok(message) => {
+                self.chat.error = None;
+                self.sessions.menu = Some(self.sessions.other.transfer_preview(&message));
+                self.sessions.transfer = Some(message);
+            }
         }
-        self.chat.error = None;
-        self.sessions.menu = Some(format!(
-            "To a fresh Claude chat. Check for secrets.\n\n{message}"
-        ));
-        self.sessions.transfer = Some(message);
     }
 
     fn stage_transfer(&mut self, message: String) {
         self.switch_session();
+        self.draft = TextEditState::default();
         self.draft.text.clone_from(&message);
         self.draft.end(false);
+        self.chat.error = None;
         self.chat.draft = message;
     }
 
     pub(super) fn session_key(&mut self, key: PhysicalKey, repeat: bool) -> bool {
         use KeyCode::*;
         if self.sessions.menu.is_none() {
-            if key != PhysicalKey::Code(F5) {
+            if !matches!(key, PhysicalKey::Code(F5 | F9)) || !self.open {
                 return false;
             }
-            if !repeat && !self.chat.pending {
-                if self.preview.busy() || self.chat.attachment.is_some() {
-                    self.chat.error = Some("Remove the attachment before switching.");
-                } else {
-                    if !self.project_ready() {
-                        return true;
-                    }
-                    self.choose();
-                    self.refresh();
-                }
+            if repeat
+                || !self.modifiers.is_empty()
+                || self.chat.pending
+                || self.sessions.other.pending
+                || self.preview.busy()
+            {
+                return true;
+            }
+            let reset = key == PhysicalKey::Code(F9);
+            if !reset && !self.chat.can_switch(&self.sessions.other) {
+                self.chat.error = Some("Remove attachments before switching.");
+            } else if reset || self.project_ready() {
+                self.sessions.reset = reset;
+                self.sessions.selected = self.chat.reading;
+                self.leave_reader();
+                self.chat.error = None;
+                self.sessions.menu = Some(self.session_prompt(reset));
+                self.refresh();
             }
             return true;
         }
         if repeat {
             return true;
         }
-        let transferring = self.sessions.transfer.is_some();
-        match key {
-            PhysicalKey::Code(Escape | F5 | F8) => {
-                self.chat.error = None;
-                if key == PhysicalKey::Code(F8) {
-                    self.open = false;
-                }
+        let cancel = matches!(key, PhysicalKey::Code(Escape | F5 | F8));
+        if cancel {
+            self.chat.error = None;
+            if key == PhysicalKey::Code(F8) {
+                self.open = false;
+                self.chat.hide_attachment();
+                self.preview.cancel();
             }
-            PhysicalKey::Code(F1) if !transferring && self.sessions.reviewed => {
-                self.chat.error = None;
-                self.switch_session()
-            }
-            PhysicalKey::Code(F2)
-                if !transferring && self.sessions.reviewed && !self.chat.claude =>
+        } else {
+            if !self.modifiers.is_empty()
+                || !self.sessions.reviewed
+                || self.chat.pending
+                || self.sessions.other.pending
+                || (!self.sessions.reset && !self.project_ready())
             {
-                self.prepare_transfer();
-                self.refresh();
                 return true;
             }
-            PhysicalKey::Code(F3) if transferring && self.sessions.reviewed => {
-                if !self.project_ready() {
+            if self.sessions.reset {
+                if key != PhysicalKey::Code(F6)
+                    || self.sessions.menu.as_ref() != Some(&self.session_prompt(true))
+                {
                     return true;
                 }
-                if let Some(message) = self.sessions.transfer.take() {
-                    self.stage_transfer(message);
-                    self.chat.send(false);
+                if self.tools.active {
+                    self.tools.last_result = None;
+                }
+                self.chat.send(true);
+                self.preview.cancel();
+                self.draft = TextEditState::default();
+                self.composer.clear_project();
+            } else if !self.chat.can_switch(&self.sessions.other) {
+                return true;
+            } else if let Some(message) = self.sessions.transfer.as_ref() {
+                if key != PhysicalKey::Code(F3) {
+                    return true;
+                }
+                if !self.sessions.other_draft.text.is_empty()
+                    || self
+                        .chat
+                        .transfer(&self.sessions.other, self.sessions.selected)
+                        .as_ref()
+                        != Ok(message)
+                {
+                    self.chat.error = Some("Session changed. Preview again.");
+                } else {
+                    self.stage_transfer(message.clone());
+                }
+            } else {
+                match key {
+                    PhysicalKey::Code(F1) => {
+                        self.chat.error = None;
+                        self.switch_session();
+                    }
+                    PhysicalKey::Code(F2) => {
+                        self.prepare_transfer();
+                        self.refresh();
+                        return true;
+                    }
+                    PhysicalKey::Code(F3 | F4) => {
+                        let recover = key == PhysicalKey::Code(F4);
+                        match self
+                            .chat
+                            .reuse(self.sessions.selected, &self.draft.text, recover)
+                        {
+                            Ok(question) => {
+                                self.draft.text = question;
+                                if !recover {
+                                    self.chat.select_reply(self.sessions.selected);
+                                }
+                                self.draft.end(false);
+                                if recover {
+                                    self.chat.recovered();
+                                }
+                            }
+                            Err(reason) => {
+                                self.chat.error = Some(reason);
+                                return true;
+                            }
+                        }
+                    }
+                    _ => return true,
                 }
             }
-            _ => return true,
         }
         self.sessions.menu = None;
         self.sessions.transfer = None;
+        self.sessions.selected = None;
+        self.sessions.reset = false;
         self.refresh();
         true
     }
@@ -222,9 +301,13 @@ impl Harness {
         if !self.sessions.reviewed {
             "Enlarge window or Esc to cancel"
         } else if self.sessions.transfer.is_some() {
-            "F3 send to Claude    Esc cancel"
+            "F3 copy to draft    Esc cancel"
+        } else if self.sessions.reset {
+            "F6 reset this chat    Esc cancel"
         } else {
-            self.chat.error.unwrap_or("Select a session or press Esc")
+            self.chat
+                .error
+                .unwrap_or("Select a session action or press Esc")
         }
     }
 }
@@ -309,6 +392,9 @@ mod tests {
             panel.chat.claude && panel.chat.transcript.is_empty() && panel.draft.text.is_empty()
         );
         press(&mut panel, F9);
+        assert!(panel.sessions.reset);
+        panel.sessions.reviewed = true;
+        press(&mut panel, F6);
         assert!(panel.chat.claude && panel.chat.project.is_some());
         press(&mut panel, F10);
         assert!(!panel.preview.busy());
@@ -324,6 +410,7 @@ mod tests {
         assert!(panel.sessions.transfer.is_none() && panel.sessions.menu.is_none());
         assert!(panel.chat.transcript.is_empty() && panel.sessions.other.transcript.is_empty());
         assert!(panel.draft.text.is_empty());
+        assert_eq!(panel.chat.recovery.as_deref(), Some("x"));
     }
 
     #[test]
@@ -379,6 +466,46 @@ mod tests {
     }
 
     #[test]
+    fn selected_exchange_stays_selected_and_transfer_only_populates_a_draft() {
+        let mut panel = conversation();
+        panel.chat.transcript.clear();
+        panel.chat.record("public".into(), "selected");
+        panel.chat.record("private".into(), "latest");
+        panel.draft = TextEditState::default();
+        panel.chat.select_reply(Some(0));
+        press(&mut panel, F5);
+        panel.sessions.reviewed = true;
+        press(&mut panel, F3);
+        assert_eq!(panel.draft.text, "public");
+        press(&mut panel, F5);
+        panel.sessions.reviewed = true;
+        press(&mut panel, F2);
+        panel.sessions.reviewed = true;
+        press(&mut panel, F3);
+        assert!(panel.chat.claude && !panel.chat.pending);
+        assert_eq!(
+            panel.draft.text,
+            "Continue this conversation.\n\nYou\npublic\n\nAssistant\nselected"
+        );
+        assert_eq!(panel.sessions.other_draft.text, "public");
+    }
+
+    #[test]
+    fn an_unsupported_shortcut_does_not_type_into_a_reset_draft() {
+        let mut panel = conversation();
+        press(&mut panel, F9);
+        panel.sessions.reviewed = true;
+        press(&mut panel, F6);
+        panel.modifiers = super::super::clipboard::COMMAND;
+        panel.press(PhysicalKey::Code(KeyZ), Some("z"), false);
+        assert!(panel.draft.text.is_empty());
+        panel.modifiers =
+            winit::keyboard::ModifiersState::CONTROL | winit::keyboard::ModifiersState::ALT;
+        panel.press(PhysicalKey::Code(KeyE), Some("€"), false);
+        assert_eq!(panel.draft.text, "€");
+    }
+
+    #[test]
     fn closed_panel_leaves_session_shortcut_to_the_game() {
         let mut panel = Harness::default();
         assert!(!panel.owns(
@@ -387,5 +514,53 @@ mod tests {
             false,
             &input::InputHandler::new()
         ));
+    }
+    #[test]
+    fn unavailable_project_reset_waits_for_approval_and_keeps_other_chat() {
+        let project = tempfile::tempdir().unwrap();
+        let mut panel = Harness::default();
+        panel.bind_project(project.path().to_str().unwrap());
+        press(&mut panel, F8);
+        panel.chat.record("active".into(), "reply");
+        panel.sessions.other.record("other".into(), "reply");
+        drop(project);
+        press(&mut panel, F9);
+        assert_eq!(panel.sessions.other.answer(0), Some("reply"));
+        assert_eq!(panel.chat.answer(0), Some("reply"));
+        assert!(panel.sessions.reset);
+        panel.sessions.reviewed = true;
+        press(&mut panel, F6);
+        assert!(panel.chat.transcript.is_empty());
+        assert_eq!(panel.sessions.other.answer(0), Some("reply"));
+    }
+
+    #[test]
+    fn project_change_preserves_the_active_assistant_and_both_recoveries() {
+        let project = tempfile::tempdir().unwrap();
+        let mut panel = conversation();
+        panel.switch_session();
+        panel.draft.insert_char('y');
+        panel.bind_project(project.path().to_str().unwrap());
+        assert!(panel.chat.claude);
+        assert_eq!(panel.chat.recovery.as_deref(), Some("y"));
+        assert_eq!(panel.sessions.other.recovery.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn missing_identity_never_discards_history() {
+        let mut panel = conversation();
+        panel.sessions.identity = None;
+        press(&mut panel, F5);
+        assert_eq!(panel.chat.transcript.len(), 2);
+    }
+
+    #[test]
+    fn local_reset_works_without_an_open_project() {
+        let mut panel = Harness::default();
+        press(&mut panel, F8);
+        panel.draft.insert_char('x');
+        press(&mut panel, F9);
+        assert!(panel.sessions.reset);
+        assert_eq!(panel.draft.text, "x");
     }
 }

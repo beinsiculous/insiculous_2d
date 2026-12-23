@@ -112,7 +112,7 @@ impl Attachment {
     }
 }
 
-fn hidden(character: char) -> bool {
+pub(super) fn hidden(character: char) -> bool {
     (character.is_control() && !matches!(character, '\n' | '\t'))
         || matches!(character,'\u{ad}'|'\u{61c}'|'\u{200b}'..='\u{200f}'|'\u{2028}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}')
 }

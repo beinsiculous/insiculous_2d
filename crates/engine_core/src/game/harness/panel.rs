@@ -458,7 +458,7 @@ impl Harness {
             } else {
                 "Working...    Ctrl+. cancel"
             }
-        } else if self.tools.active {
+        } else if self.tools.active && self.sessions.menu.is_none() {
             self.tools.status()
         } else if self.tools.reviewing() && self.sessions.menu.is_none() {
             "F4 review edit (clear attachments first)"

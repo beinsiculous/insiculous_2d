@@ -85,7 +85,7 @@ pub(super) struct Tools {
     proposal: Option<Proposal>,
     decision: Option<bool>,
     submit: Option<KeyCode>,
-    last_result: Option<Value>,
+    pub(super) last_result: Option<Value>,
     pub visible: bool,
 }
 
@@ -138,7 +138,7 @@ impl Tools {
 }
 
 impl Harness {
-    fn switch_tools(&mut self) {
+    pub(super) fn switch_tools(&mut self) {
         self.leave_reader();
         std::mem::swap(&mut self.chat, &mut self.tools.parked);
         std::mem::swap(&mut self.draft, &mut self.tools.draft);
@@ -151,6 +151,9 @@ impl Harness {
     pub(super) fn tool_key(&mut self, key: PhysicalKey, repeat: bool) -> bool {
         use KeyCode::*;
         if !self.open || !self.tools.enabled() {
+            return false;
+        }
+        if self.sessions.menu.is_some() {
             return false;
         }
         if self.tools.active && self.tools.reviewing() {
@@ -193,10 +196,7 @@ impl Harness {
                 self.tools.submit = Some(key)
             }
             PhysicalKey::Code(F9) if !repeat && self.tools.turn.is_none() => {
-                self.tools.last_result = None;
-                self.chat = Chat::default();
-                self.draft = TextEditState::default();
-                self.layout = Layout::default();
+                return self.session_key(key, repeat);
             }
             PhysicalKey::Code(
                 F1 | F2 | F3 | F5 | F6 | F7 | F8 | F9 | F10 | F11 | F12 | Enter | NumpadEnter
@@ -382,6 +382,26 @@ impl Harness {
 mod isolation_tests {
     use super::*;
 
+    #[test]
+    fn scene_reset_requires_a_visible_confirmation_and_keeps_the_parked_chat() {
+        let mut panel = Harness {
+            open: true,
+            ..Default::default()
+        };
+        panel.tools.adapter = Some("fixture".into());
+        panel.chat.transcript.push_back("private".into());
+        panel.switch_tools();
+        panel.draft.insert_char('x');
+        let press = |panel: &mut Harness, key| panel.press(PhysicalKey::Code(key), None, false);
+        press(&mut panel, KeyCode::F9);
+        press(&mut panel, KeyCode::F6);
+        assert_eq!(panel.draft.text, "x");
+        panel.sessions.reviewed = true;
+        press(&mut panel, KeyCode::F6);
+        assert!(panel.draft.text.is_empty());
+        panel.switch_tools();
+        assert_eq!(panel.chat.transcript, ["private"]);
+    }
     #[test]
     fn late_adapter_replies_stay_with_scene_tools_after_switching_back() {
         let mut panel = Harness::default();

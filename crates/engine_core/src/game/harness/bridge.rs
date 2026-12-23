@@ -83,6 +83,8 @@ impl Question {
 pub(super) struct Chat {
     pub project: Option<std::path::PathBuf>,
     pub claude: bool,
+    pub recovery: Option<String>,
+    pub next_recovery: Option<String>,
     pub draft: String,
     // Keep the original text because a question can contain the transcript's delimiters.
     pub questions: std::collections::VecDeque<String>,

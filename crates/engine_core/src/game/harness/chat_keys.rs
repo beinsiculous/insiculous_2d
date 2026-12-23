@@ -1,5 +1,5 @@
-use super::{attachment, clipboard, panel, Harness, REMOVE_PREVIEW};
-use ui::TextEditState;
+use super::{attachment, clipboard, Harness, REMOVE_PREVIEW};
+
 use winit::keyboard::{KeyCode, PhysicalKey};
 impl Harness {
     pub(super) fn press_chat_key(&mut self, key: PhysicalKey, text: Option<&str>, repeat: bool) {
@@ -78,12 +78,6 @@ impl Harness {
                     self.chat.send(false);
                 }
             }
-            PhysicalKey::Code(F9) if !repeat => {
-                self.chat.send(true);
-                self.draft = TextEditState::default();
-                self.layout = panel::Layout::default();
-                self.scroll = 0;
-            }
             PhysicalKey::Code(direction @ (ArrowUp | ArrowDown)) => {
                 if shift {
                     self.chat.recall_depth = 0;
@@ -112,6 +106,9 @@ impl Harness {
             PhysicalKey::Code(ArrowRight) => self.draft.move_right(shift),
             PhysicalKey::Code(Home) => self.draft.home(shift),
             PhysicalKey::Code(End) => self.draft.end(shift),
+            // Some layouts provide printable shortcut text. Preserve Windows AltGr.
+            _ if self.modifiers.super_key()
+                || self.modifiers.control_key() && !self.modifiers.alt_key() => {}
             _ => {
                 for character in text
                     .unwrap_or_default()

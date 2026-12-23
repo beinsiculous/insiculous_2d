@@ -8,6 +8,7 @@ mod checked_file;
 mod clipboard;
 mod composer;
 mod context;
+mod continuity;
 mod diagnostics;
 mod explorer;
 mod library;
@@ -69,6 +70,7 @@ impl Harness {
                 self.modifiers = Default::default();
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.sessions.reviewed = false;
                 self.preview.visible = false;
                 self.layout.invalidate_hits()
             }
@@ -202,6 +204,14 @@ impl Harness {
             self.composer.cancel();
             self.clipboard_notice = None;
         }
+        if self.open
+            && self.chat.next_recovery.is_some()
+            && self.sessions.menu.is_none()
+            && !matches!(key, PhysicalKey::Code(F5 | F9 | F8 | Escape))
+        {
+            self.chat.error = Some("Two parked drafts. F5 then F4 to recover before typing.");
+            return;
+        }
         if self.library_key(key, text, repeat)
             || self.tool_key(key, repeat)
             || self.session_key(key, repeat)
@@ -322,7 +332,13 @@ mod tests {
         press(&mut panel, Escape);
         press(&mut panel, PageUp);
         assert_eq!(panel.chat.reading, Some(0));
+        panel.modifiers = Default::default();
         press(&mut panel, F9);
+        assert_eq!(panel.chat.transcript.len(), 1);
+        press(&mut panel, F6);
+        assert_eq!(panel.chat.transcript.len(), 1);
+        panel.sessions.reviewed = true;
+        press(&mut panel, F6);
         assert_eq!(panel.chat.reading, None);
         assert!(panel.chat.transcript.is_empty());
     }
