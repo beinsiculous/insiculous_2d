@@ -111,13 +111,10 @@ pub fn matching_sheet(
     reference: &SpriteSheet,
     candidate: &SpriteSheet,
 ) -> bool {
-    let dimensions = |sheet: &SpriteSheet| {
-        assets
-            .get_texture(sheet.texture)
-            .map(|texture| (texture.width, texture.height))
+    let Some(size) = assets.texture_size(reference.texture) else {
+        return false;
     };
-    dimensions(reference).is_some()
-        && dimensions(reference) == dimensions(candidate)
+    assets.texture_size(candidate.texture) == Some(size)
         && reference.grid == candidate.grid
         && reference.clips == candidate.clips
 }

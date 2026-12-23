@@ -321,3 +321,16 @@ fn legacy_pause_still_uses_four_fixed_actions() {
     assert_eq!(action, crate::pause::PauseAction::Restart);
     assert!(!pause.take_players_request());
 }
+
+#[test]
+fn interchangeable_sheets_require_live_equal_pixel_sizes_even_without_a_gpu() {
+    let mut assets = crate::AssetManager::headless(crate::AssetConfig::default());
+    let mut body = SpriteSheet::placeholder();
+    let mut lid = SpriteSheet::placeholder();
+    assert!(!matching_sheet(&assets, &body, &lid));
+    body.texture = assets.create_solid_color(32, 64, [255; 4]).unwrap();
+    lid.texture = assets.create_solid_color(32, 64, [128; 4]).unwrap();
+    assert!(matching_sheet(&assets, &body, &lid));
+    lid.texture = assets.create_solid_color(64, 32, [255; 4]).unwrap();
+    assert!(!matching_sheet(&assets, &body, &lid));
+}

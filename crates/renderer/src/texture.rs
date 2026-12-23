@@ -442,6 +442,19 @@ impl TextureManager {
 mod tests {
     use super::*;
 
+    #[test]
+    fn headless_dimensions_follow_successful_replacement_and_removal() {
+        let mut manager = TextureManager::headless();
+        let handle = manager.create_solid_color(1, 2, [255; 4]).unwrap();
+        assert_eq!(manager.texture_size(handle), Some((1, 2)));
+        assert!(manager.replace_rgba(handle, 2, 1, &[]).is_err());
+        assert_eq!(manager.texture_size(handle), Some((1, 2)));
+        assert!(!manager.replace_rgba(handle, 2, 1, &[0; 8]).unwrap());
+        assert_eq!(manager.texture_size(handle), Some((2, 1)));
+        assert!(manager.remove_texture(handle));
+        assert_eq!(manager.texture_size(handle), None);
+    }
+
     /// `Sprite::default()` carries `TextureHandle::default()`; it must be the
     /// built-in white so a flat-colour sprite renders its tint instead of
     /// sampling nothing.
