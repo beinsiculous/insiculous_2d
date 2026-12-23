@@ -80,7 +80,10 @@ fn reject_malformed_replies_and_outside_edits() {
     let path = directory.path().join("sample.rs");
     assert_eq!(review.output, "private\n  new\n\tline\ntail");
     fs::write(&path, "changed\nold\ncode\ntail").unwrap();
-    assert_eq!(review.excerpt.write(&review.output).unwrap_err(), STALE);
+    assert_eq!(
+        review.excerpt.write(&review.output, false).unwrap_err(),
+        STALE
+    );
     assert!(fs::read_to_string(&path).unwrap().starts_with("changed"));
 }
 fn wait(review: &mut Review, undo: &mut Option<Box<Undo>>) {
@@ -265,4 +268,32 @@ fn back_returns_to_the_last_decision_and_crosses_unchanged_targets() {
     assert!(review.instructions().contains("Edit 2 of 2"));
     review.action(4, &undo);
     assert!(review.instructions().contains("Edit 1 of 2"));
+}
+
+#[test]
+fn final_write_requires_edit_permission_and_recoverable_text() {
+    let (_directory, mut excerpt) = selection("first\nold\ncode");
+    excerpt.propose = false;
+    assert_eq!(excerpt.write("safe", false).unwrap_err(), INVALID);
+    excerpt.propose = true;
+    for output in [
+        "bad\0".into(),
+        "bad\r".into(),
+        "a".repeat(super::super::source::LIMIT as usize + 1),
+    ] {
+        assert_eq!(excerpt.write(&output, false).unwrap_err(), INVALID);
+    }
+    assert_eq!(
+        fs::read_to_string(&excerpt.original.path).unwrap(),
+        "first\nold\ncode"
+    );
+    let review = excerpt.review("```\nnew\n```").unwrap();
+    fs::write(&review.excerpt.original.path, "stale").unwrap();
+    let mut workflow = Workflow::single(review, Vec::new(), String::new());
+    while workflow.busy() {
+        workflow.poll(&mut Vec::new());
+        std::thread::yield_now();
+    }
+    assert!(workflow.instructions().contains(STALE));
+    assert!(workflow.instructions().contains("Esc returns to source"));
 }

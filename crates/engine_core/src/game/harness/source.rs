@@ -136,9 +136,7 @@ impl Chat {
         let Some(Library::Source(viewer)) = &mut self.library else {
             return false;
         };
-        let (Some(Ok(original)), Some(target)) =
-            (&viewer.preview, viewer.targets.get(viewer.selected))
-        else {
+        let Some((original, target)) = viewer.opened() else {
             return false;
         };
         let current_root = original
@@ -249,6 +247,12 @@ impl Chat {
 }
 
 impl Viewer {
+    pub fn opened(&self) -> Option<(&Arc<Original>, &Reference)> {
+        Some((
+            self.preview.as_ref()?.as_ref().ok()?,
+            self.targets.get(self.selected)?,
+        ))
+    }
     pub fn from_project(
         explorer: Box<super::explorer::Explorer>,
         target: Reference,

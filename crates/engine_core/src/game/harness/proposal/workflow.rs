@@ -6,6 +6,7 @@ use super::{
 
 #[derive(Default)]
 pub(in super::super) struct Workflow {
+    pub return_source: Option<Box<super::super::source::Viewer>>,
     request: String,
     items: Vec<Attachment>,
     changes: Vec<Change>,
@@ -21,6 +22,16 @@ pub(in super::super) struct Workflow {
 }
 
 impl Workflow {
+    pub fn single(mut review: Review, items: Vec<Attachment>, request: String) -> Self {
+        review.verify();
+        Self {
+            file: Some(review),
+            items,
+            request,
+            ..Self::default()
+        }
+    }
+
     pub fn propose(
         items: Vec<Attachment>,
         reply: &str,
@@ -30,19 +41,19 @@ impl Workflow {
             .iter()
             .map(|item| item.target().cloned().ok_or(super::INVALID))
             .collect::<Result<Vec<_>, _>>()?;
-        let mut workflow = Self {
+        if targets.len() == 1 {
+            return Ok(Self::single(
+                targets.remove(0).review(reply)?,
+                items,
+                request,
+            ));
+        }
+        Ok(Self {
             items,
             request,
+            changes: replacements::parse(targets, reply)?,
             ..Self::default()
-        };
-        if targets.len() == 1 {
-            let mut review = targets.remove(0).review(reply)?;
-            review.verify();
-            workflow.file = Some(review);
-        } else {
-            workflow.changes = replacements::parse(targets, reply)?;
-        }
-        Ok(workflow)
+        })
     }
     pub fn undo(entries: &[Undo], index: usize) -> Self {
         Self {
@@ -87,6 +98,17 @@ impl Workflow {
                     &["F6 Restore", "F4 Back", "F2 Next file"]
                 } else {
                     &["F3 Next", "F4 Back", "F2 Next file"]
+                };
+            }
+            if self.items.is_empty() && self.changes.is_empty() {
+                return if self.written || file.result.is_some() && file.result != Some(FAILED) {
+                    &[]
+                } else if file.confirming_write() {
+                    &["F6 Apply file", "F4 Back"]
+                } else if file.page == 0 {
+                    &["F3 Next"]
+                } else {
+                    &["F3 Next", "F4 Back"]
                 };
             }
             if self.written {
@@ -138,7 +160,15 @@ impl Workflow {
     }
     pub fn instructions(&self) -> String {
         let mut text = if let Some(file) = &self.file {
-            file.instructions()
+            let mut instructions = file.instructions();
+            if self.items.is_empty()
+                && self.changes.is_empty()
+                && self.undo_index.is_none()
+                && !self.written
+            {
+                instructions.push_str("\nEsc returns to source without saving.");
+            }
+            instructions
         } else if let Some(change) = self.changes.get(self.selecting) {
             let rows = change.rows();
             let start = self.page * PAGE;
@@ -281,6 +311,7 @@ impl Workflow {
         if !file.saved {
             return true;
         }
+        self.return_source = None;
         self.written = true;
         let path = &file.excerpt.original.path;
         undo.retain(|old| old.excerpt.original.path != *path);

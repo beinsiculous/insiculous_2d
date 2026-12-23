@@ -16,24 +16,49 @@ pub(super) struct Excerpt {
     original: Arc<Original>,
     target: Reference,
     root: PathBuf,
-    range: RangeInclusive<usize>,
+    pub(super) range: RangeInclusive<usize>,
     pub propose: bool,
     pub slot: u8,
 }
 
 impl Excerpt {
-    pub fn stage(
+    pub(super) fn from_source(
         original: Arc<Original>,
         target: Reference,
         range: RangeInclusive<usize>,
         propose: bool,
-    ) -> Result<Attachment, &'static str> {
+    ) -> Result<Self, &'static str> {
         let root = original
             .path
             .ancestors()
             .nth(std::path::Path::new(&target.path).components().count())
             .ok_or(STALE)?
             .to_owned();
+        if propose
+            && (original.identity.is_none()
+                || original.metadata.permissions().readonly()
+                || original.text.replace("\r\n", "").contains('\r')
+                || (original.text.contains("\r\n")
+                    && original.text.replace("\r\n", "").contains('\n')))
+        {
+            return Err("Needs writable, single-link text with consistent endings.");
+        }
+        Ok(Self {
+            original,
+            target,
+            root,
+            range,
+            propose,
+            slot: 0,
+        })
+    }
+
+    pub fn stage(
+        original: Arc<Original>,
+        target: Reference,
+        range: RangeInclusive<usize>,
+        propose: bool,
+    ) -> Result<Attachment, &'static str> {
         let selected = original
             .text
             .lines()
@@ -50,23 +75,7 @@ impl Excerpt {
         {
             return Err("Selection contains unsupported control characters.");
         }
-        if propose
-            && (original.identity.is_none()
-                || original.metadata.permissions().readonly()
-                || original.text.replace("\r\n", "").contains('\r')
-                || (original.text.contains("\r\n")
-                    && original.text.replace("\r\n", "").contains('\n')))
-        {
-            return Err("Needs writable, single-link text with consistent endings.");
-        }
-        let excerpt = Self {
-            original,
-            target,
-            root,
-            range,
-            propose,
-            slot: 0,
-        };
+        let excerpt = Self::from_source(original, target, range, propose)?;
         let summary = format!("{}\n{selected}", excerpt.location());
         if summary.len() > 4096 {
             return Err("Reduce selection to 4096 bytes including the path.");
@@ -135,7 +144,17 @@ impl Excerpt {
 
     // Trusted single-writer project. Atomic rename prevents partial files, but another
     // writer must not race the final comparison and rename.
-    fn write(&self, output: &str) -> Result<Option<Arc<Original>>, &'static str> {
+    fn write(&self, output: &str, restoring: bool) -> Result<Option<Arc<Original>>, &'static str> {
+        if !self.propose
+            || output.len() as u64 > super::source::LIMIT
+            || !restoring
+                && output
+                    .chars()
+                    .any(|letter| letter.is_control() && !matches!(letter, '\t' | '\n' | '\r'))
+            || output.replace("\r\n", "").contains('\r')
+        {
+            return Err(INVALID);
+        }
         self.current()?;
         let path = &self.original.path;
         let mut temporary =
@@ -173,7 +192,7 @@ impl Excerpt {
     }
 }
 
-fn diff_rows(old: &str, new: &str) -> Vec<String> {
+pub(super) fn diff_rows(old: &str, new: &str) -> Vec<String> {
     let mut rows = Vec::new();
     for (sign, body) in [('-', old), ('+', new)] {
         if body.is_empty() {
@@ -234,7 +253,7 @@ pub(super) struct Review {
 }
 
 impl Review {
-    fn new(
+    pub(super) fn new(
         excerpt: Excerpt,
         output: String,
         rows: Vec<String>,
@@ -328,13 +347,14 @@ impl Review {
     }
     fn start(&mut self, write: bool) {
         let excerpt = self.excerpt.clone();
+        let restoring = self.change.is_none();
         let output = write.then(|| self.output.clone());
         let (sender, receiver) = mpsc::channel();
         self.result = None;
         if std::thread::Builder::new()
             .spawn(move || {
                 let result = match output {
-                    Some(text) => excerpt.write(&text),
+                    Some(text) => excerpt.write(&text, restoring),
                     None => excerpt.current().map(|()| None),
                 };
                 let _ = sender.send(result);
@@ -373,10 +393,16 @@ impl Review {
                             "Replacement saved. Esc, then Ctrl+U to undo."
                         })
                     } else {
-                        Some("Saved. File could not be verified for undo.")
+                        Some(
+                            "Write completed. Verify the file before continuing. Undo unavailable.",
+                        )
                     }
                 } else {
-                    Some("Original restored. Esc returns to chat.")
+                    Some(if saved.is_some() {
+                        "Original restored. Esc returns to chat."
+                    } else {
+                        "Restore completed. Verify the file before continuing."
+                    })
                 }
             }
             Ok(Err(error)) => Some(error),
