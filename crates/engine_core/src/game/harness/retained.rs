@@ -73,6 +73,13 @@ impl Chat {
         if let Some(saved) = &self.retained {
             tests.summary = Some(saved.output.summary(saved.interrupted));
         }
+        if self.attachment.is_some() {
+            if self.retained.is_none() {
+                self.error = Some("No previous results. Remove attachments before running tests.");
+                return;
+            }
+            tests.preview_action(3, &mut self.retained);
+        }
         self.library = Some(Library::Tests(tests));
     }
 
@@ -105,12 +112,9 @@ impl Chat {
     pub fn can_clear_staged(&self) -> bool {
         self.retained.is_some()
             && !self.pending
-            && matches!(
-                self.attachment
-                    .as_ref()
-                    .and_then(|attachment| attachment.selection.as_ref()),
-                Some(Selection::Diagnostics)
-            )
+            && self
+                .items()
+                .any(|item| matches!(item.selection, Some(Selection::Diagnostics)))
     }
 
     pub fn clear_staged_results(&mut self) {

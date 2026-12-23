@@ -41,7 +41,7 @@ number stay out of the clipboard. The draft remains editable. Sending, closing,
 opening sessions or attaching context leaves this view. F5 handoff still
 uses the latest completed exchange.
 
-Remove attachments and wait for idle chat before searching or reading.
+Remove attachments before searching chat history or reading individual replies.
 Use **Ctrl+F** to search the active assistant’s four most recent completed
 exchanges. Type up to 64 characters. Each matching exchange appears once,
 newest first. **F1–F4** open the corresponding answer. In the reader **F1**
@@ -57,6 +57,33 @@ the answer. Compiler columns and line ranges open at the first line.
 reply or the full transcript, newest answer first. Select with Left and Right,
 press Enter to open, then use Up and Down for 32-line sections and Page Up or
 Page Down to scroll. Escape returns to the conversation.
+
+**Ctrl+I** (Command+I on macOS) shows the next request. Check the assistant,
+project access, draft size, history count and staged items. Source and
+diagnostics each allow 4096 UTF-8 bytes. Application summaries allow 1024
+ASCII bytes. **F1** cycles previews. **F2 in the context list** removes
+the marked item. Escape returns to chat. Close discards unsent previews.
+
+For an ordinary question you can combine one source selection, one diagnostic
+selection and one frozen application snapshot. Run tests first. With items
+staged, **Ctrl+T** goes straight to retained output and cannot start a run.
+Use **Ctrl+P** or **Ctrl+L** to select more context. **F2 in a source or
+diagnostic view** stages those lines. Remove a duplicate before replacing
+it. An edit request requires an empty list.
+
+Read every preview from the top with Page Down. If you skipped a section,
+page back up and review it. Invisible Unicode formatting characters are
+shown as escapes in the preview. The original selection goes to the assistant.
+
+For multiple items, read each preview through the end, then press **F2 in
+chat** to mark it reviewed. Check the send label for the full list. Changes
+to the list or preview layout require fresh review. **Ctrl+Enter** sends
+the question with reviewed items once. Plain Enter keeps them local. A
+failed or cancelled turn keeps the draft and open previews for deliberate
+retry. History contains completed questions and answers. An answer can
+quote attached data.
+
+In the engine, Codex can receive state or a window image. In the context list use **F3** for state or **F10** for a window image. Claude accepts selected source and diagnostic text.
 
 **Ctrl+P** (Command+P on macOS) opens Project files from idle chat. Check
 the source root and operation first. **F6** steps through long roots and
@@ -208,11 +235,11 @@ place of Ctrl. The scene tools and session chooser have separate controls.
 - **Ctrl+Shift+C** copies that reply even when a draft is present. The
   draft and any attachment stay in place. The reply can quote earlier context.
 
-## Preview a single attachment
+## Preview application context
 
 With chat open, press **F7** for state or **F10** for a window image. Wait for
-the preview, check it, then press Enter with a question. Press the same key
-again to remove the attachment. Choosing the other kind replaces it. Closing
+the preview, check it, then press Ctrl+Enter with a question. Press the same key
+again to remove the attachment. Remove it before choosing the other kind. Closing
 the panel discards unsent attachments. Closing during a send cannot recall it.
 
 - **State** shows UTC time, frame number, entity count and simulation delta.

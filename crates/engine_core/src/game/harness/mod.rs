@@ -2,6 +2,7 @@
 
 mod attachment;
 mod bridge;
+mod context;
 mod chat_keys;
 mod checked_file;
 mod clipboard;
@@ -383,6 +384,9 @@ mod tests {
     fn the_draft_survives_capture_but_enter_cannot_race_the_preview() {
         let mut panel = Harness::default();
         panel.press(PhysicalKey::Code(KeyCode::F8), None, false);
+        panel.press(PhysicalKey::Code(KeyCode::F10), None, false);
+        assert!(!panel.preview.busy() && panel.chat.attachment.is_none());
+        panel.bind_project(".");
         panel.press(PhysicalKey::Code(KeyCode::F10), None, false);
         panel.press(PhysicalKey::Code(KeyCode::KeyA), Some("a"), false);
         panel.press(PhysicalKey::Code(KeyCode::Enter), None, false);

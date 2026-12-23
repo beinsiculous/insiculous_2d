@@ -6,6 +6,7 @@ use super::{
 use std::sync::mpsc::Receiver;
 
 pub(super) enum Library {
+    Manifest(String),
     Project(Box<super::explorer::Explorer>),
     Tests(super::test_runner::Tests),
     Review(Box<super::proposal::Review>),
@@ -31,6 +32,7 @@ impl Library {
 
     pub fn instructions(&self) -> String {
         match self {
+            Self::Manifest(text) => text.clone(),
             Self::Project(browser) => browser.header(),
             Self::Tests(tests) => tests.instructions(),
             Self::Review(review) => review.instructions(),
@@ -79,6 +81,7 @@ impl Library {
 
     pub fn controls(&self) -> &'static [&'static str] {
         match self {
+            Self::Manifest(_) => &["F1 Next preview", "F2 Remove shown"],
             Self::Project(_) => &[],
             Self::Tests(tests) if tests.confirming() => &["F6 Run tests    Esc back"],
             Self::Tests(tests) if tests.busy() => &["F1 Cancel tests"],
@@ -220,6 +223,15 @@ impl Chat {
     }
 
     pub fn library_action(&mut self, number: usize) {
+        if matches!(self.library, Some(Library::Manifest(_))) {
+            match number {
+                1 => self.next_item(),
+                2 => self.remove_item(),
+                _ => return,
+            }
+            self.library = None;
+            return;
+        }
         if let Some(Library::Tests(tests)) = &mut self.library {
             if let Some(result) = &mut tests.result {
                 if number == 4 {
@@ -229,13 +241,16 @@ impl Chat {
                     let Some(attachment) = result.attachment() else {
                         return;
                     };
-                    self.attachment = Some(attachment);
-                    self.error = None;
+                    if let Err(error) = self.add_item(attachment) {
+                        self.error = Some(error);
+                    }
                     self.library = None;
                 }
                 return;
             }
-            tests.preview_action(number, &mut self.retained);
+            if self.attachment.is_none() {
+                tests.preview_action(number, &mut self.retained);
+            }
             return;
         }
         if let Some(Library::Review(review)) = &mut self.library {

@@ -114,6 +114,36 @@ class ConversationTests(unittest.TestCase):
             self.assertEqual(bridge.respond(dict(request, **extra), history, answer)["error"], "invalid_context")
         self.assertEqual(len(prompts), 2)
 
+    def test_combined_context_requires_a_marker_and_never_enables_edits(self):
+        seen = []
+        def provider(prompt, image=None):
+            self.assertNotIn("Propose replacement", prompt)
+            seen.append((json.loads(prompt.split("\n", 1)[1]), image))
+            return "ok"
+        history = []
+        source = dict(text="src/main.rs:3\nπ", propose=False)
+        request = dict(id=1, message="why", combined=True, source=source,
+                       diagnostics="error", context="frame", png_hex=PIXEL.hex())
+        for invalid in [dict(request, combined=1), dict(request, combined=False),
+                        dict(request, source=dict(source, propose=True)), dict(request, diagnostics=""),
+                        dict(request, command="go"), dict(id=1, message="why", combined=True, source=source)]:
+            self.assertIn("error", bridge.respond(invalid, history, provider))
+        self.assertFalse(seen)
+        self.assertEqual(bridge.respond(request, history, provider)["reply"], "ok")
+        self.assertEqual(seen[0], (dict(question="why", history=[], source=source["text"],
+                                        diagnostics="error", attachment="frame"), PIXEL))
+        bridge.respond(dict(id=2, message="next"), history, provider)
+        self.assertEqual(seen[1], (dict(question="next", history=[dict(question="why", answer="ok")]), None))
+
+    def test_worst_case_combined_frame_includes_full_history_and_image(self):
+        turn = dict(question="\x01" * bridge.MAX_MESSAGE_BYTES, answer="\x01" * bridge.MAX_REPLY_BYTES)
+        request = dict(id=1, message=turn["question"], history=[turn] * bridge.HISTORY_TURNS,
+                       combined=True, source=dict(text="\x01" * 4096, propose=False), diagnostics="\x01" * 4096,
+                       context="\x01" * 1024, png_hex="ff" * bridge.MAX_IMAGE_BYTES)
+        data = json.dumps(request).encode() + b"\n"
+        self.assertLessEqual(len(data), bridge.MAX_STREAM_BYTES)
+        self.assertEqual(next(bridge.frames(io.BytesIO(data), bridge.MAX_STREAM_BYTES)), data)
+
     def test_selected_source_is_one_turn_only(self):
         prompts = []
         def answer(prompt):

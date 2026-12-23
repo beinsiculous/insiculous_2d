@@ -23,6 +23,7 @@ impl Harness {
         if key == PhysicalKey::Code(F4)
             && !repeat
             && self.modifiers.is_empty()
+            && self.chat.library.is_none()
             && self.chat.can_clear_staged()
             && !self.tools.active
             && self.sessions.menu.is_none()
@@ -161,6 +162,18 @@ impl Harness {
                 {
                     return true;
                 }
+                PhysicalKey::Code(F3 | F10)
+                    if !repeat && matches!(self.chat.library, Some(Library::Manifest(_))) =>
+                {
+                    if !self.chat.claude && !self.chat.has_state() && !self.chat.editing() {
+                        self.chat.library = None;
+                        self.toggle(if key == PhysicalKey::Code(F3) {
+                            super::attachment::Kind::State
+                        } else {
+                            super::attachment::Kind::Screenshot
+                        });
+                    }
+                }
                 PhysicalKey::Code(code @ (F1 | F2 | F3 | F4 | F6)) if !repeat => {
                     if self.layout.confirm_visible
                         || (code != F6 && !matches!(self.chat.library, Some(Library::Review(_))))
@@ -200,11 +213,20 @@ impl Harness {
                 || self.sessions.menu.is_some()
                 || self.preview.busy()
                 || self.chat.pending
-                || self.chat.attachment.is_some()
+                || (self.chat.attachment.is_some()
+                    && !(self.modifiers == clipboard::COMMAND
+                        && (key == PhysicalKey::Code(KeyI)
+                            || !self.chat.editing()
+                                && matches!(key, PhysicalKey::Code(KeyL | KeyP | KeyT)))))
             {
                 return false;
             }
             match key {
+                PhysicalKey::Code(KeyI) if self.modifiers == clipboard::COMMAND => {
+                    if !repeat {
+                        self.chat.manifest(self.draft.text.len());
+                    }
+                }
                 PhysicalKey::Code(KeyP) if self.modifiers == clipboard::COMMAND => {
                     if repeat {
                         return true;

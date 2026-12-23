@@ -18,6 +18,7 @@ pub(super) struct Original {
     pub path: PathBuf,
     pub text: String,
     pub metadata: std::fs::Metadata,
+    root_identity: Option<(u64, u64)>,
     pub identity: Option<(u64, u64, i64, i64)>,
     pub lines: Vec<String>,
 }
@@ -35,6 +36,7 @@ pub(super) fn read_text(
     if device.is_some() && root != project {
         return Err(UNAVAILABLE);
     }
+    let root_identity = super::retained::directory_identity(&root);
     let mut path = root.clone();
     for part in Path::new(relative).components() {
         let Component::Normal(name) = part else {
@@ -71,6 +73,7 @@ pub(super) fn read_text(
         return Err(UNSUPPORTED);
     }
     Ok(Original {
+        root_identity,
         path,
         text,
         metadata,
@@ -137,6 +140,15 @@ impl Chat {
         else {
             return false;
         };
+        let current_root = original
+            .path
+            .ancestors()
+            .nth(std::path::Path::new(&target.path).components().count())
+            .and_then(super::retained::directory_identity);
+        if current_root.is_none() || current_root != original.root_identity {
+            viewer.notice = Some("Source root changed. Reopen the file.");
+            return false;
+        }
         if original.lines.is_empty() {
             return false;
         }
@@ -146,16 +158,18 @@ impl Chat {
             viewer.anchor.min(viewer.cursor)..=viewer.anchor.max(viewer.cursor),
             propose,
         );
-        match result {
-            Ok(attachment) => {
+        match result.and_then(|item| self.add_item(item)) {
+            Ok(()) => {
                 self.library = None;
                 self.select_reply(None);
                 self.error = None;
-                self.attachment = Some(attachment);
+
                 true
             }
             Err(error) => {
-                viewer.notice = Some(error);
+                if let Some(Library::Source(viewer)) = &mut self.library {
+                    viewer.notice = Some(error);
+                }
                 false
             }
         }
@@ -179,11 +193,7 @@ impl Chat {
         clicked: Option<&Reference>,
         return_scroll: usize,
     ) {
-        if self.pending
-            || self.attachment.is_some()
-            || self.library.is_some()
-            || self.code.is_some()
-        {
+        if self.pending || self.editing() || self.library.is_some() || self.code.is_some() {
             return;
         }
         let mut targets = Vec::new();

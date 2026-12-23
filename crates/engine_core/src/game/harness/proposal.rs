@@ -116,6 +116,15 @@ impl Excerpt {
                 .take(self.range.clone().count())
                 .map(str::len)
                 .sum::<usize>();
+        // A byte-order mark belongs to the file, even when the first line is deleted.
+        let (start, replacement) = if start == 0 && original.text.starts_with('\u{feff}') {
+            (
+                '\u{feff}'.len_utf8(),
+                replacement.strip_prefix('\u{feff}').unwrap_or(replacement),
+            )
+        } else {
+            (start, replacement)
+        };
         let old = &original.text[start..end];
         let mut new = replacement.replace('\n', ending);
         if !deletion && old.ends_with('\n') {
@@ -427,6 +436,18 @@ mod tests {
             panic!()
         };
         (directory, source)
+    }
+    #[test]
+    fn editing_the_first_line_preserves_one_byte_order_mark() {
+        let (_directory, mut excerpt) = selection("\u{feff}first\r\nold\r\ncode");
+        excerpt.range = 0..=0;
+        for replacement in ["new", "\u{feff}new"] {
+            let reply = format!("\x60\x60\x60\n{replacement}\n\x60\x60\x60");
+            assert_eq!(
+                excerpt.clone().review(&reply).unwrap().output,
+                "\u{feff}new\r\nold\r\ncode"
+            );
+        }
     }
     const ANSWER: &str = "```\n  new\n\tline\n```";
     #[test]

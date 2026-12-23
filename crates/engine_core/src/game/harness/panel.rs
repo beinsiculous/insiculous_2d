@@ -1,4 +1,5 @@
 mod markup;
+mod preview;
 mod project;
 use super::{
     replies::{blocks, Block},
@@ -81,6 +82,13 @@ impl Layout {
                 return;
             }
             self.text(ui, &library.instructions());
+            if matches!(library, super::library::Library::Manifest(_))
+                && !chat.claude
+                && !chat.has_state()
+                && !chat.editing()
+            {
+                self.text(ui, "F3 add state   F10 add window");
+            }
             if matches!(library, super::library::Library::Find(_)) {
                 let results = chat.matches();
                 if results.is_empty() {
@@ -248,62 +256,20 @@ impl Harness {
             );
         }
         let mut can_send = true;
-        if let Some(attachment) = self.chat.attachment.as_ref().filter(|_| !self.chat.pending) {
-            let screenshot = attachment.png_hex.is_some();
-            let label = if let Some(source) = self.chat.excerpt() {
-                if source.propose {
-                    "Edit request    /    F7 remove"
-                } else {
-                    "Source question    /    F7 remove"
-                }
-            } else if attachment.selection.is_some() {
-                "Diagnostics   /   F7 remove"
-            } else if screenshot {
-                "Window attached    /    F10 to remove"
-            } else {
-                "State attached    /    F7 to remove"
-            };
-            let lines = wrap(ui, &attachment.summary.replace('\t', "    "), available);
-            let mut shown = &lines[..];
-            let heading;
-            let label = if attachment.selection.is_some() {
-                let count = (((field.y - 151.0) / STEP) as usize).max(1);
-                self.preview.source_pages = lines.len().div_ceil(count);
-                let page = self
-                    .preview
-                    .source_page
-                    .min(self.preview.source_pages.saturating_sub(1));
-                self.preview.source_page = page;
-                let start = page * count;
-                shown = &lines[start..(start + count).min(lines.len())];
-                heading = format!(
-                    "{label}    {}/{}   PgUp/Dn",
-                    page + 1,
-                    self.preview.source_pages
-                );
-                &heading
-            } else {
-                label
-            };
-            ui.label_styled(label, Vec2::new(x, 80.0), ink, SIZE);
-            let mut top = 110.0;
-            for line in shown {
-                can_send &= ui.measure_text_styled(line, SIZE).x <= available;
-                ui.label_styled(line, Vec2::new(x, top), ink, SIZE);
-                top += STEP;
+        if !hidden {
+            if self.preview.font != ui.default_font() {
+                self.preview.font = ui.default_font();
+                self.chat.context.invalidate();
             }
-            can_send &= top < field.y - 40.0;
-            if let Some((texture, ratio)) = self.preview.texture {
-                let height = (field.y - top - 42.0).min(available / ratio);
-                can_send &= height >= 64.0;
-                if height > 0.0 {
-                    ui.image(
-                        Rect::new(x, top, height * ratio, height),
-                        texture.id,
-                        ui::Color::WHITE,
-                    );
-                }
-            }
+            self.preview.moved = false;
+            self.chat.context.resize(available, window.y, field.y);
+        }
+        if self.preview.revision != self.chat.context.revision {
+            self.preview.revision = self.chat.context.revision;
+            self.preview.source_page = 0;
+        }
+        if self.chat.attachment.is_some() && !self.chat.pending && !hidden {
+            can_send = self.draw_attachment(ui, x, available, field.y);
         } else {
             let visible = ((field.y - 112.0) / STEP).max(0.0) as usize;
             if self.layout.width != available || self.layout.font != ui.default_font() {
@@ -441,7 +407,11 @@ impl Harness {
         }
         let more =
             self.chat.has_selection() && self.preview.source_page + 1 < self.preview.source_pages;
-        self.preview.visible = can_send && !more && !self.chat.pending;
+        self.preview.visible = can_send
+            && !more
+            && !self.chat.pending
+            && !hidden
+            && (self.chat.attachment.is_none() || self.chat.context.complete());
         let hint;
         let status = if let Some(library) = &self.chat.library {
             hint = if matches!(library, super::library::Library::Source(viewer) if viewer.explorer.is_some())
@@ -483,10 +453,12 @@ impl Harness {
             self.menu_status()
         } else if self.preview.busy() {
             "Preparing preview..."
+        } else if !can_send {
+            "Widen panel or window to review"
         } else if more {
             "PgDown to review remaining selection"
-        } else if !can_send {
-            "Enlarge window to review before sending"
+        } else if self.chat.attachment.is_some() && !self.chat.context.complete() {
+            "PgUp to first page, then review each page"
         } else if let Some(position) = self.chat.position() {
             hint = format!(
                 "{position}    {}",
@@ -503,17 +475,45 @@ impl Harness {
             error
         } else if let Some(notice) = self.clipboard_notice {
             notice
+        } else if self.chat.combined() {
+            hint = if self.chat.approved() {
+                format!(
+                    "{}+Enter send {}",
+                    if cfg!(target_os = "macos") {
+                        "Cmd"
+                    } else {
+                        "Ctrl"
+                    },
+                    self.chat.names()
+                )
+            } else {
+                format!(
+                    "F1 next  F2 {}  {}",
+                    if self.chat.active_reviewed() {
+                        "Reviewed"
+                    } else {
+                        "Review"
+                    },
+                    self.chat.names()
+                )
+            };
+            if ui.measure_text_styled(&hint, 15.).x > available {
+                self.preview.visible = false;
+                "Widen panel to review all items"
+            } else {
+                &hint
+            }
         } else if self.chat.can_clear_staged() {
             if cfg!(target_os = "macos") {
                 "Cmd+Enter send   F4 clear results, keep selection"
             } else {
                 "Ctrl+Enter send   F4 clear results, keep selection"
             }
-        } else if self.chat.has_selection() {
+        } else if self.chat.attachment.is_some() {
             if cfg!(target_os = "macos") {
-                "Cmd+Enter send selection"
+                "Cmd+Enter send   Cmd+I context"
             } else {
-                "Ctrl+Enter send selection"
+                "Ctrl+Enter send   Ctrl+I context"
             }
         } else if self.chat.recall_depth > 0 {
             hint = question_hint(self.chat.recall_depth, self.chat.questions.len());
@@ -525,9 +525,9 @@ impl Harness {
                 "Up edit    Ctrl+PgUp read    Ctrl+F find    Ctrl+J history"
             }
         } else if cfg!(target_os = "macos") {
-            "Enter send   Cmd+P project   Cmd+T tests"
+            "Enter send   Cmd+P project   Cmd+T tests   Cmd+I context"
         } else {
-            "Enter send   Ctrl+P project   Ctrl+T tests"
+            "Enter send   Ctrl+P project   Ctrl+T tests   Ctrl+I context"
         };
         ui.label_styled(status, Vec2::new(x, field.y - 14.0), ink, 15.0);
         if hidden {

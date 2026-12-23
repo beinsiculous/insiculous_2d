@@ -79,7 +79,7 @@ impl Harness {
         if project_root(&assets) == previous {
             return true;
         }
-        if self.chat.has_selection() {
+        if self.chat.attachment.is_some() {
             self.chat.error = Some("Project changed. Selection not sent.");
             return false;
         }

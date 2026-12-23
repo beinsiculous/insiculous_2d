@@ -13,6 +13,10 @@ use std::{
 #[derive(Default)]
 pub(super) struct Preview {
     requested: Option<Kind>,
+    pub revision: u64,
+    pub font: Option<ui::FontHandle>,
+    pub moved: bool,
+    origin: Option<super::context::Origin>,
     pub(super) visible: bool,
     pub(super) source_page: usize,
     pub(super) source_pages: usize,
@@ -34,12 +38,29 @@ impl Harness {
         self.leave_reader();
         self.preview.visible = false;
         self.chat.error = None;
-        let remove = self.chat.attachment.take().is_some_and(|attachment| {
-            attachment.png_hex.is_some() == matches!(kind, Kind::Screenshot)
-        });
-        if !remove {
-            self.preview.requested = Some(kind);
+        if self.chat.editing() || self.chat.pending {
+            return;
         }
+        if self.chat.has_state() {
+            if self.chat.attachment.as_ref().is_some_and(|item| {
+                item.selection.is_none()
+                    && item.png_hex.is_some() == matches!(kind, Kind::Screenshot)
+            }) {
+                self.chat.remove_item();
+            } else {
+                self.chat.error = Some("F1 selects the image or state. Remove it there.");
+            }
+            return;
+        }
+        if !self.project_ready() {
+            return;
+        }
+        self.preview.origin = self.chat.origin();
+        if self.preview.origin.is_none() {
+            self.chat.error = Some("Project unavailable.");
+            return;
+        }
+        self.preview.requested = Some(kind);
     }
 }
 
@@ -152,7 +173,11 @@ impl<G: Game> GameRunner<G> {
             panel.bind_project(assets.base_path());
         }
         let preview = &mut panel.preview;
-        if panel.chat.attachment.is_none() {
+        if preview.busy() && preview.origin != panel.chat.origin() {
+            preview.cancel();
+            panel.chat.error = Some("Project changed. Capture discarded.");
+        }
+        if !panel.chat.items().any(|item| item.png_hex.is_some()) {
             if let Some((texture, _)) = preview.texture.take() {
                 if let Some(assets) = self.asset_manager.as_mut() {
                     self.ui_batcher.forget_preview(texture);
@@ -179,7 +204,9 @@ impl<G: Game> GameRunner<G> {
                         if let Some(texture) = texture {
                             preview.texture =
                                 Some((texture, pixels.width() as f32 / pixels.height() as f32));
-                            panel.chat.attachment = Some(attachment);
+                            if let Err(error) = panel.chat.add_item(attachment) {
+                                panel.chat.error = Some(error);
+                            }
                         } else {
                             panel.chat.error = Some("Preview unavailable. No image attached.");
                         }
@@ -197,11 +224,13 @@ impl<G: Game> GameRunner<G> {
                         self.game_loop_manager.delta_time(),
                         self.game.editor_inspection(),
                     );
-                    panel.chat.attachment = Some(Attachment {
+                    if let Err(error) = panel.chat.add_item(Attachment {
                         selection: None,
                         summary: text,
                         png_hex: None,
-                    });
+                    }) {
+                        panel.chat.error = Some(error);
+                    }
                 }
                 Kind::Screenshot => {
                     if let Some(receiver) = self.render_manager.capture_next_frame() {
