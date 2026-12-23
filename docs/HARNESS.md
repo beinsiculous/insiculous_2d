@@ -107,14 +107,25 @@ dependency fetching. **F1** cancels. Closing the test view also requests
 cancellation. Wait for the previous run to stop before starting another. Runs time out after ten minutes. Page Up and Page Down scroll
 the last 16 KiB of combined output. Neither edits nor assistant replies run tests.
 
+To revisit the last completed run, open **Ctrl+T** and press **F3**.
+Each assistant keeps one result and line selection in memory for the current
+source project and Cargo workspace. Check the directory before reopening.
+Source may have changed since the run. **F6** starts a fresh run only from
+the command preview. A cancelled, timed-out or blocked attempt leaves the
+last completed result available.
+
+**F4** in the command preview clears the previous result. While diagnostics
+are staged, **F4** clears the result and keeps the staged lines and draft.
+Resetting chat clears that assistant’s result. Results stay out of saved
+snapshots. Closing the application forgets them.
+
 After the run, **Up/Down** moves one line and **Shift+Up/Down** extends
 the selection. The cursor uses `>` and other selected lines use `+`.
 Page Up and Page Down scroll without moving the selection.
 **F2** stages just those lines (up to 4096 UTF-8 bytes).
 Check for secrets in the preview. Plain Enter in the message field keeps
 the attachment local. **Ctrl+Enter** (Command+Enter on macOS) sends it
-with your question once. **F7** discards the preview. The rest of the output is discarded when
-you leave results. An answer may quote diagnostics in later history.
+with your question once. **F7** discards the preview. An answer may quote diagnostics in later history.
 A diagnostic question cannot request a replacement.
 
 **F4** cycles through relative compiler and panic locations such as

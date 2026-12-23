@@ -77,6 +77,7 @@ pub(super) struct Chat {
     pub reading: Option<usize>,
     pub code: Option<usize>,
     pub undo: Option<Box<super::proposal::Undo>>,
+    pub retained: Option<Box<super::retained::Retained>>,
     pub library: Option<super::library::Library>,
     pub attachment: Option<Attachment>,
     pub transcript: std::collections::VecDeque<String>,

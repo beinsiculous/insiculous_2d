@@ -12,9 +12,19 @@ pub(super) struct Output {
     pub focus: usize,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Outcome {
+    Passed,
+    Failed,
+    Incomplete,
+}
+
+#[derive(Clone)]
 pub(super) struct Diagnostics {
+    outcome: Outcome,
+    pub previous: bool,
     status: String,
-    lines: Vec<String>,
+    lines: std::sync::Arc<[String]>,
     cursor: usize,
     anchor: usize,
     notice: Option<&'static str>,
@@ -23,13 +33,53 @@ pub(super) struct Diagnostics {
 impl Diagnostics {
     pub fn new(output: String) -> Self {
         let mut lines = output.lines();
+        // Only the launcher writes the first line. Cargo output starts on line two.
+        let status = lines.next().unwrap_or_default();
+        let header = status.strip_suffix(" · partial output").unwrap_or(status);
+        let outcome = if header == "Passed" {
+            Outcome::Passed
+        } else if header
+            .strip_prefix("Failed (exit ")
+            .and_then(|code| code.strip_suffix(')'))
+            .and_then(|code| code.parse::<u32>().ok())
+            .is_some_and(|code| code != 0)
+        {
+            Outcome::Failed
+        } else {
+            Outcome::Incomplete
+        };
         Self {
-            status: lines.next().unwrap_or_default().into(),
+            previous: false,
+            outcome,
+            status: status.into(),
             lines: lines.map(str::to_owned).collect(),
             cursor: 0,
             anchor: 0,
             notice: None,
         }
+    }
+
+    pub fn completed(&self) -> bool {
+        self.outcome != Outcome::Incomplete
+    }
+
+    pub fn summary(&self, interrupted: bool) -> String {
+        let notice = if interrupted {
+            "Latest attempt incomplete. "
+        } else {
+            ""
+        };
+        format!(
+            "{notice}Previous: {}\nF3 Reopen    F4 Clear    Local to this chat",
+            self.status
+        )
+    }
+
+    pub fn reopen(&self) -> Self {
+        let mut copy = self.clone();
+        copy.previous = true;
+        copy.notice = None;
+        copy
     }
 
     pub fn available(&self) -> bool {
@@ -97,7 +147,12 @@ impl Diagnostics {
 
     pub fn output(&self) -> Output {
         let mut focus = 0;
-        let mut text = format!("Workspace tests · {}", self.status);
+        let title = if self.previous {
+            "Previous tests · may be stale"
+        } else {
+            "Workspace tests"
+        };
+        let mut text = format!("{title} · {}", self.status);
         if self.available() {
             let (first, last) = self.range();
             let _ = write!(

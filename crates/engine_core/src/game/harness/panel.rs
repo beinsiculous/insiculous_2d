@@ -181,6 +181,7 @@ impl Harness {
     pub(in crate::game) fn draw(&mut self, ui: &mut UIContext) {
         self.poll_paste();
         if self.chat.poll_library() {
+            self.chat.validate_tests(&mut self.sessions.other);
             self.scroll = 0;
             self.layout = Layout::default();
         }
@@ -436,6 +437,8 @@ impl Harness {
                 "Left/Right file   Enter open   F2 attach   F3 edit".into()
             } else if matches!(library, super::library::Library::Find(_)) {
                 "Type to find    F1-F4 open reply    Esc back".to_owned()
+            } else if matches!(library, super::library::Library::Tests(tests) if tests.previous()) {
+                "Previous · may be stale   F4 next   Enter open   Esc back".into()
             } else if matches!(library, super::library::Library::Tests(_)) && library.busy() {
                 library.controls().join(" ")
             } else if library.busy() {
@@ -480,6 +483,12 @@ impl Harness {
             error
         } else if let Some(notice) = self.clipboard_notice {
             notice
+        } else if self.chat.can_clear_staged() {
+            if cfg!(target_os = "macos") {
+                "Cmd+Enter send   F4 clear results, keep selection"
+            } else {
+                "Ctrl+Enter send   F4 clear results, keep selection"
+            }
         } else if self.chat.has_selection() {
             if cfg!(target_os = "macos") {
                 "Cmd+Enter send selection"

@@ -15,10 +15,33 @@ impl Harness {
         if self.chat.saving_source() {
             return true;
         }
+        if key == PhysicalKey::Code(F4)
+            && !repeat
+            && self.modifiers.is_empty()
+            && self.chat.can_clear_staged()
+            && !self.tools.active
+            && self.sessions.menu.is_none()
+        {
+            self.chat.clear_staged_results();
+            self.clipboard_notice = Some("Results cleared. Selection still staged.");
+            return true;
+        }
+        if !repeat
+            && matches!(
+                key,
+                PhysicalKey::Code(F2 | F3 | F4 | F6 | Enter | NumpadEnter)
+            )
+            && !self.chat.validate_tests(&mut self.sessions.other)
+        {
+            self.layout = Layout::default();
+            self.scroll = 0;
+            return true;
+        }
         if let Some(Library::Source(viewer)) = &mut self.chat.library {
             let changed = match key {
                 PhysicalKey::Code(Escape | F8) if !repeat => {
                     self.scroll = self.chat.close_source();
+                    self.chat.validate_tests(&mut self.sessions.other);
                     self.layout = Layout::default();
                     if key == PhysicalKey::Code(F8) {
                         self.chat.library = None;
@@ -78,6 +101,7 @@ impl Harness {
                     if let Some(Library::Tests(tests)) = &mut self.chat.library {
                         if let Some(result) = &mut tests.result {
                             result.step(direction == ArrowDown, self.modifiers.shift_key());
+                            tests.remember_selection(&mut self.chat.retained);
                         }
                     }
                 }
@@ -146,9 +170,8 @@ impl Harness {
                     }
                     self.leave_reader();
                     if code == KeyT {
-                        self.chat.library = Some(Library::Tests(
-                            super::test_runner::Tests::preview(self.chat.project.clone()),
-                        ));
+                        let project = self.sessions.test_path();
+                        self.chat.preview_tests(&mut self.sessions.other, project);
                     } else {
                         self.chat.review_undo()
                     }

@@ -215,6 +215,7 @@ impl Chat {
             if let Some(result) = &mut tests.result {
                 if number == 4 {
                     result.next_location();
+                    tests.remember_selection(&mut self.retained);
                 } else if number == 2 {
                     let Some(attachment) = result.attachment() else {
                         return;
@@ -225,7 +226,7 @@ impl Chat {
                 }
                 return;
             }
-            tests.action(number);
+            tests.preview_action(number, &mut self.retained);
             return;
         }
         if let Some(Library::Review(review)) = &mut self.library {
@@ -295,7 +296,11 @@ impl Chat {
 
     pub fn poll_library(&mut self) -> bool {
         if let Some(Library::Tests(tests)) = &mut self.library {
-            return tests.poll();
+            let changed = tests.poll();
+            if changed {
+                tests.save_completion(&mut self.retained);
+            }
+            return changed;
         }
         if let Some(Library::Review(review)) = &mut self.library {
             return review.poll(&mut self.undo);

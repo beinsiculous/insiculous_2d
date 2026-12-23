@@ -7,22 +7,31 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 #[derive(Default)]
 pub(super) struct Sessions {
     assets: Option<String>,
-    other: Chat,
+    pub(super) other: Chat,
     other_draft: TextEditState,
     pub menu: Option<String>,
     transfer: Option<String>,
     pub reviewed: bool,
 }
 
-fn project_root(assets: &str) -> Option<std::path::PathBuf> {
+fn project_path(assets: &str) -> std::path::PathBuf {
     let path = Path::new(assets);
     let root = if path.ends_with("assets") {
         path.parent().unwrap_or(path)
     } else {
         path
     };
-    Path::new(".")
-        .join(root)
+    Path::new(".").join(root)
+}
+
+impl Sessions {
+    pub(super) fn test_path(&self) -> Option<std::path::PathBuf> {
+        self.assets.as_deref().map(project_path)
+    }
+}
+
+fn project_root(assets: &str) -> Option<std::path::PathBuf> {
+    project_path(assets)
         .canonicalize()
         .ok()
         .filter(|path| path.is_dir())

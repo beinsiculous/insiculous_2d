@@ -1,5 +1,5 @@
 //! Mirrored in the engine and MIDI Evil. Only selected lines can leave the test view.
-use super::{bridge::SCRIPT, diagnostics::Diagnostics};
+use super::{bridge::SCRIPT, diagnostics::Diagnostics, retained::Roots};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
@@ -27,8 +27,7 @@ pub(super) fn launcher_path(path: std::path::PathBuf) -> std::path::PathBuf {
     path
 }
 
-fn directory(project: &Path) -> Option<PathBuf> {
-    let root = project.canonicalize().ok()?;
+pub(super) fn directory(root: &Path) -> Option<PathBuf> {
     if !root.is_dir() || root.to_str()?.chars().any(char::is_control) {
         return None;
     }
@@ -43,8 +42,8 @@ fn directory(project: &Path) -> Option<PathBuf> {
 }
 
 pub(super) struct Tests {
-    project: Option<PathBuf>,
-    directory: Option<PathBuf>,
+    pub roots: Option<Box<Roots>>,
+    pub summary: Option<String>,
     worker: Option<Receiver<String>>,
     ready: Option<Receiver<ChildStdin>>,
     input: Option<ChildStdin>,
@@ -53,24 +52,30 @@ pub(super) struct Tests {
 
 impl Tests {
     pub fn preview(project: Option<PathBuf>) -> Self {
-        let directory = project.as_deref().and_then(directory);
+        let roots = project.and_then(Roots::resolve).map(Box::new);
         Self {
-            project,
-            directory,
+            roots,
+            summary: None,
             worker: None,
             ready: None,
             input: None,
             result: None,
         }
     }
+    pub fn previous(&self) -> bool {
+        self.result.as_ref().is_some_and(|result| result.previous)
+    }
+    pub fn current(&self) -> bool {
+        self.roots.as_deref().is_some_and(Roots::current)
+    }
     pub fn busy(&self) -> bool {
         self.worker.is_some()
     }
     pub fn confirming(&self) -> bool {
-        self.directory.is_some() && !self.busy() && self.result.is_none()
+        self.roots.is_some() && !self.busy() && self.result.is_none()
     }
     pub fn instructions(&self) -> String {
-        let Some(directory) = &self.directory else {
+        let Some(roots) = &self.roots else {
             return UNAVAILABLE.into();
         };
         if let Some(output) = &self.result {
@@ -85,20 +90,21 @@ impl Tests {
         } else {
             "Verify Cargo root and run trusted workspace code? Build scripts and tests have your permissions, including network access. Output is local until shared."
         };
-        format!(
-            "{COMMAND}\n{}\n\n{status}",
-            launcher_path(directory.clone())
-                .to_string_lossy()
-                .replace(['\r', '\n'], " ")
-        )
+        let directory = launcher_path(roots.workspace.clone());
+        let mut text = format!("{COMMAND}\n{}\n\n{status}", directory.display());
+        if let (false, Some(summary)) = (self.busy(), &self.summary) {
+            text.push_str("\n\n");
+            text.push_str(summary);
+        }
+        text
     }
     pub fn target(&mut self) -> Option<(PathBuf, super::markdown::Reference)> {
-        let project = self.project.as_ref()?.canonicalize().ok()?;
+        let roots = self.roots.as_ref()?;
         let target = self
             .result
             .as_mut()?
-            .target(self.directory.as_ref()?, &project)?;
-        Some((project, target))
+            .target(&roots.workspace, &roots.project)?;
+        Some((roots.project.clone(), target))
     }
     pub fn action(&mut self, number: usize) {
         if number == 1 {
@@ -109,7 +115,7 @@ impl Tests {
         if number != 6 || !self.confirming() {
             return;
         }
-        let (Some(project), Some(root)) = (self.project.clone(), self.directory.clone()) else {
+        let Some(roots) = self.roots.clone() else {
             return;
         };
         let (hold, ready) = mpsc::channel();
@@ -117,7 +123,7 @@ impl Tests {
         if std::thread::Builder::new()
             .name("workspace-tests".into())
             .spawn(move || {
-                if directory(&project).as_ref() != Some(&root) {
+                if !roots.current() {
                     let _ = sender.send("Project moved. Reopen tests.".to_owned());
                     return;
                 }
@@ -128,7 +134,7 @@ impl Tests {
                         .send("Another test run is active. Reopen tests after it exits.".into());
                     return;
                 };
-                let output = run(&root, hold).unwrap_or_else(|_| FAILED.to_owned());
+                let output = run(&roots.workspace, hold).unwrap_or_else(|_| FAILED.to_owned());
                 drop(permit);
                 let _ = sender.send(output);
             })
@@ -148,7 +154,7 @@ impl Tests {
         // frame drops the pipe without granting permission to start Cargo.
         if let Some(mut input) = self.ready.as_ref().and_then(|ready| ready.try_recv().ok()) {
             self.ready = None;
-            if input.write_all(b"1").is_ok() {
+            if self.current() && input.write_all(b"1").is_ok() {
                 self.input = Some(input);
             }
         }
@@ -226,7 +232,10 @@ mod tests {
         std::fs::write(root.join("Cargo.toml"), "[workspace]").unwrap();
         let mut tests = Tests::preview(Some(child.clone()));
         assert!(tests.confirming() && tests.instructions().contains(COMMAND));
-        assert_eq!(tests.directory, root.canonicalize().ok());
+        assert_eq!(
+            tests.roots.as_ref().unwrap().workspace,
+            root.canonicalize().unwrap()
+        );
         tests.action(1);
         assert!(!tests.busy());
         assert!(!Tests::preview(Some(nested)).confirming());

@@ -13,6 +13,7 @@ mod markdown;
 mod panel;
 mod proposal;
 mod replies;
+mod retained;
 mod scene;
 mod sessions;
 mod snapshot;
