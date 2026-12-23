@@ -27,6 +27,8 @@ One key per game and per document type. `<slug>` is the site's
 | `beinsiculous.games.<slug>.achievements` | Achievement unlocks |
 | `beinsiculous.games.<slug>.scores` | High scores (Pong writes none — versus play has no single score) |
 | `beinsiculous.games.<slug>.input` | Player input bindings |
+| `beinsiculous.games.settings` | Studio-wide audio, visual/accessibility, and preferred-locale settings |
+| `beinsiculous.games.<slug>.settings` | Optional per-game sparse A/V overrides and custom gameplay preferences |
 
 Keys are deliberately separate per game and per document type (the site's
 `myfort-store.js` precedent: sharing a key lets one document migrate into
@@ -92,14 +94,32 @@ Per mode: at most 10 entries, sorted score-descending, ties oldest-first.
 Mode strings are game-defined (lowercase, stable — e.g. `"single"`,
 `"coop"`, `"versus"`). `at` is unix seconds.
 
-### `.input` — `SettingsFile` v1 (`crates/engine_core/src/input_settings_io.rs`)
+### `.input` — `SettingsFile` v2 (migrates v1 on read) (`crates/engine_core/src/input_settings_io.rs`)
 
 ```json
-{ "version": 1, "players": [ { "pad": 0, "bindings": [ { "action": "...", "sources": [ ... ] } ] } ] }
+{ "version": 2, "players": [ { "pad": 0, "bindings": [ { "action": "...", "sources": [ ... ] } ] } ] }
 ```
 
 The site does not read this key; it exists so bindings survive a reload. A
-renamed game's engine reads its former key when the new one is absent.
+renamed game's engine reads its former key when the new one is absent. Legacy
+v1 files (where left-stick movement was implicit in `move_x`/`move_y`) preserve
+that analog fallback separately from digital action bindings, and save as v2 so
+older v1 writers refuse to overwrite explicit axis removals.
+
+### `.settings` — `StudioSettingsFile` / `GameSettingsFile` v1 (`crates/engine_core/src/user_settings/`)
+
+`beinsiculous.games.settings` stores studio-wide audio/visual/locale preferences
+shared across every game on the origin (`master_volume`, `music_volume`,
+`sfx_volume`, `muted`, `bloom_enabled`, `bloom_intensity`, `screen_shake`,
+`preferred_locale`, plus forward-compatible `extra` fields). Optional per-game
+`beinsiculous.games.<slug>.settings` holds sparse A/V overrides and raw JSON
+`custom` gameplay entries. Both sit under the `beinsiculous.games.` prefix so
+they inherit `fenceGameSaves()`, stay outside `/profile/`'s progress backup,
+preserve unknown `v1` keys, refuse to overwrite newer/corrupt schemas unless
+explicitly replaced, and perform field-level read-validate-merge-write (flushed
+synchronously on `pagehide` when backoff-pending; native uses non-blocking
+advisory locks, while browser `localStorage` has the same simultaneous-instant
+multi-tab caveat as achievements and scores).
 
 ## The site's progress display and backup writer
 

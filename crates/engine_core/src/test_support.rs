@@ -14,6 +14,10 @@
 //! feature, for its integration tests (`tests/`) and downstream crates'
 //! test builds — never for a shipped game.
 
+mod settings_walk;
+
+pub use settings_walk::with_settings_saved_in;
+
 use audio::AudioManager;
 use ecs::World;
 use glam::Vec2;

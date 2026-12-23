@@ -105,7 +105,9 @@ The reviewer runs in your subject directory and may **read** this repo, so its
 findings can cite real callers. Where you run the script from is the read
 scope: a nested repo's diff is reviewed with **that repo's** copy of
 `scripts/request-review.sh`, not the working set's, or the reviewer sees every
-sibling repo — private ones included. The arm prints what the reviewer may read
+sibling repo — private ones included. From the working-set root the other way
+is `--scope=<the one nested repo the diff belongs to>`, which narrows the read
+to it (kimi is told the scope; the others are held to it). The arm prints what the reviewer may read
 before it runs. What "read-only" means differs by reviewer, and each line was
 proven by forcing tool calls by name (`scripts/lib/headless-agent.sh` carries
 the record):

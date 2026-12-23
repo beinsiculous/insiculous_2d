@@ -26,10 +26,22 @@
 //! assert_eq!(settings.move_y(PlayerId::P1, &input), 1.0);
 //! ```
 
+mod bindings;
+mod edit_log;
+mod swap_marks;
+
+pub use bindings::{
+    PlayerBindings, SlotOrigin, LEGACY_AXIS_ALL, LEGACY_AXIS_DOWN, LEGACY_AXIS_LEFT,
+    LEGACY_AXIS_RIGHT, LEGACY_AXIS_UP,
+};
+pub use edit_log::{DirectBindingEdit, InputEditOp};
+pub(crate) use swap_marks::mark_cross_player_swap;
+pub use swap_marks::SwappedIn;
+use edit_log::{collect_pending_direct_ops, direct_edit_to_op, is_redundant_in_log, next_slot_token};
+
 use crate::gamepad::{AxisDirection, GamepadAxis, GamepadButton};
 use crate::input_handler::InputHandler;
-use crate::input_mapping::{source_was_pressed, GameAction, InputMapping, InputSource};
-use crate::pad_layout::STANDARD_PAD_LAYOUT;
+use crate::input_mapping::{GameAction, InputSource};
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
@@ -79,111 +91,25 @@ impl PlayerSource {
     }
 }
 
-/// One player's device assignment and action bindings.
-#[derive(Debug, Clone, Default)]
-pub struct PlayerBindings {
-    /// The gamepad id this player's pad sources resolve against.
-    /// `None` makes every `PadButton`/`PadAxis` binding inert.
-    pad: Option<u32>,
-    /// Action → bound sources
-    mapping: InputMapping<GameAction, PlayerSource>,
-    /// True when a mutation actually changed state since the last
-    /// [`InputSettings::take_dirty`] — drives the engine's save-on-change.
-    dirty: bool,
-}
-
-impl PlayerBindings {
-    /// Create empty bindings with no assigned pad
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// The gamepad id assigned to this player, if any
-    pub fn pad(&self) -> Option<u32> {
-        self.pad
-    }
-
-    /// Assign (or clear) this player's gamepad
-    pub fn set_pad(&mut self, pad: Option<u32>) {
-        if self.pad != pad {
-            self.pad = pad;
-            self.dirty = true;
-        }
-    }
-
-    /// Bind a source to an action. Binding the same pair twice is a no-op.
-    pub fn bind(&mut self, action: GameAction, source: PlayerSource) {
-        self.dirty |= self.mapping.bind(action, source);
-    }
-
-    /// Remove one source from an action's bindings
-    pub fn unbind(&mut self, action: GameAction, source: &PlayerSource) {
-        self.dirty |= self.mapping.unbind(action, source);
-    }
-
-    /// All sources bound to an action
-    pub fn bindings(&self, action: GameAction) -> &[PlayerSource] {
-        self.mapping.bindings(action)
-    }
-
-    /// All (action, sources) pairs, for persistence and inspection
-    pub fn all_bindings(&self) -> impl Iterator<Item = (GameAction, &[PlayerSource])> {
-        self.mapping.iter()
-    }
-
-    /// Resolve a device-relative source to a concrete [`InputSource`].
-    /// Pad sources resolve to `None` when no pad is assigned.
-    pub fn resolve(&self, source: PlayerSource) -> Option<InputSource> {
-        match source {
-            PlayerSource::Keyboard(key) => Some(InputSource::Keyboard(key)),
-            PlayerSource::Mouse(button) => Some(InputSource::Mouse(button)),
-            PlayerSource::PadButton(..) | PlayerSource::PadAxis(..) => {
-                self.pad.map(|id| source.on_pad(id))
-            }
-        }
-    }
-
-    /// Resolved sources for an action, filtered by `keep`
-    fn resolved_sources<'a>(
-        &'a self,
-        action: GameAction,
-        keep: impl Fn(&PlayerSource) -> bool + 'a,
-    ) -> impl Iterator<Item = InputSource> + 'a {
-        self.bindings(action)
-            .iter()
-            .filter(move |s| keep(s))
-            .filter_map(|s| self.resolve(*s))
-    }
-
-    fn is_active(&self, action: GameAction, input: &InputHandler) -> bool {
-        self.resolved_sources(action, |_| true)
-            .any(|source| input.is_source_pressed(&source))
-    }
-
-    fn is_just_pressed(&self, action: GameAction, input: &InputHandler) -> bool {
-        self.resolved_sources(action, |_| true)
-            .any(|source| input.is_source_just_pressed(&source))
-    }
-
-    fn was_active(&self, action: GameAction, input: &InputHandler) -> bool {
-        self.resolved_sources(action, |_| true)
-            .any(|source| source_was_pressed(&source, input))
-    }
-
-    /// Like `is_active`, but only over digital (non-axis) sources — used by
-    /// the merged movement queries so analog granularity isn't flattened to
-    /// ±1 by the axis' own threshold binding.
-    fn is_active_digital(&self, action: GameAction, input: &InputHandler) -> bool {
-        self.resolved_sources(action, |s| !matches!(s, PlayerSource::PadAxis(..)))
-            .any(|source| input.is_source_pressed(&source))
-    }
-}
-
 /// Per-player input settings: device assignment + bindings for every local
 /// player, evaluated against an [`InputHandler`]'s device state.
 #[derive(Debug, Clone)]
 pub struct InputSettings {
     players: Vec<PlayerBindings>,
+    /// Number of leading player slots that should be persisted; auto-materialized
+    /// slots beyond this count stay in-memory until customized.
+    persisted_player_count: usize,
+    /// Optional game-declared required action policy carried into recovery.
+    required_actions_policy: Option<Vec<GameAction>>,
+    /// Ordered log of committed mutations since the last successful load/save.
+    edit_log: Vec<InputEditOp>,
+    /// Per-slot `(token, expected_base_edit_seq)` lineage markers used to detect
+    /// whole-slot replacement or stale-clone restoration via `player_mut`.
+    slot_tokens: Vec<(u64, u64)>,
+    /// Pre-edit snapshot captured lazily before the first mutation since construction
+    /// or last durable save, so whole-settings replacement (`from_players`) diffs
+    /// against its exact pre-history state rather than final post-swap state.
+    initial_snapshot: Option<Vec<PlayerBindings>>,
 }
 
 impl Default for InputSettings {
@@ -196,16 +122,233 @@ impl InputSettings {
     /// Build settings from explicit per-player bindings. The result starts
     /// clean: construction (e.g. loading a settings file) is not a change
     /// worth re-saving.
-    pub fn from_players(players: Vec<PlayerBindings>) -> Self {
-        let mut settings = Self { players };
+    pub fn from_players(mut players: Vec<PlayerBindings>) -> Self {
+        let persisted_player_count = players.len();
+        let mut slot_tokens = Vec::with_capacity(players.len());
+        for player in &mut players {
+            player.origin = SlotOrigin::Loaded;
+            player.customized = false;
+            player.direct_edits.clear();
+            slot_tokens.push(player.attach_fresh_token());
+        }
+        let mut settings = Self {
+            players,
+            persisted_player_count,
+            required_actions_policy: None,
+            edit_log: Vec::new(),
+            slot_tokens,
+            initial_snapshot: None,
+        };
         settings.clear_dirty();
         settings
+    }
+
+    /// Snapshot of player slots prior to the first recorded edit since construction
+    /// or last durable save (used during `Unreadable` recovery to detect whole-settings
+    /// replacement via `from_players`).
+    #[must_use]
+    pub fn pre_edit_snapshot(&self) -> &[PlayerBindings] {
+        self.initial_snapshot.as_deref().unwrap_or(&self.players)
+    }
+
+    fn capture_initial_snapshot_if_needed(&mut self) {
+        if self.initial_snapshot.is_none()
+            && self.edit_log.is_empty()
+            && self.players.iter().enumerate().all(|(index, player)| {
+                player.direct_edits.is_empty() && !self.is_slot_replaced(index)
+            })
+        {
+            self.initial_snapshot = Some(self.players.clone());
+        }
+    }
+
+    fn is_slot_replaced(&self, index: usize) -> bool {
+        let Some(player) = self.players.get(index) else {
+            return false;
+        };
+        let Some(&(expected_token, expected_seq)) = self.slot_tokens.get(index) else {
+            return true;
+        };
+        player.attached_token != Some(expected_token) || player.base_edit_seq != expected_seq
+    }
+
+    /// Whether any edit or explicit capture/pad claim was recorded since the
+    /// last successful load or save (even if it matched fallback defaults).
+    #[must_use]
+    pub fn has_pending_recovery_intent(&self) -> bool {
+        !self.edit_log.is_empty()
+            || self.players.iter().enumerate().any(|(index, player)| {
+                !player.direct_edits.is_empty() || self.is_slot_replaced(index)
+            })
+    }
+
+    /// All committed edits recorded since the last successful load or save, in
+    /// global causal order (including any direct `PlayerBindings` edits not yet drained).
+    #[must_use]
+    pub fn collected_edit_ops(&self) -> Vec<InputEditOp> {
+        let mut ops = self.edit_log.clone();
+        ops.extend(collect_pending_direct_ops(&self.players, &self.slot_tokens));
+        ops
+    }
+
+    /// Clear recorded recovery edit history after settings have been durably saved.
+    pub fn clear_pending_recovery_intent(&mut self) {
+        if !self.has_pending_recovery_intent() && self.initial_snapshot.is_none() {
+            return;
+        }
+        self.edit_log.clear();
+        self.initial_snapshot = None;
+        self.slot_tokens.resize(self.players.len(), (0, 0));
+        for (index, player) in self.players.iter_mut().enumerate() {
+            player.direct_edits.clear();
+            self.slot_tokens[index] = player.attach_fresh_token();
+        }
+    }
+
+    pub(crate) fn drain_direct_edits(&mut self) {
+        self.capture_initial_snapshot_if_needed();
+        let mut pending_direct: Vec<(u64, PlayerId, DirectBindingEdit)> = Vec::new();
+        let mut replacements: Vec<InputEditOp> = Vec::new();
+        for index in 0..self.players.len() {
+            let player_id = PlayerId(index as u8);
+            if self.is_slot_replaced(index) {
+                replacements.push(self.players[index].replace_op(player_id, &self.players));
+                let player = &mut self.players[index];
+                player.direct_edits.clear();
+                player.dirty = true;
+                player.customized = true;
+                let stamped = player.attach_fresh_token();
+                if index < self.slot_tokens.len() { self.slot_tokens[index] = stamped; } else { self.slot_tokens.push(stamped); }
+                self.record_persisted_slot(index);
+                continue;
+            }
+            let player = &mut self.players[index];
+            for (seq, edit) in player.direct_edits.drain(..) {
+                pending_direct.push((seq, player_id, edit));
+            }
+            player.base_edit_seq = player.edit_seq;
+            self.slot_tokens[index].1 = player.edit_seq;
+        }
+        pending_direct.sort_by_key(|(seq, _, _)| *seq);
+        for (_, player_id, edit) in pending_direct {
+            let op = direct_edit_to_op(player_id, &edit, &self.players);
+            self.record_edit_op(op);
+        }
+        self.edit_log.extend(replacements);
+    }
+
+    pub(crate) fn record_edit_op(&mut self, op: InputEditOp) {
+        if is_redundant_in_log(&self.edit_log, &op) {
+            return;
+        }
+        self.edit_log.push(op);
+    }
+
+    /// Active game-declared required action policy (if any) used to validate
+    /// pad removals during live edits and `Unreadable` storage recovery.
+    #[must_use]
+    pub fn required_actions_policy(&self) -> Option<&[GameAction]> {
+        self.required_actions_policy.as_deref()
+    }
+
+    /// Set (or clear) the game-declared required action policy for pad transfers
+    /// and recovery reconciliation.
+    pub fn set_required_actions_policy(&mut self, actions: Option<Vec<GameAction>>) {
+        self.required_actions_policy = actions.filter(|list| !list.is_empty());
+    }
+
+    pub(crate) fn record_required_actions_policy(&mut self, actions: &[GameAction]) {
+        if !actions.is_empty() {
+            self.required_actions_policy = Some(actions.to_vec());
+        }
+    }
+
+    /// Number of leading player slots eligible for persistence.
+    #[must_use]
+    pub fn persisted_player_count(&self) -> usize {
+        let highest_dirty = self
+            .players
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(index, bindings)| bindings.dirty || self.is_slot_replaced(*index))
+            .map_or(0, |(index, _)| index + 1);
+        self.persisted_player_count
+            .max(highest_dirty)
+            .min(self.players.len())
+    }
+
+    pub(crate) fn players_slice(&self) -> &[PlayerBindings] {
+        &self.players
+    }
+
+    pub(crate) fn record_persisted_slot(&mut self, index: usize) {
+        self.persisted_player_count = self
+            .persisted_player_count
+            .max(index + 1)
+            .min(self.players.len());
+    }
+
+    pub(crate) fn replace_players_dirty(
+        &mut self,
+        mut players: Vec<PlayerBindings>,
+        touched_indices: &[usize],
+    ) {
+        let mut promoted = self.persisted_player_count;
+        for (index, existing) in self.players.iter().enumerate() {
+            if let Some(slot) = players.get_mut(index) {
+                slot.direct_edits.clear();
+                if existing.dirty {
+                    promoted = promoted.max(index + 1);
+                    slot.dirty = true;
+                    slot.customized = true;
+                }
+            }
+        }
+        for slot in players.iter_mut().skip(self.players.len()) {
+            slot.direct_edits.clear();
+        }
+        for &index in touched_indices {
+            promoted = promoted.max(index + 1);
+            if let Some(slot) = players.get_mut(index) {
+                slot.dirty = true;
+                slot.customized = true;
+            }
+        }
+        let mut next_tokens = Vec::with_capacity(players.len());
+        for (index, slot) in players.iter_mut().enumerate() {
+            let token = if touched_indices.contains(&index) || index >= self.slot_tokens.len() {
+                next_slot_token()
+            } else {
+                self.slot_tokens[index].0
+            };
+            slot.attached_token = Some(token);
+            slot.base_edit_seq = slot.edit_seq;
+            next_tokens.push((token, slot.edit_seq));
+        }
+        self.players = players;
+        self.slot_tokens = next_tokens;
+        self.persisted_player_count = promoted.min(self.players.len());
+    }
+
+    /// True if any binding mutation happened since the last [`Self::take_dirty`].
+    pub fn is_dirty(&self) -> bool {
+        self.players.iter().enumerate().any(|(index, player)| player.dirty || self.is_slot_replaced(index))
     }
 
     /// True if any binding mutation happened since the last call; clears the
     /// flag. The engine polls this each frame to save settings on change.
     pub fn take_dirty(&mut self) -> bool {
-        let dirty = self.players.iter().any(|p| p.dirty);
+        let dirty = self.is_dirty();
+        if !dirty && self.players.iter().all(|player| player.direct_edits.is_empty()) {
+            return false;
+        }
+        if let Some((highest_index, _)) = self.players.iter().enumerate().rev()
+            .find(|(index, bindings)| bindings.dirty || self.is_slot_replaced(*index))
+        {
+            self.record_persisted_slot(highest_index);
+        }
+        self.drain_direct_edits();
         self.clear_dirty();
         dirty
     }
@@ -235,31 +378,11 @@ impl InputSettings {
     /// Action1-4, Start to Menu, Select to Select. 2-player works with zero,
     /// one, or two pads connected.
     pub fn default_two_player() -> Self {
-        let mut p1 = PlayerBindings::new();
-        p1.set_pad(Some(0));
-        p1.bind(GameAction::MoveUp, PlayerSource::Keyboard(KeyCode::KeyW));
-        p1.bind(GameAction::MoveDown, PlayerSource::Keyboard(KeyCode::KeyS));
-        p1.bind(GameAction::MoveLeft, PlayerSource::Keyboard(KeyCode::KeyA));
-        p1.bind(GameAction::MoveRight, PlayerSource::Keyboard(KeyCode::KeyD));
-        p1.bind(GameAction::Action1, PlayerSource::Keyboard(KeyCode::Space));
-        p1.bind(GameAction::Action1, PlayerSource::Mouse(MouseButton::Left));
-        p1.bind(GameAction::Action2, PlayerSource::Keyboard(KeyCode::ShiftLeft));
-        p1.bind(GameAction::Menu, PlayerSource::Keyboard(KeyCode::Escape));
-        bind_standard_pad_layout(&mut p1);
-
-        let mut p2 = PlayerBindings::new();
-        p2.set_pad(Some(1));
-        p2.bind(GameAction::MoveUp, PlayerSource::Keyboard(KeyCode::ArrowUp));
-        p2.bind(GameAction::MoveDown, PlayerSource::Keyboard(KeyCode::ArrowDown));
-        p2.bind(GameAction::MoveLeft, PlayerSource::Keyboard(KeyCode::ArrowLeft));
-        p2.bind(GameAction::MoveRight, PlayerSource::Keyboard(KeyCode::ArrowRight));
-        p2.bind(GameAction::Action1, PlayerSource::Keyboard(KeyCode::Enter));
-        p2.bind(GameAction::Action2, PlayerSource::Keyboard(KeyCode::ShiftRight));
-        p2.bind(GameAction::Menu, PlayerSource::Keyboard(KeyCode::Escape));
-        bind_standard_pad_layout(&mut p2);
-
         // Defaults are a baseline, not a player change — start clean.
-        Self::from_players(vec![p1, p2])
+        Self::from_players(vec![
+            crate::rebind::default_player_template(0),
+            crate::rebind::default_player_template(1),
+        ])
     }
 
     /// Number of configured player slots
@@ -274,7 +397,37 @@ impl InputSettings {
     /// host's persisted local bindings.
     pub fn ensure_players(&mut self, count: usize) {
         while self.players.len() < count {
-            self.players.push(PlayerBindings::new());
+            let mut slot = PlayerBindings::new();
+            slot.origin = SlotOrigin::EmptyRemote;
+            slot.customized = false;
+            self.slot_tokens.push(slot.attach_fresh_token());
+            self.players.push(slot);
+        }
+    }
+
+    /// Ensure at least `count` local player slots exist without marking settings
+    /// dirty or expanding [`Self::persisted_player_count`].
+    ///
+    /// Existing untouched [`SlotOrigin::EmptyRemote`] placeholders within
+    /// `0..count` are promoted into collision-adjusted local templates while
+    /// loaded and customized slots remain untouched. Newly appended slots are
+    /// seeded from [`crate::default_player_template`], avoiding duplicating any
+    /// gamepad ID or shared keyboard/mouse control already owned by another player.
+    pub fn ensure_local_players(&mut self, count: usize) {
+        for slot_index in 0..count.min(self.players.len()) {
+            if self.players[slot_index].origin == SlotOrigin::EmptyRemote
+                && !self.players[slot_index].customized
+            {
+                let mut template = crate::rebind::collision_adjusted_template(&self.players, slot_index);
+                self.slot_tokens[slot_index] = template.attach_fresh_token();
+                self.players[slot_index] = template;
+            }
+        }
+        while self.players.len() < count {
+            let slot_index = self.players.len();
+            let mut template = crate::rebind::collision_adjusted_template(&self.players, slot_index);
+            self.slot_tokens.push(template.attach_fresh_token());
+            self.players.push(template);
         }
     }
 
@@ -285,14 +438,28 @@ impl InputSettings {
 
     /// Mutable access to a player's bindings, if the slot exists
     pub fn player_mut(&mut self, player: PlayerId) -> Option<&mut PlayerBindings> {
+        self.drain_direct_edits();
         self.players.get_mut(player.index())
     }
 
     /// Point a player at a different gamepad (or `None` for no pad)
     pub fn assign_pad(&mut self, player: PlayerId, pad: Option<u32>) {
-        if let Some(bindings) = self.player_mut(player) {
-            bindings.set_pad(pad);
+        self.drain_direct_edits();
+        let index = player.index();
+        let Some(bindings) = self.players.get_mut(index) else { return };
+        let prev = bindings.pad();
+        bindings.set_pad(pad);
+        bindings.direct_edits.clear();
+        if prev != pad {
+            let stamped = bindings.attach_fresh_token();
+            if index < self.slot_tokens.len() {
+                self.slot_tokens[index] = stamped;
+            }
+            self.record_persisted_slot(index);
         }
+        self.record_edit_op(InputEditOp::AssignPad {
+            player, pad, policy: None, swapped_with: None,
+        });
     }
 
     /// The gamepad id assigned to a player, if any
@@ -356,20 +523,9 @@ impl InputSettings {
 
     // ================== Analog Queries ==================
 
-    /// Raw value of an axis on the player's assigned pad (0.0 without a pad)
-    pub(crate) fn axis_value(&self, player: PlayerId, axis: GamepadAxis, input: &InputHandler) -> f32 {
-        let Some(pad) = self.pad_of(player) else {
-            return 0.0;
-        };
-        input
-            .gamepads()
-            .get_gamepad(pad)
-            .map(|g| g.axis_value(axis))
-            .unwrap_or(0.0)
-    }
-
     /// Horizontal movement in `-1.0..=1.0`: digital MoveLeft/MoveRight
-    /// (keys, dpad) merged with the left stick's X axis, clamped.
+    /// (keys, dpad) merged with the analog magnitude of any `PadAxis` bindings
+    /// configured on `MoveLeft` / `MoveRight`, clamped.
     pub fn move_x(&self, player: PlayerId, input: &InputHandler) -> f32 {
         self.merged_move(
             player,
@@ -381,7 +537,8 @@ impl InputSettings {
     }
 
     /// Vertical movement in `-1.0..=1.0` with **+1.0 = up**: digital
-    /// MoveDown/MoveUp merged with the left stick's Y axis, clamped.
+    /// MoveDown/MoveUp merged with the analog magnitude of any `PadAxis`
+    /// bindings configured on `MoveDown` / `MoveUp`, clamped.
     pub fn move_y(&self, player: PlayerId, input: &InputHandler) -> f32 {
         self.merged_move(
             player,
@@ -392,29 +549,31 @@ impl InputSettings {
         )
     }
 
-    /// Digital direction (−1/0/+1 from non-axis sources) plus the raw analog
-    /// axis, clamped to `-1.0..=1.0`. Axis-threshold bindings are excluded
-    /// from the digital half so a half-deflected stick reads as 0.5, not 1.5.
+    /// Digital direction (−1/0/+1 from non-axis sources) plus the analog
+    /// magnitude resolved from configured `PadAxis` bindings, clamped to `-1.0..=1.0`.
+    /// Axis-threshold bindings are excluded from the digital half so a half-deflected
+    /// stick reads as 0.5, not 1.5.
     fn merged_move(
         &self,
         player: PlayerId,
         negative: GameAction,
         positive: GameAction,
-        axis: GamepadAxis,
+        remote_axis: GamepadAxis,
         input: &InputHandler,
     ) -> f32 {
-        let local_digital = self.player(player).map_or(0.0, |bindings| {
-            (bindings.is_active_digital(positive, input) as i8
-                - bindings.is_active_digital(negative, input) as i8) as f32
+        let (local_digital, local_analog) = self.player(player).map_or((0.0, 0.0), |bindings| {
+            let digital = (bindings.is_active_digital(positive, input) as i8
+                - bindings.is_active_digital(negative, input) as i8) as f32;
+            let analog = bindings.analog_move_axis(negative, positive, remote_axis, input);
+            (digital, analog)
         });
-        let local_analog = self.axis_value(player, axis, input);
         let (remote_digital, remote_analog) = input
             .remote_players()
             .player(player)
             .map_or((0.0, 0.0), |remote_state| {
                 let digital = (remote_state.is_action_active(positive) as i8
                     - remote_state.is_action_active(negative) as i8) as f32;
-                let analog = match axis {
+                let analog = match remote_axis {
                     GamepadAxis::LeftStickX => remote_state.move_x(),
                     GamepadAxis::LeftStickY => remote_state.move_y(),
                     _ => 0.0,
@@ -431,14 +590,6 @@ impl InputSettings {
             remote_digital + remote_analog
         };
         (local_digital + local_analog + remote_combined).clamp(-1.0, 1.0)
-    }
-}
-
-/// The shared pad layout both default players get: dpad + left stick →
-/// movement, A/B/X/Y → Action1-4, Start → Menu, Select → Select.
-fn bind_standard_pad_layout(bindings: &mut PlayerBindings) {
-    for &(action, source) in STANDARD_PAD_LAYOUT {
-        bindings.bind(action, source);
     }
 }
 

@@ -20,6 +20,18 @@ pub(super) fn shortcut(
         return Some(key);
     }
     match logical {
+        Key::Character(letter) if letter.eq_ignore_ascii_case("k") => {
+            Some(PhysicalKey::Code(KeyCode::KeyK))
+        }
+        Key::Character(letter) if letter.eq_ignore_ascii_case("g") => {
+            Some(PhysicalKey::Code(KeyCode::KeyG))
+        }
+        Key::Character(letter) if letter.eq_ignore_ascii_case("i") => {
+            Some(PhysicalKey::Code(KeyCode::KeyI))
+        }
+        Key::Character(letter) if letter.eq_ignore_ascii_case("p") => {
+            Some(PhysicalKey::Code(KeyCode::KeyP))
+        }
         Key::Character(letter) if letter.eq_ignore_ascii_case("u") => {
             Some(PhysicalKey::Code(KeyCode::KeyU))
         }
@@ -58,6 +70,10 @@ pub(super) fn shortcut(
                         | KeyCode::KeyF
                         | KeyCode::KeyJ
                         | KeyCode::KeyL
+                        | KeyCode::KeyK
+                        | KeyCode::KeyG
+                        | KeyCode::KeyI
+                        | KeyCode::KeyP
                         | KeyCode::KeyU
                         | KeyCode::KeyT
                         | KeyCode::Period
@@ -268,6 +284,21 @@ mod tests {
     #[test]
     fn shortcut_letters_follow_the_layout_and_leave_plain_typing_alone() {
         let physical = PhysicalKey::Code(KeyCode::KeyI);
+        let git = PhysicalKey::Code(KeyCode::KeyG);
+        assert_eq!(
+            shortcut(physical, &Key::Character("g".into()), COMMAND),
+            Some(git)
+        );
+        assert_eq!(shortcut(git, &Key::Character("r".into()), COMMAND), None);
+        let project = PhysicalKey::Code(KeyCode::KeyP);
+        assert_eq!(
+            shortcut(physical, &Key::Character("p".into()), COMMAND),
+            Some(project)
+        );
+        assert_eq!(
+            shortcut(project, &Key::Character("r".into()), COMMAND),
+            None
+        );
         let copy = PhysicalKey::Code(KeyCode::KeyC);
         let letter = Key::Character("C".into());
         assert_eq!(shortcut(physical, &letter, COMMAND), Some(copy));

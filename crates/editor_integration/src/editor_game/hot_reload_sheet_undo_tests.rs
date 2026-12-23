@@ -440,3 +440,88 @@ fn undo_and_redo_of_a_pre_reload_color_edit_keep_the_missing_clip_first_cell_fal
     assert_eq!(after_redo.color, red);
     assert_eq!(after_redo.tex_region, new_grid.uv_rect(0));
 }
+
+/// An animated entity whose selected clip a reload has just removed, on a 4 by 4 grid.
+fn session_with_a_missing_clip() -> (Session, EntityId) {
+    let mut session = sheet_session(&sidecar(8, "Nearest", "0, 1"));
+    let entity = animated(&mut session);
+    session.watch_now();
+    reload_without_the_clip(&mut session);
+    (session, entity)
+}
+
+fn reload_without_the_clip(session: &mut Session) {
+    session.write(
+        SIDECAR,
+        "SheetFile(version: 1, cell: (4, 4), filter: Nearest, clips: [(\"run\", (frames: [2, 3], fps: 6.0))])",
+    );
+    session.changed(SIDECAR);
+}
+
+fn region(session: &Session, entity: EntityId) -> [f32; 4] {
+    session.world.get::<Sprite>(entity).expect("sprite").tex_region
+}
+
+#[test]
+fn undo_of_removing_an_animation_with_a_missing_clip_keeps_the_cell_chosen_by_hand() {
+    let (mut session, entity) = session_with_a_missing_clip();
+    let chosen = SheetGrid::new(4, 4).uv_rect(5);
+    session.world.get_mut::<Sprite>(entity).expect("sprite").tex_region = chosen;
+
+    session.editor.command_history.execute(
+        Box::new(RemoveComponentCommand::new(entity, ComponentKind::SpriteAnimation)),
+        &mut session.world,
+    );
+    assert!(session.editor.command_history.undo(&mut session.world));
+    assert_eq!(animation(&session.world, entity).current_clip.as_deref(), Some("walk"));
+    assert_eq!(region(&session, entity), chosen);
+}
+
+#[test]
+fn an_animation_write_over_a_missing_clip_keeps_the_cell_chosen_by_hand() {
+    let (mut session, entity) = session_with_a_missing_clip();
+    let chosen = SheetGrid::new(4, 4).uv_rect(5);
+    session.world.get_mut::<Sprite>(entity).expect("sprite").tex_region = chosen;
+
+    let old = animation(&session.world, entity).clone();
+    let mut new = old.clone();
+    new.time_accumulator = 0.5;
+    session.editor.command_history.execute(
+        Box::new(SetComponentValueCommand::new(
+            entity,
+            StoredComponent::SpriteAnimation(old),
+            StoredComponent::SpriteAnimation(new),
+        )),
+        &mut session.world,
+    );
+    assert_eq!(region(&session, entity), chosen);
+    assert!(session.editor.command_history.undo(&mut session.world));
+    assert_eq!(region(&session, entity), chosen);
+}
+
+#[test]
+fn undo_of_removing_a_sprite_after_a_reload_drops_its_clip_shows_the_first_cell() {
+    let mut session = sheet_session(&sidecar(8, "Nearest", "0, 1"));
+    let entity = animated(&mut session);
+    let old_grid = SheetGrid::new(2, 2);
+    session.world.get_mut::<SpriteAnimation>(entity).expect("animation").current_frame = 1;
+    {
+        let sprite = session.world.get_mut::<Sprite>(entity).expect("sprite");
+        sprite.master_first_cell = Some(old_grid.uv_rect(0));
+        sprite.tex_region = old_grid.uv_rect(1);
+    }
+    session.editor.command_history.execute(
+        Box::new(RemoveComponentCommand::new(entity, ComponentKind::Sprite)),
+        &mut session.world,
+    );
+    session.watch_now();
+    reload_without_the_clip(&mut session);
+
+    assert!(session.editor.command_history.undo(&mut session.world));
+    let first_cell = SheetGrid::new(4, 4).uv_rect(0);
+    assert_eq!(region(&session, entity), first_cell);
+    assert_eq!(
+        session.world.get::<Sprite>(entity).expect("sprite").master_first_cell,
+        Some(first_cell)
+    );
+}

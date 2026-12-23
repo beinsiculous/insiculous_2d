@@ -5,6 +5,7 @@
 //! auto-registered when their first event is processed.
 
 use crate::button_tracker::ButtonTracker;
+use crate::input_mapping::AXIS_ACTIVATION_THRESHOLD;
 use std::collections::HashMap;
 
 /// Represents a gamepad button
@@ -66,11 +67,31 @@ fn axis_past_threshold(value: f32, direction: AxisDirection, threshold: f32) -> 
 pub struct GamepadState {
     /// Button press state
     buttons: ButtonTracker<GamepadButton>,
+    /// Combined trigger button+axis state (`LeftTrigger` / `RightTrigger`) so
+    /// digital and analog trigger reports deduplicate across frames while
+    /// preserving genuine within-frame release-and-repress cycles.
+    combined_triggers: ButtonTracker<GamepadButton>,
     /// Current axis values
     axis_values: HashMap<GamepadAxis, f32>,
     /// Axis values as of the end of the previous frame (snapshotted in
     /// [`GamepadState::clear_frame_state`]) — enables axis edge detection.
     prev_axis_values: HashMap<GamepadAxis, f32>,
+}
+
+fn trigger_pair_for_button(button: GamepadButton) -> Option<(GamepadButton, GamepadAxis)> {
+    match button {
+        GamepadButton::LeftTrigger => Some((GamepadButton::LeftTrigger, GamepadAxis::LeftTrigger)),
+        GamepadButton::RightTrigger => Some((GamepadButton::RightTrigger, GamepadAxis::RightTrigger)),
+        _ => None,
+    }
+}
+
+fn trigger_pair_for_axis(axis: GamepadAxis) -> Option<(GamepadButton, GamepadAxis)> {
+    match axis {
+        GamepadAxis::LeftTrigger => Some((GamepadButton::LeftTrigger, GamepadAxis::LeftTrigger)),
+        GamepadAxis::RightTrigger => Some((GamepadButton::RightTrigger, GamepadAxis::RightTrigger)),
+        _ => None,
+    }
 }
 
 impl GamepadState {
@@ -79,39 +100,93 @@ impl GamepadState {
         Self::default()
     }
 
+    fn sync_combined_trigger(&mut self, button: GamepadButton, axis: GamepadAxis) {
+        let active = self.buttons.is_pressed(button)
+            || self.axis_active(axis, AxisDirection::Positive, AXIS_ACTIVATION_THRESHOLD);
+        let was_combined = self.combined_triggers.is_pressed(button);
+        if active && !was_combined {
+            self.combined_triggers.press(button);
+        } else if !active && was_combined {
+            self.combined_triggers.release(button);
+        }
+    }
+
     /// Update the gamepad state with a button press event
     pub fn handle_button_press(&mut self, button: GamepadButton) {
         self.buttons.press(button);
+        if let Some((trigger_button, trigger_axis)) = trigger_pair_for_button(button) {
+            self.sync_combined_trigger(trigger_button, trigger_axis);
+        }
     }
 
     /// Update the gamepad state with a button release event
     pub fn handle_button_release(&mut self, button: GamepadButton) {
         self.buttons.release(button);
+        if let Some((trigger_button, trigger_axis)) = trigger_pair_for_button(button) {
+            self.sync_combined_trigger(trigger_button, trigger_axis);
+        }
     }
 
     /// Update an axis value
     pub fn update_axis(&mut self, axis: GamepadAxis, value: f32) {
         self.axis_values.insert(axis, value);
+        if let Some((trigger_button, trigger_axis)) = trigger_pair_for_axis(axis) {
+            self.sync_combined_trigger(trigger_button, trigger_axis);
+        }
     }
 
-    /// Check if a button is currently pressed
+    /// Check if a button is currently pressed (raw digital button state)
     pub fn is_button_pressed(&self, button: GamepadButton) -> bool {
         self.buttons.is_pressed(button)
     }
 
-    /// Check if a button was just pressed this frame
+    /// Check if a button was just pressed this frame (raw digital button state)
     pub fn is_button_just_pressed(&self, button: GamepadButton) -> bool {
         self.buttons.is_just_pressed(button)
     }
 
-    /// Check if a button was just released this frame
+    /// Check if a button was just released this frame (raw digital button state)
     pub fn is_button_just_released(&self, button: GamepadButton) -> bool {
         self.buttons.is_just_released(button)
     }
 
-    /// Check if a button was held at the end of the previous frame
+    /// Check if a button was held at the end of the previous frame (raw digital button state)
     pub fn was_button_pressed(&self, button: GamepadButton) -> bool {
         self.buttons.was_pressed(button)
+    }
+
+    /// Source-level button query: uses combined button+axis tracking for triggers
+    /// and raw button tracking for all other buttons.
+    pub(crate) fn is_source_button_pressed(&self, button: GamepadButton) -> bool {
+        if trigger_pair_for_button(button).is_some() {
+            self.combined_triggers.is_pressed(button)
+        } else {
+            self.buttons.is_pressed(button)
+        }
+    }
+
+    pub(crate) fn is_source_button_just_pressed(&self, button: GamepadButton) -> bool {
+        if trigger_pair_for_button(button).is_some() {
+            self.combined_triggers.is_just_pressed(button)
+        } else {
+            self.buttons.is_just_pressed(button)
+        }
+    }
+
+    pub(crate) fn is_source_button_just_released(&self, button: GamepadButton) -> bool {
+        if trigger_pair_for_button(button).is_some() {
+            self.combined_triggers.is_just_released(button)
+        } else {
+            self.buttons.is_just_released(button)
+        }
+    }
+
+    pub(crate) fn was_source_button_pressed(&self, button: GamepadButton) -> bool {
+        if trigger_pair_for_button(button).is_some() {
+            self.combined_triggers.was_pressed(button)
+        } else {
+            self.buttons.was_pressed(button)
+        }
     }
 
     /// Buttons that went down this frame, in the order they did.
@@ -167,12 +242,14 @@ impl GamepadState {
     /// button sets, and the previous-frame axis snapshot.
     pub fn clear_frame_state(&mut self) {
         self.buttons.clear_frame_state();
+        self.combined_triggers.clear_frame_state();
         self.prev_axis_values.clone_from(&self.axis_values);
     }
 
     /// Drop every held button and axis value without emitting release edges.
     pub fn clear_held(&mut self) {
         self.buttons.clear_held();
+        self.combined_triggers.clear_held();
         self.axis_values.clear();
         self.prev_axis_values.clear();
     }
@@ -217,6 +294,14 @@ impl GamepadManager {
     /// Iterate over all connected gamepads as `(id, state)` pairs
     pub fn iter(&self) -> impl Iterator<Item = (u32, &GamepadState)> {
         self.gamepad_states.iter().map(|(id, state)| (*id, state))
+    }
+
+    /// Deterministically sorted IDs of all currently connected gamepads.
+    #[must_use]
+    pub fn connected_ids(&self) -> Vec<u32> {
+        let mut ids: Vec<u32> = self.gamepad_states.keys().copied().collect();
+        ids.sort_unstable();
+        ids
     }
 
     /// Clear per-frame state on all gamepads

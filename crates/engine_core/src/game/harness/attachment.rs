@@ -13,6 +13,10 @@ use std::{
 #[derive(Default)]
 pub(super) struct Preview {
     requested: Option<Kind>,
+    pub revision: u64,
+    pub font: Option<ui::FontHandle>,
+    pub moved: bool,
+    origin: Option<super::context::Origin>,
     pub(super) visible: bool,
     pub(super) source_page: usize,
     pub(super) source_pages: usize,
@@ -28,18 +32,39 @@ pub(super) enum Kind {
 
 impl Harness {
     pub(super) fn toggle(&mut self, kind: Kind) {
+        if self.chat.claude {
+            self.chat.error = Some("Engine previews require Codex.");
+            return;
+        }
         if self.preview.busy() {
             return;
         }
         self.leave_reader();
         self.preview.visible = false;
         self.chat.error = None;
-        let remove = self.chat.attachment.take().is_some_and(|attachment| {
-            attachment.png_hex.is_some() == matches!(kind, Kind::Screenshot)
-        });
-        if !remove {
-            self.preview.requested = Some(kind);
+        if self.chat.editing() || self.chat.pending {
+            return;
         }
+        if self.chat.has_state() {
+            if self.chat.attachment.as_ref().is_some_and(|item| {
+                item.selection.is_none()
+                    && item.png_hex.is_some() == matches!(kind, Kind::Screenshot)
+            }) {
+                self.chat.remove_item();
+            } else {
+                self.chat.error = Some("F1 selects the image or state. Remove it there.");
+            }
+            return;
+        }
+        if !self.project_ready() {
+            return;
+        }
+        self.preview.origin = self.chat.origin();
+        if self.preview.origin.is_none() {
+            self.chat.error = Some("Project unavailable.");
+            return;
+        }
+        self.preview.requested = Some(kind);
     }
 }
 
@@ -68,17 +93,37 @@ fn stamp(frame: u64) -> String {
     )
 }
 
+fn measured(value: f32) -> String {
+    if value.is_finite() && value.abs() <= 1_000_000_000.0 {
+        let text = format!("{value:.3}");
+        if text == "-0.000" {
+            "0.000".into()
+        } else {
+            text
+        }
+    } else {
+        "unavailable".into()
+    }
+}
+
 fn summary(
     stamp: &str,
     world: &ecs::World,
     delta_seconds: f32,
+    pixels: Option<(u32, u32)>,
     editor: Option<crate::EditorInspection>,
 ) -> String {
     let mut text = format!(
-        "{stamp}\n{} entities  |  {:.2} ms delta",
+        "At capture: {stamp}\n{} entities  |  {} ms simulation delta",
         world.entity_count(),
-        delta_seconds * 1000.0
+        measured(delta_seconds * 1000.0)
     );
+    match pixels {
+        Some((width, height)) if width > 0 && height > 0 => {
+            let _ = write!(text, "\nWindow {width} x {height} physical pixels");
+        }
+        _ => text.push_str("\nWindow size unavailable"),
+    }
     if let Some(editor) = editor {
         let state = if editor.playing {
             "Playing"
@@ -103,9 +148,15 @@ fn summary(
             if let Some(transform) = world.get::<ecs::sprite_components::Transform2D>(entity) {
                 let _ = write!(
                     text,
-                    "\nLocal position ({:.3}, {:.3})",
-                    transform.position.x, transform.position.y
+                    "\nLocal position ({}, {})\nLocal scale ({}, {})  rotation {} radians",
+                    measured(transform.position.x),
+                    measured(transform.position.y),
+                    measured(transform.scale.x),
+                    measured(transform.scale.y),
+                    measured(transform.rotation)
                 );
+            } else {
+                text.push_str("\nLocal transform unavailable");
             }
         }
     }
@@ -133,7 +184,7 @@ fn encode(frame: renderer::CapturedFrame, stamp: String) -> Option<(Attachment, 
     }
     Some((
         Attachment {
-            source: None,
+            selection: None,
             summary: format!(
                 "{stamp}\nWindow PNG  {} x {}",
                 pixels.width(),
@@ -152,7 +203,11 @@ impl<G: Game> GameRunner<G> {
             panel.bind_project(assets.base_path());
         }
         let preview = &mut panel.preview;
-        if panel.chat.attachment.is_none() {
+        if preview.busy() && preview.origin != panel.chat.origin() {
+            preview.cancel();
+            panel.chat.error = Some("Project changed. Capture discarded.");
+        }
+        if !panel.chat.items().any(|item| item.png_hex.is_some()) {
             if let Some((texture, _)) = preview.texture.take() {
                 if let Some(assets) = self.asset_manager.as_mut() {
                     self.ui_batcher.forget_preview(texture);
@@ -179,7 +234,9 @@ impl<G: Game> GameRunner<G> {
                         if let Some(texture) = texture {
                             preview.texture =
                                 Some((texture, pixels.width() as f32 / pixels.height() as f32));
-                            panel.chat.attachment = Some(attachment);
+                            if let Err(error) = panel.chat.add_item(attachment) {
+                                panel.chat.error = Some(error);
+                            }
                         } else {
                             panel.chat.error = Some("Preview unavailable. No image attached.");
                         }
@@ -195,13 +252,19 @@ impl<G: Game> GameRunner<G> {
                         &timestamp,
                         &self.scene.world,
                         self.game_loop_manager.delta_time(),
+                        self.window_manager.window().map(|window| {
+                            let size = window.inner_size();
+                            (size.width, size.height)
+                        }),
                         self.game.editor_inspection(),
                     );
-                    panel.chat.attachment = Some(Attachment {
-                        source: None,
+                    if let Err(error) = panel.chat.add_item(Attachment {
+                        selection: None,
                         summary: text,
                         png_hex: None,
-                    });
+                    }) {
+                        panel.chat.error = Some(error);
+                    }
                 }
                 Kind::Screenshot => {
                     if let Some(receiver) = self.render_manager.capture_next_frame() {
@@ -235,12 +298,17 @@ mod tests {
         let mut world = ecs::World::new();
         let entity = world
             .spawn()
+            .with(ecs::sprite_components::Transform2D {
+                rotation: 0.25,
+                ..Default::default()
+            })
             .with(ecs::sprite_components::Name("/private/path".into()))
             .id();
         let text = summary(
             "test",
             &world,
             0.016,
+            Some((800, 600)),
             Some(crate::EditorInspection {
                 playing: false,
                 paused: false,
@@ -250,6 +318,16 @@ mod tests {
             }),
         );
         assert!(text.contains("Scene modified") && text.contains("1 selected"));
+        assert!(
+            text.contains("800 x 600 physical pixels") && text.contains("rotation 0.250 radians")
+        );
+        assert!(text.contains("Local scale (1.000, 1.000)"));
+        let missing = summary("test", &world, f32::NAN, None, None);
+        assert!(missing.contains("Window size unavailable") && !missing.contains("NaN"));
+        assert_eq!(measured(-0.0), "0.000");
+        assert_eq!(measured(-0.0001), "0.000");
+        assert_eq!(measured(-0.001), "-0.001");
+        assert_eq!(measured(f32::MAX), "unavailable");
         assert!(!text.contains("private"));
         assert!(text.is_ascii() && text.len() <= 1024);
     }

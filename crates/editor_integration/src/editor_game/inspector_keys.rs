@@ -37,7 +37,7 @@ impl<G: Game> EditorGame<G> {
         if !reserved_modifier && ctx.ui.enter_field_region(inspector_field_region(entity), backwards) {
             self.editor.dock_area.clear_tab_focus();
         } else {
-            self.inner.on_key_pressed(KeyCode::Tab, ctx);
+            self.call_inner(ctx, |inner, context| inner.on_key_pressed(KeyCode::Tab, context));
         }
     }
 }

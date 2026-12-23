@@ -95,6 +95,8 @@ Read-only query methods across world state, input, and collisions:
 - **Input**:
   - `view.move_x(player_index)`: Horizontal axis (-1.0 to 1.0)
   - `view.move_y(player_index)`: Vertical axis (-1.0 to 1.0)
+  - `view.solo_move_x()`, `view.solo_move_y()`: Both players' axes as one person's, for a one-player
+    mode. A key that a rebind swapped onto the other player is left out
   - `view.is_active(player_index, action_name)`: Whether button/action is held
   - `view.just_activated(player_index, action_name)`: Whether action was pressed this frame
 - **Collisions** (the `update` hook only; `early_update` runs before the physics step and sees none):

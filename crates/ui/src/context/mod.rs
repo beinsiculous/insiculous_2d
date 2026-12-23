@@ -290,6 +290,34 @@ impl UIContext {
         self.interaction.restore_mouse(saved);
     }
 
+    /// Temporarily clear UI keyboard input, text focus, and Tab-traversal
+    /// participation for a scoped pass, returning the saved snapshot for
+    /// [`Self::restore_keyboard_input`].
+    pub fn mask_keyboard_input(
+        &mut self,
+    ) -> (crate::input_state::MaskedKeyboardInput, Option<WidgetId>, bool) {
+        self.interaction.mask_keyboard()
+    }
+
+    /// Restore UI keyboard state, text focus, and traversal suspension saved by
+    /// [`Self::mask_keyboard_input`].
+    pub fn restore_keyboard_input(
+        &mut self,
+        saved: (crate::input_state::MaskedKeyboardInput, Option<WidgetId>, bool),
+    ) {
+        self.interaction.restore_keyboard(saved);
+    }
+
+    /// Number of fields registered so far this frame for Tab traversal.
+    pub fn current_traversal_count(&self) -> usize {
+        self.interaction.current_traversal_count()
+    }
+
+    /// Remove the first `count` fields registered this frame from Tab traversal.
+    pub fn discard_traversal_prefix(&mut self, count: usize) {
+        self.interaction.discard_traversal_prefix(count);
+    }
+
     /// Whether a widget (e.g. a text input being edited) currently has
     /// keyboard focus, OR a Tab/Shift-Tab commit has handed focus onward to
     /// a field that is still reachable soon (not sitting behind an overlay,
@@ -446,6 +474,16 @@ impl UIContext {
     /// check this before acting on mouse events.
     pub fn is_input_blocked_at(&self, pos: Vec2) -> bool {
         self.interaction.is_blocked_at(pos * self.pixels_per_point)
+    }
+
+    /// Whether mouse input at `pos` is swallowed by an overlay on a layer
+    /// strictly above `layer`. Overlays that perform their own hit-testing
+    /// (such as `Modal` menus) use this so they neither self-block nor get
+    /// blocked by lower `Floating` scrims, while still yielding to anything
+    /// drawn above them.
+    pub fn is_blocked_above(&self, layer: UiLayer, pos: Vec2) -> bool {
+        self.interaction
+            .is_blocked_for_scope(Some(layer), pos * self.pixels_per_point)
     }
 
     // ================== Custom Widget Hooks ==================

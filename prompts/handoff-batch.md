@@ -4,6 +4,18 @@ You are executing **one batch** of a plan another agent wrote and two reviewers
 have settled. You do not change the plan; where it is wrong or impossible, you
 stop and say so in your report instead of improvising.
 
+<!-- For the planner; delete before dispatch. Every <SLOT> is filled from the owning repository's
+     CLAUDE.md, never from another repository's handoff. What the repository-specific ones hold:
+       <GUIDE_SECTIONS>   the guide's sections on conventions, pitfalls and writing tests
+       <CONVENTIONS>      the guide's rules a diff can break, one bullet each
+       <DELETION_SEARCH>  the search that proves a symbol unused, downstream repositories included
+       <GATES>            the guide's gate, whole, one command a line with what clean looks like;
+                          then any gate that runs only when named paths are touched, and those paths
+     In insiculous_2d, <GATES> is `cargo test --workspace` (0 failed, 0 ignored), `cargo clippy
+     --workspace --all-targets` (0 warnings), `cargo check` with and without `--features editor`
+     for each consumer under ../games, and scripts/check_wasm.sh when engine_core, renderer, audio,
+     input or common is touched. In insiculous_web it is `npm run verify`. -->
+
 ## Your role
 
 You are the **executor** for this one batch — whatever model you are, and however capable
@@ -30,8 +42,7 @@ An INCOMPLETE report is a valid, honest ending to your turn. A commit is not.
    the batch you are executing, and nothing else in that file is your scope.
 2. `<DESIGN_PATH>` § <DESIGN_SECTIONS> for the exact target shapes (types,
    signatures, files). Do not re-derive them.
-3. The repo guide (`CLAUDE.md`) § "Solo Session Guardrails" and "Known
-   Footguns", and `training.md` § "Writing Tests" for any test you write.
+3. The repo guide (`CLAUDE.md`) § <GUIDE_SECTIONS>.
 
 ## Rules
 
@@ -47,31 +58,23 @@ An INCOMPLETE report is a valid, honest ending to your turn. A commit is not.
   and send the report anyway, marked INCOMPLETE, so the tree is never left
   with edits nobody knows about.
 - Every deletion of a public item shows its grep in your report:
-  `grep -rn "<symbol>" crates src examples ../games --include=*.rs | grep -v target/`.
+  `<DELETION_SEARCH>`.
   If the symbol is live, keep it and say so with the grep.
 - Before deleting the only test of a public API, the same grep; if the API
   is live and no other test covers it, keep one strengthened, contract-named
   test.
-- No `#[allow]`, no `unwrap()` outside test code, every touched file ≤ 600
-  lines, no new dependencies, no comments that restate the next line.
+- No new dependencies, and no comments that restate the next line.
+- <CONVENTIONS>
 - Doc lines the batch names are part of the batch and land in the same
   change; a guide that describes a deleted thing is a defect.
 
 ## Gates before you report (all must be clean)
 
 ```
-cargo test --workspace                          # 0 failed, 0 ignored
-cargo clippy --workspace --all-targets          # 0 warnings
-test -d ../games/<FIRST_CONSUMER> || echo "../games missing: stop and report"
-for g in <DOWNSTREAM_CONSUMERS>; do
-  cargo check --manifest-path ../games/$g/Cargo.toml
-  cargo check --manifest-path ../games/$g/Cargo.toml --features editor
-done
-scripts/check_wasm.sh    # REQUIRED if `git diff --cached --stat` touches any file under
-                         # crates/engine_core, crates/renderer, crates/audio, crates/input, crates/common
+<GATES>
 ```
-Add `cargo test` per consumer when the batch section says the batch changes
-behaviour they exercise.
+A gate that cannot run here (a missing sibling clone, a missing tool) is reported as not run, with
+the error. It is never left out in silence.
 
 ## Report shape
 
@@ -79,8 +82,9 @@ One file, at one path: `<REPORT_PATH>` — written there and nowhere else.
 Do not also paste it elsewhere or save a second copy under another name; the
 planner reconciles exactly one record per batch.
 
-It carries: the exact summary lines of each gate, and the list of crate
-roots your staged diff touches (so the wasm-gate decision can be audited);
+It carries: the exact summary lines of each gate, and, for every gate that
+runs only when named paths are touched, which of those paths (each crate, not `crates`)
+your staged diff touches, so the decision to run it or not can be audited;
 every batch item with "done", "done differently because …", or "not done
 because …" (with the grep or the compile error); the one non-obvious decision
 you made, if any; any production hunk outside the batch's scope, called out

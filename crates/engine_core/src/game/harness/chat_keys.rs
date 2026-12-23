@@ -1,5 +1,5 @@
-use super::{attachment, clipboard, panel, Harness, REMOVE_PREVIEW};
-use ui::TextEditState;
+use super::{attachment, clipboard, Harness, REMOVE_PREVIEW};
+
 use winit::keyboard::{KeyCode, PhysicalKey};
 impl Harness {
     pub(super) fn press_chat_key(&mut self, key: PhysicalKey, text: Option<&str>, repeat: bool) {
@@ -19,8 +19,12 @@ impl Harness {
                 }
             }
             PhysicalKey::Code(direction @ (PageUp | PageDown))
-                if !self.chat.pending && self.chat.excerpt().is_some() =>
+                if !self.chat.pending && self.chat.has_selection() =>
             {
+                if repeat || self.preview.moved {
+                    return;
+                }
+                self.preview.moved = true;
                 let page = self.preview.source_page;
                 self.preview.source_page = if direction == PageUp {
                     page.saturating_sub(1)
@@ -33,9 +37,17 @@ impl Harness {
             PhysicalKey::Code(PageDown) => self.scroll_by(-4),
             _ if self.chat.pending => {}
             PhysicalKey::Code(Enter | NumpadEnter | F9) if self.preview.busy() => {}
-            PhysicalKey::Code(F7 | F10) if self.chat.excerpt().is_some() => {
+            PhysicalKey::Code(code @ (F1 | F2)) if self.chat.combined() && !repeat => {
+                if code == F1 {
+                    self.chat.next_item();
+                } else if self.preview.visible {
+                    self.chat.review_item();
+                }
+                self.preview.visible = false;
+            }
+            PhysicalKey::Code(F7) if self.chat.has_selection() => {
                 if key == PhysicalKey::Code(F7) && !repeat {
-                    self.chat.attachment = None;
+                    self.chat.remove_item();
                     self.chat.error = None;
                 }
             }
@@ -50,7 +62,7 @@ impl Harness {
                 }
             }
             PhysicalKey::Code(Enter | NumpadEnter) if !repeat => {
-                if self.chat.excerpt().is_some() && self.modifiers != clipboard::COMMAND {
+                if self.chat.attachment.is_some() && self.modifiers != clipboard::COMMAND {
                     return;
                 }
                 if !self.project_ready() {
@@ -65,12 +77,6 @@ impl Harness {
                     self.leave_reader();
                     self.chat.send(false);
                 }
-            }
-            PhysicalKey::Code(F9) if !repeat => {
-                self.chat.send(true);
-                self.draft = TextEditState::default();
-                self.layout = panel::Layout::default();
-                self.scroll = 0;
             }
             PhysicalKey::Code(direction @ (ArrowUp | ArrowDown)) => {
                 if shift {
@@ -100,6 +106,9 @@ impl Harness {
             PhysicalKey::Code(ArrowRight) => self.draft.move_right(shift),
             PhysicalKey::Code(Home) => self.draft.home(shift),
             PhysicalKey::Code(End) => self.draft.end(shift),
+            // Some layouts provide printable shortcut text. Preserve Windows AltGr.
+            _ if self.modifiers.super_key()
+                || self.modifiers.control_key() && !self.modifiers.alt_key() => {}
             _ => {
                 for character in text
                     .unwrap_or_default()

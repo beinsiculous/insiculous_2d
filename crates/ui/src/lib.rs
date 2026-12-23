@@ -23,6 +23,7 @@
 
 mod context;
 mod draw;
+mod ellipsize;
 mod font;
 mod input_state;
 mod interaction;
@@ -34,6 +35,7 @@ mod text_edit;
 // Re-export main types
 pub use context::{CursorIcon, FloatFieldOpts, FloatInputResult, TextAlign, UIContext};
 pub use draw::{DrawCommand, DrawList, GlyphDrawData, SliderVisual, TextDrawData, UiLayer};
+pub use ellipsize::ellipsize;
 pub use font::{FontError, FontHandle, FontManager, FontMetrics, GlyphInfo, LayoutGlyph, RasterizedGlyph, TextLayout};
 pub use input_state::{InputState, KeyRepeat, MaskedMouseInput, REPEAT_DELAY, REPEAT_INTERVAL};
 pub use interaction::{

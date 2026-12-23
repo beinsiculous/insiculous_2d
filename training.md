@@ -62,7 +62,7 @@ Insiculous 2D is a lightweight, modular game engine designed for creating 2D gam
 - **crates/input/** - Event-based input with action-mapping + player-aware settings layers
   - `input_handler.rs` - Device state (keyboard/mouse/gamepads) + event queue
   - `input_mapping.rs` - Generic `InputMapping<A>` action bindings (games define action enums); `InputSource` incl. `GamepadAxis` (axis-as-button, threshold 0.5)
-  - `player.rs` - `InputSettings`/`PlayerBindings`/`PlayerId`: per-player device routing (device-relative `PlayerSource`, one `pad` id per player), `move_x/move_y` merged digital+analog — the layer games consume via `ctx.players`
+  - `player.rs` - `InputSettings`/`PlayerBindings`/`PlayerId`: per-player device routing (device-relative `PlayerSource`, one `pad` id per player), `solo()` the view a one-player mode reads (no keys a swap left on the other slot), `move_x/move_y` merged digital+analog — the layer games consume via `ctx.players`
   - `button_tracker.rs` - Shared `ButtonTracker<T>` (pressed/just_pressed/just_released)
   - `keyboard.rs` / `mouse.rs` / `gamepad.rs` - Per-device state (gamepad axes keep a prev-frame snapshot for edges; stick +Y = up)
 
@@ -673,9 +673,11 @@ fn update(&mut self, ctx: &mut GameContext) {
     let dx = ctx.players.move_x(PlayerId::P1, ctx.input);
 
     // Single-player convention: the lone player listens to BOTH slots so
-    // WASD, arrows, and either pad all work
-    let axis = (ctx.players.move_y(PlayerId::P1, ctx.input)
-        + ctx.players.move_y(PlayerId::P2, ctx.input)).clamp(-1.0, 1.0);
+    // WASD, arrows, and either pad all work, through `solo()`, which leaves out
+    // a key that a rebind swapped onto the other slot
+    let players = ctx.players.solo();
+    let axis = (players.move_y(PlayerId::P1, ctx.input)
+        + players.move_y(PlayerId::P2, ctx.input)).clamp(-1.0, 1.0);
 
     // Runtime pad re-assignment (press-A-to-join screens)
     ctx.players.assign_pad(PlayerId::P2, Some(3));
@@ -1336,6 +1338,12 @@ carries:
 [dev-dependencies]
 engine_core = { path = "../../insiculous_2d/crates/engine_core", features = ["test-support"] }
 ```
+
+A game's Settings menu is driven the same way: `harness.tap(key)`,
+`harness.tap_remote(player, REMOTE_ACTION_1)` for a Party Room guest,
+`harness.rebind_in_settings("Jump", key)` with the menu just opened, and
+`with_settings_saved_in(config, &directory)`, whose second harness on the same
+directory is the game restarted.
 
 Cargo turns the feature on for the test build only; `cargo build`, the wasm
 build and `--features editor` never see it. The model is

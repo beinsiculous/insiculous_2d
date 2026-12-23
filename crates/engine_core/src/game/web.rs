@@ -78,7 +78,9 @@ impl<G: Game> GameRunner<G> {
             return;
         };
         let pending = Rc::clone(&self.pending_renderer);
-        let renderer_config = renderer::RendererConfig { vsync: self.config.vsync };
+        let renderer_config = renderer::RendererConfig {
+            vsync: self.settings.effective().vsync,
+        };
         wasm_bindgen_futures::spawn_local(async move {
             let result = renderer::init_with_config(window.clone(), renderer_config).await;
             *pending.borrow_mut() = Some(result);

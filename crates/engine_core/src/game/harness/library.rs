@@ -6,8 +6,11 @@ use super::{
 use std::sync::mpsc::Receiver;
 
 pub(super) enum Library {
+    Changes(Box<super::changes::Changes>),
+    Manifest(String),
+    Project(Box<super::explorer::Explorer>),
     Tests(super::test_runner::Tests),
-    Review(Box<super::proposal::Review>),
+    Review(Box<super::proposal::Workflow>),
     Source(super::source::Viewer),
     Find(String),
     History {
@@ -30,6 +33,9 @@ impl Library {
 
     pub fn instructions(&self) -> String {
         match self {
+            Self::Changes(changes) => changes.display.clone(),
+            Self::Manifest(text) => text.clone(),
+            Self::Project(browser) => browser.header(),
             Self::Tests(tests) => tests.instructions(),
             Self::Review(review) => review.instructions(),
             Self::Source(viewer) => format!("{}\n\n{}", viewer.title(), viewer.body()),
@@ -77,9 +83,22 @@ impl Library {
 
     pub fn controls(&self) -> &'static [&'static str] {
         match self {
-            Self::Tests(tests) if tests.confirming() => &["F6 Run tests    Esc back"],
-            Self::Tests(tests) if tests.busy() => &["F1 Cancel tests"],
-            Self::Tests(_) => &["PgUp/Dn scroll    Esc back"],
+            Self::Changes(changes) => changes.controls(),
+            Self::Manifest(_) => &["F1 Next preview", "F2 Remove shown"],
+            Self::Project(_) => &[],
+            Self::Tests(tests) if tests.confirming() || tests.operation.choosing => {
+                tests.controls()
+            }
+            Self::Tests(tests) if tests.busy() => &["F1 Cancel operation"],
+            Self::Tests(tests)
+                if tests
+                    .result
+                    .as_ref()
+                    .is_some_and(|result| result.available()) =>
+            {
+                &["F4 next location   Enter open   Esc back"]
+            }
+            Self::Tests(_) => &["Esc back"],
             Self::Review(review) => review.controls(),
             Self::Find(_) | Self::Source(_) => &[],
             Self::History {
@@ -93,6 +112,12 @@ impl Library {
     }
 
     pub fn confirming(&self) -> bool {
+        if let Self::Changes(changes) = self {
+            return !changes.busy();
+        }
+        if let Self::Project(browser) = self {
+            return browser.confirming();
+        }
         if let Self::Tests(tests) = self {
             return tests.confirming();
         }
@@ -110,6 +135,12 @@ impl Library {
     }
 
     pub fn busy(&self) -> bool {
+        if let Self::Changes(changes) = self {
+            return changes.busy();
+        }
+        if let Self::Project(browser) = self {
+            return browser.busy();
+        }
         if let Self::Tests(tests) = self {
             return tests.busy();
         }
@@ -131,13 +162,18 @@ impl Library {
 
 impl Chat {
     pub fn review_undo(&mut self) {
-        if let Some(undo) = &self.undo {
-            self.library = Some(Library::Review(Box::new(undo.review())));
+        if !self.undo.is_empty() {
+            self.library = Some(Library::Review(Box::new(super::proposal::Workflow::undo(
+                &self.undo, 0,
+            ))));
         } else {
             self.error = Some("No source edit to undo in this chat.");
         }
     }
     pub fn saving_source(&self) -> bool {
+        if let Some(Library::Changes(changes)) = &self.library {
+            return changes.writing();
+        }
         matches!(&self.library,Some(Library::Review(review)) if review.saving())
     }
     pub fn matches(&self) -> Vec<(usize, String)> {
@@ -189,13 +225,75 @@ impl Chat {
             .collect()
     }
 
+    pub fn open_diagnostic(&mut self) {
+        let Some(Library::Tests(tests)) = &mut self.library else {
+            return;
+        };
+        let Some((root, target)) = tests.target() else {
+            return;
+        };
+        let Some(Library::Tests(tests)) = self.library.take() else {
+            return;
+        };
+        self.show_targets(Some(root), vec![target], Some(0), 0, Some(Box::new(tests)));
+    }
+
     pub fn library_action(&mut self, number: usize) {
+        if matches!(self.library, Some(Library::Manifest(_))) {
+            match number {
+                1 => self.next_item(),
+                2 => self.remove_item(),
+                _ => return,
+            }
+            self.library = None;
+            return;
+        }
         if let Some(Library::Tests(tests)) = &mut self.library {
-            tests.action(number);
+            if let Some(result) = &mut tests.result {
+                if number == 4 {
+                    result.next_location();
+                    tests.remember_selection(
+                        tests.saved_slot(&mut self.retained, &mut self.verification),
+                    );
+                } else if number == 2 {
+                    let Some(attachment) = result.attachment() else {
+                        return;
+                    };
+                    if let Err(error) = self.add_item(attachment) {
+                        self.error = Some(error);
+                    }
+                    self.library = None;
+                }
+                return;
+            }
+            if self.attachment.is_none() {
+                let slot = tests.saved_slot(&mut self.retained, &mut self.verification);
+                tests.preview_action(number, slot);
+            }
             return;
         }
         if let Some(Library::Review(review)) = &mut self.library {
-            review.action(number);
+            if number == 1 {
+                if let Some((items, request)) = review.revision() {
+                    let mut staged = Chat::default();
+                    staged.project = self.project.clone();
+                    staged.claude = self.claude;
+                    for item in items {
+                        if let Err(error) = staged.add_item(item) {
+                            self.error = Some(error);
+                            return;
+                        }
+                    }
+                    self.clear_items();
+                    self.attachment = staged.attachment;
+                    self.context = staged.context;
+                    self.library = None;
+                    self.draft = request;
+                    self.error = Some("Revise the question, then review again.");
+                }
+            } else {
+                review.action(number, &self.undo);
+            }
             return;
         }
         if matches!(self.library, Some(Library::Find(_))) {
@@ -260,8 +358,18 @@ impl Chat {
     }
 
     pub fn poll_library(&mut self) -> bool {
+        if let Some(Library::Changes(changes)) = &mut self.library {
+            return changes.poll(&mut self.git_selection);
+        }
+        if matches!(self.library, Some(Library::Project(_))) {
+            return self.poll_project();
+        }
         if let Some(Library::Tests(tests)) = &mut self.library {
-            return tests.poll();
+            let changed = tests.poll();
+            if changed {
+                tests.save_completion(tests.saved_slot(&mut self.retained, &mut self.verification));
+            }
+            return changed;
         }
         if let Some(Library::Review(review)) = &mut self.library {
             return review.poll(&mut self.undo);

@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "crates/engine_core/src/game/harness"))
 import harness_bridge as bridge
+import verification
 
 
 PIXEL = base64.b64decode(
@@ -42,6 +43,9 @@ import json, sys, time
 from pathlib import Path
 if sys.argv[1] == "locate-project":
     manifest = Path.cwd() / ("other.toml" if Path("wrong").exists() else "Cargo.toml")
+    if Path("move").exists():
+        Path("src").rename("original")
+        Path("src").mkdir()
     print(json.dumps(dict(root=str(manifest))))
     sys.exit(0)
 Path("started").write_text(" ".join(sys.argv[1:]))
@@ -56,19 +60,38 @@ sys.exit(7)
             (Path(directory) / "Cargo.toml").touch()
             options = dict(cwd=directory, env=dict(os.environ, PATH=directory),
                            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-            command = [sys.executable, "-I", bridge.__file__, "--workspace-tests"]
+            root = Path(directory).resolve()
+            identity = verification.identity(root)
+            args, _ = verification.operation("test", "")
+            request = ["test", "", str(root), str(root), identity, identity, args]
+            command = [sys.executable, "-I", verification.__file__, json.dumps(request)]
             wrong = Path(directory) / "wrong"
             wrong.touch()
             (Path(directory) / "other.toml").touch()
             with subprocess.Popen(command, **options) as process:
                 process.stdin.write(b"1")
                 process.stdin.flush()
-                self.assertIn(b"Tests blocked", process.stdout.read())
+                self.assertIn(b"Operation blocked", process.stdout.read())
                 self.assertFalse((Path(directory) / "started").exists())
             wrong.unlink()
             with subprocess.Popen(command, **options) as process:
                 self.assertIn(b"Cancelled", process.communicate(b"1", timeout=5)[0])
                 self.assertFalse((Path(directory) / "started").exists())
+            project = root / "src"
+            project.mkdir()
+            (root / "move").touch()
+            changed = ["test", "", str(root), str(project), identity, verification.identity(project), args]
+            for invalid, reason in [
+                (request[:-1] + [["cargo", "run"]], b"operation changed"),
+                (request[:4] + [[0, 0]] + request[5:], b"operation changed"),
+                (changed, b"Project moved"),
+            ]:
+                with subprocess.Popen(command[:-1] + [json.dumps(invalid)], **options) as process:
+                    process.stdin.write(b"1")
+                    process.stdin.flush()
+                    self.assertIn(reason, process.stdout.read())
+                    self.assertFalse((root / "started").exists())
+            (root / "move").unlink()
             for stall in (False, True):
                 started = Path(directory) / "started"
                 if stall:
@@ -94,7 +117,141 @@ sys.exit(7)
                         self.assertLess(len(output), 16500)
 
 
+    def test_only_predefined_arguments_and_nonempty_test_filters(self):
+        for name in ["check", "build", "clippy", "test", "fmt"]:
+            command, seconds = verification.operation(name, "")
+            self.assertEqual(command[:2], ["cargo", name])
+            self.assertLessEqual(seconds, 1800)
+            with self.assertRaises(ValueError):
+                verification.operation(name, "name")
+        for name in ["", "--help", "a b", "x:", "a::", "-p", "z"*97, "a/b"]:
+            with self.assertRaises(ValueError):
+                verification.operation("filtered", name)
+        self.assertEqual(verification.operation("filtered", "tests::one")[0][-1], "tests::one")
+        with self.assertRaises(ValueError):
+            verification.operation("run", "")
+
+    def test_test_counts_outlive_the_tail_and_timeout_is_bounded(self):
+        import threading
+        closed = threading.Event()
+        def run(source, timeout=5):
+            return verification.cargo_output([sys.executable, "-I", "-c", source],
+                                             closed, timeout, filtered=True)
+        status, data = run("print('test result: ok. 1 passed; 0 failed;'); print('x'*50000)")
+        self.assertEqual(status, "Passed · partial output")
+        self.assertLessEqual(len(data), 16384)
+        held = "import subprocess; subprocess.Popen(['sleep','5']); print('test result: ok. 1 passed; 0 failed;')"
+        self.assertEqual(run(held)[0], "Passed · partial output")
+        self.assertIn("No matching", run("print('test result: ok. 0 passed; 0 failed;')")[0])
+        self.assertEqual(run("import time; time.sleep(30)", 0.05)[0], "Timed out")
+
+    def test_a_backlogged_capture_cannot_report_zero_matches(self):
+        import threading
+        release = threading.Event()
+        captured = threading.Event()
+        consume = verification.TestTotals.consume
+
+        def delayed(totals, data):
+            release.wait(5)
+            consume(totals, data)
+            if totals.executed:
+                captured.set()
+
+        command = [sys.executable, "-I", "-c", "print('test result: ok. 1 passed; 0 failed;')"]
+        with patch.object(verification.TestTotals, "consume", delayed), patch.object(verification, "DRAIN_SECONDS", 0.05):
+            try:
+                status, _ = verification.cargo_output(command, threading.Event(), 5, filtered=True)
+            finally:
+                release.set()
+            self.assertTrue(captured.wait(2))
+            self.assertEqual(status, "Test count unknown · partial output")
+
+    def test_workspace_reservation_is_released_on_exit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            identity = verification.identity(root)
+            with verification.reservation(root, identity):
+                with self.assertRaises(BlockingIOError), verification.reservation(root, identity):
+                    self.fail("second owner")
+            with verification.reservation(root, identity):
+                pass
+
+
 class ConversationTests(unittest.TestCase):
+    def test_diagnostics_are_exclusive_and_absent_from_replay(self):
+        prompts = []
+
+        def answer(prompt):
+            prompts.append(prompt)
+            return "ok"
+
+        history = []
+        request = dict(id=1, message="why", diagnostics="π" * 2048)
+        bridge.respond(request, history, answer)
+        self.assertEqual(json.loads(prompts[0].split("\n", 1)[1])["diagnostics"], request["diagnostics"])
+        bridge.respond(dict(id=2, message="again"), history, answer)
+        self.assertNotIn("π", prompts[1])
+        for extra in [dict(context="song"), dict(source=dict(text="x", propose=True)),
+                      dict(png_hex=""), dict(diagnostics=None), dict(diagnostics=" "),
+                      dict(diagnostics="π" * 2049), dict(diagnostics="\ud800")]:
+            self.assertEqual(bridge.respond(dict(request, **extra), history, answer)["error"], "invalid_context")
+        self.assertEqual(len(prompts), 2)
+
+    def test_combined_context_requires_a_marker_and_never_enables_edits(self):
+        seen = []
+        def provider(prompt, image=None):
+            self.assertNotIn("Propose replacement", prompt)
+            seen.append((json.loads(prompt.split("\n", 1)[1]), image))
+            return "ok"
+        history = []
+        source = dict(text="src/main.rs:3\nπ", propose=False)
+        request = dict(id=1, message="why", combined=True, source=source,
+                       diagnostics="error", context="frame", png_hex=PIXEL.hex())
+        for invalid in [dict(request, combined=1), dict(request, combined=False),
+                        dict(request, source=dict(source, propose=True)), dict(request, diagnostics=""),
+                        dict(request, command="go"), dict(id=1, message="why", combined=True, source=source)]:
+            self.assertIn("error", bridge.respond(invalid, history, provider))
+        self.assertFalse(seen)
+        self.assertEqual(bridge.respond(request, history, provider)["reply"], "ok")
+        self.assertEqual(seen[0], (dict(question="why", history=[], source=source["text"],
+                                        diagnostics="error", attachment="frame"), PIXEL))
+        bridge.respond(dict(id=2, message="next"), history, provider)
+        self.assertEqual(seen[1], (dict(question="next", history=[dict(question="why", answer="ok")]), None))
+
+    def test_edit_array_is_exclusive_and_never_changes_ordinary_request_mode(self):
+        seen = []
+        def provider(prompt, image=None):
+            instructions, body = prompt.split("\n", 1)
+            seen.append((instructions, json.loads(body)))
+            return '["new", "other"]'
+        edits = ["lib.rs:1-1\nold", "b.rs:2-2\na"]
+        history = []
+        request = dict(id=0, message="change", edits=edits)
+        for invalid in [dict(request, source={"text":"a", "propose":True}),
+                        dict(request, context="state"), dict(request, diagnostics="data"),
+                        dict(request, combined=True), dict(request, edits=edits*3),
+                        dict(request, edits=["a"]), dict(request, edits=[None,"b"]),
+                        dict(request, edits=["a","x"*4097])]:
+            self.assertIn("error", bridge.respond(invalid, history, provider))
+        self.assertFalse(seen)
+        bridge.respond(request, history, provider)
+        self.assertEqual(seen[0][1]["edits"], edits)
+        self.assertIn("JSON array", seen[0][0])
+        bridge.respond(dict(id=1, message="one", source=dict(text="old", propose=True)), history, provider)
+        self.assertIn("fenced block", seen[1][0])
+        bridge.respond(dict(id=2, message="why"), history, provider)
+        self.assertEqual(set(seen[2][1]), {"history","question"})
+        self.assertIn("advice only", seen[2][0])
+
+    def test_worst_case_combined_frame_includes_full_history_and_image(self):
+        turn = dict(question="\x01" * bridge.MAX_MESSAGE_BYTES, answer="\x01" * bridge.MAX_REPLY_BYTES)
+        request = dict(id=1, message=turn["question"], history=[turn] * bridge.HISTORY_TURNS,
+                       combined=True, source=dict(text="\x01" * 4096, propose=False), diagnostics="\x01" * 4096,
+                       context="\x01" * 1024, png_hex="ff" * bridge.MAX_IMAGE_BYTES)
+        data = json.dumps(request).encode() + b"\n"
+        self.assertLessEqual(len(data), bridge.MAX_STREAM_BYTES)
+        self.assertEqual(next(bridge.frames(io.BytesIO(data), bridge.MAX_STREAM_BYTES)), data)
+
     def test_selected_source_is_one_turn_only(self):
         prompts = []
         def answer(prompt):

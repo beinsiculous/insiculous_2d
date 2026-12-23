@@ -209,9 +209,8 @@ fn push_shape_outline(
 /// into `lines`. Sensors get the same outline shape — sensor-ness is a
 /// behavior, not a different geometry.
 ///
-/// The outline is drawn unrotated: `Transform2D.rotation` plays no part here
-/// (as it never has for the axis-aligned shapes), so a rotated body's outline
-/// reads as its unrotated self.
+/// The body rotates the entire local outline, including its collider offset.
+/// Absolute collider dimensions are independent of sprite scale.
 ///
 /// `color` and `emissive` apply uniformly. Pick a high emissive value
 /// (e.g. 2.0) if you want the outlines to bloom and read clearly over
@@ -226,8 +225,16 @@ pub fn draw_colliders(
     for entity in world.entities() {
         let Some(transform) = world.get::<Transform2D>(entity) else { continue };
         let Some(collider) = world.get::<Collider>(entity) else { continue };
+        let first_vertex = lines.len();
         let center = transform.position + collider.offset;
         push_shape_outline(lines, center, &collider.shape, color, emissive);
+        if transform.rotation != 0.0 {
+            let rotation = Vec2::from_angle(transform.rotation);
+            for vertex in &mut lines[first_vertex..] {
+                let local = Vec2::from_array(vertex.position) - transform.position;
+                vertex.position = (transform.position + rotation.rotate(local)).to_array();
+            }
+        }
     }
 }
 
@@ -330,6 +337,22 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "physics")]
+    fn a_quarter_turn_rotates_the_whole_offset_capsule_around_the_body() {
+        let mut world = World::new();
+        let mut collider = Collider::new(ColliderShape::capsule_y(78.0, 11.0));
+        collider.offset = Vec2::Y * 10.0;
+        let pivot = Vec2::new(50.0, 120.0);
+        let transform = Transform2D::from_parts(pivot, -std::f32::consts::FRAC_PI_2, Vec2::ONE);
+        world.spawn().with(transform).with(collider).id();
+        let mut lines = Vec::new();
+        draw_colliders(&world, &mut lines, Vec4::ONE, 0.0);
+        let reach = positions(&lines).into_iter().fold(Vec2::NEG_INFINITY, Vec2::max);
+        assert!(reach.distance(pivot + Vec2::new(49.0, 11.0)) < 0.1);
+    }
+
+    #[test]
+    #[cfg(feature = "physics")]
     fn draw_colliders_draws_every_part_of_a_compound_at_the_entity_s_frame() {
         use ecs::World;
         use physics::{Collider, ColliderShape};

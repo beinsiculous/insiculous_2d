@@ -98,6 +98,7 @@ pub fn install_page_exit_guard() {
     let Some(window) = web_sys::window() else { return };
 
     let on_pagehide = Closure::<dyn FnMut(web_sys::Event)>::new(move |_event| {
+        flush_pending_pagehide_preferences();
         PAGE_EXITED.store(true, Ordering::Relaxed);
     });
     let _ = window.add_event_listener_with_callback(
@@ -134,6 +135,73 @@ thread_local! {
     /// the installer, a visibility change, the proxy's arrival — one chain
     /// runs, never two driving double frames.
     static PUMP_ARMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Backoff-pending preference writes mirrored for synchronous flush on `pagehide`.
+    static PAGEHIDE_PREFERENCES: std::cell::RefCell<PendingPagehidePreferences> =
+        std::cell::RefCell::new(PendingPagehidePreferences::default());
+}
+
+/// Snapshot of backoff-pending input writes flushed synchronously on `pagehide`.
+pub(crate) struct PendingPagehideInput {
+    pub(crate) path: String,
+    pub(crate) former_path: Option<String>,
+    pub(crate) settings: input::InputSettings,
+    pub(crate) baseline: input::InputSettings,
+    pub(crate) has_local_edits: bool,
+    pub(crate) was_unreadable: bool,
+    pub(crate) create_if_absent: bool,
+    pub(crate) force_replace: bool,
+}
+
+/// Snapshot of backoff-pending preference writes flushed synchronously on `pagehide`.
+#[derive(Default)]
+pub(crate) struct PendingPagehidePreferences {
+    pub(crate) studio: Option<(
+        String,
+        crate::user_settings::StudioSettings,
+        crate::user_settings::StudioDirtyFields,
+    )>,
+    pub(crate) game: Option<(
+        String,
+        crate::user_settings::GameSettingsOverride,
+        crate::user_settings::GameDirtyFields,
+    )>,
+    pub(crate) input: Option<PendingPagehideInput>,
+}
+
+pub(crate) fn set_pending_pagehide_preferences(pending: PendingPagehidePreferences) {
+    PAGEHIDE_PREFERENCES.with(|slot| *slot.borrow_mut() = pending);
+}
+
+fn flush_pending_pagehide_preferences() {
+    let pending = PAGEHIDE_PREFERENCES.with(|slot| std::mem::take(&mut *slot.borrow_mut()));
+    if let Some((path, studio, dirty)) = pending.studio {
+        let _ = crate::user_settings::io::save_studio_merged(
+            std::path::Path::new(&path),
+            &studio,
+            &dirty,
+            None,
+        );
+    }
+    if let Some((path, game, dirty)) = pending.game {
+        let _ = crate::user_settings::io::save_game_override_merged(
+            std::path::Path::new(&path),
+            &game,
+            &dirty,
+            None,
+        );
+    }
+    if let Some(input_flush) = pending.input {
+        let _ = crate::input_settings_io::flush_input_for_exit(&crate::input_settings_io::ExitInputFlush {
+            path: std::path::Path::new(&input_flush.path),
+            former_path: input_flush.former_path.as_deref().map(std::path::Path::new),
+            local: &input_flush.settings,
+            baseline: &input_flush.baseline,
+            has_local_edits: input_flush.has_local_edits,
+            was_unreadable: input_flush.was_unreadable,
+            create_if_absent: input_flush.create_if_absent,
+            force_replace: input_flush.force_replace,
+        });
+    }
 }
 
 /// Publish the loop's proxy so the hidden-document timer can drive frames.

@@ -156,6 +156,8 @@ fn register_views(engine: &mut Engine) {
     engine.register_fn("move_y", |v: &mut Rc<ScriptView>, player: i64| {
         v.move_y(player as usize)
     });
+    engine.register_fn("solo_move_x", |v: &mut Rc<ScriptView>| v.solo_move_x());
+    engine.register_fn("solo_move_y", |v: &mut Rc<ScriptView>| v.solo_move_y());
     engine.register_fn("is_active", |v: &mut Rc<ScriptView>, player: i64, act: &str| {
         v.is_active(player as usize, act)
     });

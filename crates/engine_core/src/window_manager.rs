@@ -25,6 +25,8 @@ pub struct WindowConfig {
     pub height: u32,
     /// Whether the window is resizable
     pub resizable: bool,
+    /// Whether the native window starts in borderless fullscreen. Ignored on wasm.
+    pub fullscreen: bool,
     /// A PNG for the window's icon, already resolved against the asset base.
     /// Ignored on the web.
     pub icon_path: Option<std::path::PathBuf>,
@@ -37,6 +39,7 @@ impl Default for WindowConfig {
             width: 800,
             height: 600,
             resizable: true,
+            fullscreen: false,
             icon_path: None,
         }
     }
@@ -63,6 +66,12 @@ impl WindowConfig {
         self.resizable = resizable;
         self
     }
+
+    /// Set whether the native window opens in borderless fullscreen.
+    pub fn with_fullscreen(mut self, fullscreen: bool) -> Self {
+        self.fullscreen = fullscreen;
+        self
+    }
 }
 
 impl From<&crate::game_config::GameConfig> for WindowConfig {
@@ -72,6 +81,7 @@ impl From<&crate::game_config::GameConfig> for WindowConfig {
             width: config.width,
             height: config.height,
             resizable: config.resizable,
+            fullscreen: false,
             icon_path: config.window_icon.as_deref().map(|path| config.resolve_asset_path(path)),
         }
     }
@@ -193,7 +203,12 @@ impl WindowManager {
             .with_resizable(self.config.resizable);
         #[cfg(not(target_arch = "wasm32"))]
         let window_attributes = window_attributes
-            .with_window_icon(self.config.icon_path.as_deref().and_then(load_window_icon));
+            .with_window_icon(self.config.icon_path.as_deref().and_then(load_window_icon))
+            .with_fullscreen(
+                self.config
+                    .fullscreen
+                    .then_some(winit::window::Fullscreen::Borderless(None)),
+            );
 
         match event_loop.create_window(window_attributes) {
             Ok(window) => {
@@ -295,6 +310,25 @@ impl WindowManager {
     /// Get the window title.
     pub fn title(&self) -> &str {
         &self.config.title
+    }
+
+    /// Set borderless fullscreen on native windows (deduped; safe no-op on wasm
+    /// or when headless). Before window creation, updates the startup config.
+    pub fn set_fullscreen(&mut self, fullscreen: bool) {
+        if self.config.fullscreen == fullscreen {
+            return;
+        }
+        self.config.fullscreen = fullscreen;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(window) = &self.window {
+            let mode = fullscreen.then_some(winit::window::Fullscreen::Borderless(None));
+            window.set_fullscreen(mode);
+        }
+    }
+
+    /// Whether the window is configured for borderless fullscreen.
+    pub fn is_fullscreen(&self) -> bool {
+        self.config.fullscreen
     }
 
     /// Set the OS window title. Before the window exists the title is

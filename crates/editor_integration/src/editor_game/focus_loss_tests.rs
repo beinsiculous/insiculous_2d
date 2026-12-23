@@ -82,7 +82,7 @@ fn find_drawn_text(
     })
 }
 
-fn find_text_box_center(
+pub(super) fn find_text_box_center(
     commands: &[ui::DrawCommand],
     panel_physical: ui::Rect,
     label: &str,

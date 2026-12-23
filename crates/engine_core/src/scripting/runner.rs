@@ -17,7 +17,7 @@ use super::commands::{current_velocity, ScriptCommands, ScriptCommandsHandle};
 use super::registry::{ScriptBehavior, ScriptRegistry};
 use super::rhai_backend::RhaiBackend;
 use super::view::{
-    clip_snapshot, EntityState, ScriptCollision, ScriptContact, ScriptView, SelfView,
+    clip_snapshot, solo_axes, EntityState, ScriptCollision, ScriptContact, ScriptView, SelfView,
 };
 
 mod reload;
@@ -383,6 +383,7 @@ impl ScriptRunner {
             entities,
             collisions,
             player_axes,
+            solo_axes: solo_axes(players, input),
             player_actions_active,
             player_actions_just_activated,
             clip_snapshots,

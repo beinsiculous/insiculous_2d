@@ -252,14 +252,7 @@ impl Composer {
         });
     }
 
-    pub(super) fn field(
-        &mut self,
-        ui: &UIContext,
-        draft: &TextEditState,
-        left: f32,
-        width: f32,
-        hidden: bool,
-    ) -> Rect {
+    pub(super) fn update_pointer_space(&mut self, ui: &UIContext) {
         self.window = ui.window_size();
         if self.scale != ui.pixels_per_point() {
             self.forget_pointer();
@@ -271,6 +264,16 @@ impl Composer {
             self.pointer = ui.mouse_pos();
             self.pointer_known = true;
         }
+    }
+
+    pub(super) fn field(
+        &mut self,
+        ui: &UIContext,
+        draft: &TextEditState,
+        left: f32,
+        width: f32,
+        hidden: bool,
+    ) -> Rect {
         self.refresh_rows(ui, draft, width);
         let limit = if hidden {
             1
@@ -532,6 +535,19 @@ mod tests {
         assert!(panel.replace_selection("é"));
         assert_eq!(panel.draft.cursor, 1);
         assert_eq!(panel.draft.text.len(), PROMPT_BYTES);
+    }
+
+    #[test]
+    fn pointer_tracks_scale_without_drawing_a_field() {
+        let mut ui = UIContext::new();
+        let mut composer = Composer::default();
+        let mut draft = TextEditState::default();
+        for scale in [1.0, 2.0] {
+            ui.set_pixels_per_point(scale);
+            composer.update_pointer_space(&ui);
+            composer.motion(Vec2::new(60., 80.) * scale, &mut draft);
+            assert_eq!(composer.pointer(), Some(Vec2::new(60., 80.)));
+        }
     }
 
     #[test]

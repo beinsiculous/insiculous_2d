@@ -18,7 +18,7 @@ use glam::Vec2;
 use ecs::behavior::{Behavior, BehaviorState, EntityTag};
 use ecs::sprite_components::Transform2D;
 use ecs::{EntityId, World};
-use input::{GameAction, InputHandler, InputMapping};
+use input::{GameAction, InputHandler, InputMapping, InputSettings};
 use physics::{PhysicsSystem, RigidBody, RigidBodyType};
 
 /// Event emitted when a collectible entity is picked up.
@@ -128,10 +128,35 @@ impl BehaviorRunner {
         delta_time: f32,
         physics: Option<&mut PhysicsSystem>,
     ) {
+        self.update_internal(world, input, None, delta_time, physics);
+    }
+
+    /// Like [`Self::update`], driving `PlayerPlatformer` and `PlayerTopDown`
+    /// behaviors from `players` (player 1's live remappable bindings and
+    /// gamepad assignment) instead of the runner's standalone default map.
+    pub fn update_with_players(
+        &mut self,
+        world: &mut World,
+        input: &InputHandler,
+        players: &InputSettings,
+        delta_time: f32,
+        physics: Option<&mut PhysicsSystem>,
+    ) {
+        self.update_internal(world, input, Some(players), delta_time, physics);
+    }
+
+    fn update_internal(
+        &mut self,
+        world: &mut World,
+        input: &InputHandler,
+        players: Option<&InputSettings>,
+        delta_time: f32,
+        physics: Option<&mut PhysicsSystem>,
+    ) {
         // Commands are collected during iteration and applied afterwards
         // (avoids borrow conflicts with the world).
         let mut commands = BehaviorCommands::default();
-        let frame = HandlerFrame { input, delta_time, physics: physics.as_deref() };
+        let frame = HandlerFrame { input, players, delta_time, physics: physics.as_deref() };
 
         // Process all entities with behaviors directly - avoid cloning
         for entity in world.entities() {
@@ -151,7 +176,7 @@ impl BehaviorRunner {
                 }
 
                 Behavior::PlayerTopDown { move_speed, tag } => {
-                    self.update_player_top_down(entity, input, *move_speed, tag, &mut commands);
+                    self.update_player_top_down(entity, &frame, *move_speed, tag, &mut commands);
                 }
 
                 Behavior::ChaseTagged { .. } => {
@@ -433,5 +458,68 @@ mod tests {
         world.get_mut::<Transform2D>(target).expect("target").position = Vec2::new(200.0, 0.0);
         runner.update(&mut world, &input, dt, None);
         assert_eq!(phase_of(&world, chaser), BehaviorPhase::Idle);
+    }
+
+    #[test]
+    fn test_update_with_players_honors_remapped_platformer_jump_and_move() {
+        use ecs::System;
+        use input::{InputEvent, PlayerId, PlayerSource};
+        use physics::{Collider, PhysicsConfig, PhysicsSystem, RigidBody};
+        use winit::keyboard::KeyCode;
+
+        let mut world = World::new();
+        let mut physics = PhysicsSystem::with_config(PhysicsConfig::platformer());
+        let mut runner = BehaviorRunner::new();
+        let player = world.create_entity();
+        world.add_component(&player, Transform2D::new(Vec2::new(0.0, 100.0))).ok();
+        world.add_component(&player, RigidBody::player_platformer()).ok();
+        world.add_component(&player, Collider::player_box(40.0, 40.0)).ok();
+        world
+            .add_component(
+                &player,
+                Behavior::PlayerPlatformer {
+                    move_speed: 120.0,
+                    jump_impulse: 420.0,
+                    jump_cooldown: 0.3,
+                    tag: "player".to_string(),
+                },
+            )
+            .ok();
+
+        let mut players = InputSettings::default_two_player();
+        players
+            .rebind_with_swap(PlayerId::P1, GameAction::Action1, PlayerSource::Keyboard(KeyCode::KeyQ))
+            .expect("rebind Jump to Q");
+        players
+            .rebind_with_swap(PlayerId::P1, GameAction::MoveRight, PlayerSource::Keyboard(KeyCode::KeyL))
+            .expect("rebind MoveRight to L");
+
+        // Prime physics body.
+        let mut input = InputHandler::new();
+        runner.update_with_players(&mut world, &input, &players, 1.0 / 60.0, Some(&mut physics));
+        physics.update(&mut world, 1.0 / 60.0);
+
+        // Old Space key must NOT jump.
+        let before_space_vy = physics.physics_world().get_body_velocity(player).map(|(v, _)| v.y).unwrap_or(0.0);
+        crate::test_support::frame(&mut input, &[InputEvent::KeyPressed(KeyCode::Space)]);
+        runner.update_with_players(&mut world, &input, &players, 1.0 / 60.0, Some(&mut physics));
+        physics.update(&mut world, 1.0 / 60.0);
+        let after_space_vy = physics.physics_world().get_body_velocity(player).map(|(v, _)| v.y).unwrap_or(0.0);
+        assert!(after_space_vy <= before_space_vy + 1.0, "old Space key must not jump after rebind");
+
+        // Rebound Q jumps and rebound L moves right.
+        crate::test_support::frame(
+            &mut input,
+            &[
+                InputEvent::KeyReleased(KeyCode::Space),
+                InputEvent::KeyPressed(KeyCode::KeyQ),
+                InputEvent::KeyPressed(KeyCode::KeyL),
+            ],
+        );
+        runner.update_with_players(&mut world, &input, &players, 1.0 / 60.0, Some(&mut physics));
+        physics.update(&mut world, 1.0 / 60.0);
+        let (velocity, _) = physics.physics_world().get_body_velocity(player).expect("player body");
+        assert!(velocity.x > 50.0, "rebound L must drive horizontal movement, got {}", velocity.x);
+        assert!(velocity.y > 100.0, "rebound Q must drive jump impulse, got {}", velocity.y);
     }
 }

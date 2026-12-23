@@ -74,6 +74,13 @@ fn parse(word: &str) -> Option<Reference> {
         } else {
             (token, 1)
         };
+    if path.contains(' ') {
+        return None;
+    }
+    project_reference(path, line)
+}
+
+pub(super) fn project_reference(path: &str, line: usize) -> Option<Reference> {
     if line == 0
         || path.len() > 512
         || path
@@ -81,7 +88,7 @@ fn parse(word: &str) -> Option<Reference> {
             .any(|part| part.is_empty() || part.starts_with('.'))
         || !path
             .chars()
-            .all(|letter| letter.is_alphanumeric() || "_-/.".contains(letter))
+            .all(|letter| letter.is_alphanumeric() || "_-/. ".contains(letter))
     {
         return None;
     }

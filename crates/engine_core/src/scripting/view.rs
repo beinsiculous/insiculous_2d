@@ -9,6 +9,14 @@ use ecs::clip_state_machine::ClipStateMachine;
 use ecs::script::ScriptValue;
 use ecs::sprite_components::SpriteAnimation;
 use ecs::{EntityId, World};
+use input::{InputHandler, InputSettings, PlayerId};
+
+/// Both slots' movement as one person's: what a one-player mode moves by.
+pub(super) fn solo_axes(players: &InputSettings, input: &InputHandler) -> Vec2 {
+    let bindings = players.solo();
+    let slot = |player| Vec2::new(bindings.move_x(player, input), bindings.move_y(player, input));
+    (slot(PlayerId::P1) + slot(PlayerId::P2)).clamp(Vec2::NEG_ONE, Vec2::ONE)
+}
 
 /// Per-instance view handed to scripts as `me`.
 #[derive(Debug, Clone)]
@@ -146,6 +154,8 @@ pub struct ScriptView {
     pub entities: BTreeMap<String, EntityState>,
     pub collisions: Vec<ScriptCollision>,
     pub player_axes: Vec<Vec2>,
+    /// Both slots' movement as one person's, without keys a swap left on the other slot.
+    pub solo_axes: Vec2,
     pub player_actions_active: Vec<HashSet<String>>,
     pub player_actions_just_activated: Vec<HashSet<String>>,
     /// Keyed by entity id; a lookup by name goes through `entities`.
@@ -225,6 +235,16 @@ impl ScriptView {
     /// Vertical movement input for player (0-indexed).
     pub fn move_y(&self, player: usize) -> f32 {
         self.player_axes.get(player).map(|v| v.y).unwrap_or(0.0)
+    }
+
+    /// Horizontal movement in a one-player mode: both slots' controls, clamped.
+    pub fn solo_move_x(&self) -> f32 {
+        self.solo_axes.x
+    }
+
+    /// Vertical movement in a one-player mode: both slots' controls, clamped.
+    pub fn solo_move_y(&self) -> f32 {
+        self.solo_axes.y
     }
 
     /// Check if action is currently active for player.
@@ -406,5 +426,33 @@ impl ScriptView {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use input::{GameAction, InputEvent, PlayerSource};
+    use winit::keyboard::KeyCode;
+
+    use super::*;
+
+    fn axes_with(players: &InputSettings, keys: &[KeyCode]) -> Vec2 {
+        let mut input = InputHandler::new();
+        for &key in keys {
+            input.queue_event(InputEvent::KeyPressed(key));
+        }
+        input.process_queued_events();
+        solo_axes(players, &input)
+    }
+
+    #[test]
+    fn one_player_moves_by_either_slot_but_not_by_a_key_a_swap_left_there() {
+        let mut players = InputSettings::default_two_player();
+        assert_eq!(axes_with(&players, &[KeyCode::KeyA, KeyCode::ArrowLeft]), Vec2::NEG_X);
+        players
+            .rebind_with_swap(PlayerId::P1, GameAction::Action1, PlayerSource::Keyboard(KeyCode::ArrowLeft))
+            .expect("the swap is taken");
+        assert_eq!(axes_with(&players, &[KeyCode::Space]), Vec2::ZERO);
+        assert_eq!(axes_with(&players, &[KeyCode::KeyA]), Vec2::NEG_X);
     }
 }

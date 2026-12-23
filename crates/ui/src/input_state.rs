@@ -102,6 +102,26 @@ pub struct MaskedMouseInput {
     scroll_delta: f32,
 }
 
+/// Saved UI keyboard snapshot for temporarily masking keyboard input during a
+/// scoped pass (such as suspending editor fields while an inner modal is active).
+#[derive(Debug, Clone)]
+pub struct MaskedKeyboardInput {
+    typed_chars: Vec<char>,
+    enter_pressed: bool,
+    escape_pressed: bool,
+    backspace_pressed: bool,
+    tab_pressed: bool,
+    left_pressed: bool,
+    right_pressed: bool,
+    home_pressed: bool,
+    end_pressed: bool,
+    delete_pressed: bool,
+    up_pressed: bool,
+    down_pressed: bool,
+    shift_down: bool,
+    ctrl_down: bool,
+}
+
 impl InputState {
     /// Save the current mouse button and wheel state and clear it for the
     /// remainder of a scoped pass.
@@ -128,6 +148,44 @@ impl InputState {
         self.mouse_just_released = saved.mouse_just_released;
         self.mouse_right_just_pressed = saved.mouse_right_just_pressed;
         self.scroll_delta = saved.scroll_delta;
+    }
+
+    /// Save the current keyboard state and clear it for a scoped pass.
+    pub fn mask_keyboard(&mut self) -> MaskedKeyboardInput {
+        MaskedKeyboardInput {
+            typed_chars: std::mem::take(&mut self.typed_chars),
+            enter_pressed: std::mem::take(&mut self.enter_pressed),
+            escape_pressed: std::mem::take(&mut self.escape_pressed),
+            backspace_pressed: std::mem::take(&mut self.backspace_pressed),
+            tab_pressed: std::mem::take(&mut self.tab_pressed),
+            left_pressed: std::mem::take(&mut self.left_pressed),
+            right_pressed: std::mem::take(&mut self.right_pressed),
+            home_pressed: std::mem::take(&mut self.home_pressed),
+            end_pressed: std::mem::take(&mut self.end_pressed),
+            delete_pressed: std::mem::take(&mut self.delete_pressed),
+            up_pressed: std::mem::take(&mut self.up_pressed),
+            down_pressed: std::mem::take(&mut self.down_pressed),
+            shift_down: std::mem::take(&mut self.shift_down),
+            ctrl_down: std::mem::take(&mut self.ctrl_down),
+        }
+    }
+
+    /// Restore the keyboard state previously saved by [`Self::mask_keyboard`].
+    pub fn restore_keyboard(&mut self, saved: MaskedKeyboardInput) {
+        self.typed_chars = saved.typed_chars;
+        self.enter_pressed = saved.enter_pressed;
+        self.escape_pressed = saved.escape_pressed;
+        self.backspace_pressed = saved.backspace_pressed;
+        self.tab_pressed = saved.tab_pressed;
+        self.left_pressed = saved.left_pressed;
+        self.right_pressed = saved.right_pressed;
+        self.home_pressed = saved.home_pressed;
+        self.end_pressed = saved.end_pressed;
+        self.delete_pressed = saved.delete_pressed;
+        self.up_pressed = saved.up_pressed;
+        self.down_pressed = saved.down_pressed;
+        self.shift_down = saved.shift_down;
+        self.ctrl_down = saved.ctrl_down;
     }
 }
 
