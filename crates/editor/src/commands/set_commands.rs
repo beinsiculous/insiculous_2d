@@ -11,7 +11,7 @@ use physics::components::{Collider, RigidBody};
 
 use super::{
     patch_changed_leaves, script_references_resolve, sync_active_sheet_sprite_uv, EditorCommand,
-    Rebase, SheetReloadPatch, UnresolvedClipPolicy,
+    Rebase, SheetReloadPatch, UnresolvedClipPolicy, region_is_animation_driven,
 };
 
 // ---------------------------------------------------------------------------
@@ -41,7 +41,10 @@ impl<T: ecs::Component + ComponentMeta + Clone + Send + serde::Serialize + serde
         }
     }
 
-    fn sprite_unresolved_policy(&self, world: &World) -> UnresolvedClipPolicy {
+    fn unresolved_policy(&self, world: &World) -> UnresolvedClipPolicy {
+        if (&self.new as &dyn Any).is::<SpriteAnimation>() {
+            return UnresolvedClipPolicy::for_region(region_is_animation_driven(world, self.entity));
+        }
         let (Some(old_sprite), Some(new_sprite)) = (
             (&self.old as &dyn Any).downcast_ref::<Sprite>(),
             (&self.new as &dyn Any).downcast_ref::<Sprite>(),
@@ -62,34 +65,22 @@ impl<T: ecs::Component + ComponentMeta + Clone + Send + serde::Serialize + serde
 
 impl<T: ecs::Component + ComponentMeta + Clone + Send + serde::Serialize + serde::de::DeserializeOwned + 'static> EditorCommand for SetComponentCommand<T> {
     fn execute(&mut self, world: &mut World) {
-        let sprite_policy = self.sprite_unresolved_policy(world);
+        let policy = self.unresolved_policy(world);
         if let Some(component) = world.get_mut::<T>(self.entity) {
             *component = self.new.clone();
         }
-        if std::any::TypeId::of::<T>() == std::any::TypeId::of::<Sprite>() {
-            sync_active_sheet_sprite_uv(world, self.entity, sprite_policy);
-        } else if std::any::TypeId::of::<T>() == std::any::TypeId::of::<SpriteAnimation>() {
-            sync_active_sheet_sprite_uv(
-                world,
-                self.entity,
-                UnresolvedClipPolicy::FallbackToFirstCell,
-            );
+        if (&self.new as &dyn Any).is::<Sprite>() || (&self.new as &dyn Any).is::<SpriteAnimation>() {
+            sync_active_sheet_sprite_uv(world, self.entity, policy);
         }
     }
 
     fn undo(&mut self, world: &mut World) {
-        let sprite_policy = self.sprite_unresolved_policy(world);
+        let policy = self.unresolved_policy(world);
         if let Some(component) = world.get_mut::<T>(self.entity) {
             *component = self.old.clone();
         }
-        if std::any::TypeId::of::<T>() == std::any::TypeId::of::<Sprite>() {
-            sync_active_sheet_sprite_uv(world, self.entity, sprite_policy);
-        } else if std::any::TypeId::of::<T>() == std::any::TypeId::of::<SpriteAnimation>() {
-            sync_active_sheet_sprite_uv(
-                world,
-                self.entity,
-                UnresolvedClipPolicy::FallbackToFirstCell,
-            );
+        if (&self.new as &dyn Any).is::<Sprite>() || (&self.new as &dyn Any).is::<SpriteAnimation>() {
+            sync_active_sheet_sprite_uv(world, self.entity, policy);
         }
     }
 

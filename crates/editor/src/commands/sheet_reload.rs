@@ -174,13 +174,39 @@ fn reconcile_clip(animation: &mut SpriteAnimation) -> Option<String> {
 
 /// How `sync_active_sheet_sprite_uv` handles a linked-sheet `SpriteAnimation`
 /// whose `current_clip` is set but unresolved (`current_uv() == None`).
+#[derive(Clone, Copy)]
 pub(crate) enum UnresolvedClipPolicy {
     /// Leave the written `Sprite.tex_region` untouched (explicit `tex_region` edits).
     KeepWritten,
     /// Preserve the live `Sprite.tex_region` from before this write (non-region `Sprite` edits).
     PreserveLive([f32; 4]),
-    /// Fall back to `animation.grid.uv_rect(0)` (`SpriteAnimation` restores).
+    /// Fall back to `animation.grid.uv_rect(0)` (regions the animation was driving).
     FallbackToFirstCell,
+}
+
+impl UnresolvedClipPolicy {
+    /// The policy for a restore or an animation write over a region that was, or was not, the
+    /// animation's: its own region falls back with it, and one chosen by hand stays.
+    pub(crate) fn for_region(animation_driven: bool) -> Self {
+        if animation_driven {
+            Self::FallbackToFirstCell
+        } else {
+            Self::KeepWritten
+        }
+    }
+}
+
+/// Whether `entity`'s sprite shows the region its linked-sheet animation gives it, the first
+/// cell when the selected clip is gone. A region chosen by hand over a missing clip is not.
+pub(crate) fn region_is_animation_driven(world: &World, entity: EntityId) -> bool {
+    let (Some(sprite), Some(animation)) =
+        (world.get::<Sprite>(entity), world.get::<SpriteAnimation>(entity))
+    else {
+        return false;
+    };
+    animation.sheet.is_some()
+        && animation.current_clip.is_some()
+        && (animation.current_uv().is_some() || sprite.tex_region == animation.grid.uv_rect(0))
 }
 
 /// After an isolated `Sprite` or `SpriteAnimation` write, re-sync `tex_region` and
