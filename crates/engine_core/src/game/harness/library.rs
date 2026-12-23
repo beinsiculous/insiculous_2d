@@ -79,7 +79,15 @@ impl Library {
         match self {
             Self::Tests(tests) if tests.confirming() => &["F6 Run tests    Esc back"],
             Self::Tests(tests) if tests.busy() => &["F1 Cancel tests"],
-            Self::Tests(_) => &["PgUp/Dn scroll    Esc back"],
+            Self::Tests(tests)
+                if tests
+                    .result
+                    .as_ref()
+                    .is_some_and(|result| result.available()) =>
+            {
+                &["F4 next location   Enter open   Esc back"]
+            }
+            Self::Tests(_) => &["Esc back"],
             Self::Review(review) => review.controls(),
             Self::Find(_) | Self::Source(_) => &[],
             Self::History {
@@ -189,8 +197,34 @@ impl Chat {
             .collect()
     }
 
+    pub fn open_diagnostic(&mut self) {
+        let Some(Library::Tests(tests)) = &mut self.library else {
+            return;
+        };
+        let Some((root, target)) = tests.target() else {
+            return;
+        };
+        let Some(Library::Tests(tests)) = self.library.take() else {
+            return;
+        };
+        self.show_targets(Some(root), vec![target], Some(0), 0, Some(Box::new(tests)));
+    }
+
     pub fn library_action(&mut self, number: usize) {
         if let Some(Library::Tests(tests)) = &mut self.library {
+            if let Some(result) = &mut tests.result {
+                if number == 4 {
+                    result.next_location();
+                } else if number == 2 {
+                    let Some(attachment) = result.attachment() else {
+                        return;
+                    };
+                    self.attachment = Some(attachment);
+                    self.error = None;
+                    self.library = None;
+                }
+                return;
+            }
             tests.action(number);
             return;
         }

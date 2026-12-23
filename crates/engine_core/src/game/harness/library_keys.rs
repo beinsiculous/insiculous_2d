@@ -21,6 +21,7 @@ impl Harness {
                     self.scroll = self.chat.close_source();
                     self.layout = Layout::default();
                     if key == PhysicalKey::Code(F8) {
+                        self.chat.library = None;
                         self.press_chat_key(key, None, false)
                     }
                     return true;
@@ -71,10 +72,33 @@ impl Harness {
                     self.scroll_by(-4);
                     return true;
                 }
+                PhysicalKey::Code(direction @ (ArrowUp | ArrowDown))
+                    if matches!(self.chat.library, Some(Library::Tests(_))) =>
+                {
+                    if let Some(Library::Tests(tests)) = &mut self.chat.library {
+                        if let Some(result) = &mut tests.result {
+                            result.step(direction == ArrowDown, self.modifiers.shift_key());
+                        }
+                    }
+                }
+                PhysicalKey::Code(Enter | NumpadEnter)
+                    if !repeat && matches!(self.chat.library, Some(Library::Tests(_))) =>
+                {
+                    self.chat.open_diagnostic();
+                }
+                PhysicalKey::Code(F1 | F3 | F6) if matches!(&self.chat.library, Some(Library::Tests(tests)) if tests.result.is_some()) =>
+                {
+                    return true;
+                }
                 PhysicalKey::Code(code @ (F1 | F2 | F3 | F4 | F6)) if !repeat => {
                     if self.layout.confirm_visible
                         || (code != F6 && !matches!(self.chat.library, Some(Library::Review(_))))
                     {
+                        if code == F2 && matches!(self.chat.library, Some(Library::Tests(_))) {
+                            self.preview.source_page = 0;
+                            self.preview.source_pages = 0;
+                            self.preview.visible = false;
+                        }
                         self.chat.library_action(match code {
                             F1 => 1,
                             F2 => 2,
@@ -84,6 +108,7 @@ impl Harness {
                         });
                     }
                 }
+                _ if matches!(self.chat.library, Some(Library::Tests(_))) => return true,
                 _ => {
                     if let Some(Library::Find(query)) = &mut self.chat.library {
                         if key == PhysicalKey::Code(Backspace) {
@@ -174,6 +199,56 @@ impl Harness {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn modifiers_and_unbound_keys_keep_the_manual_diagnostic_scroll() {
+        use super::super::{diagnostics::Diagnostics, test_runner::Tests};
+        use KeyCode::*;
+        let mut panel = Harness::default();
+        let press = |panel: &mut Harness, code| panel.press(PhysicalKey::Code(code), None, false);
+        press(&mut panel, F8);
+        let mut tests = Tests::preview(None);
+        tests.result = Some(Diagnostics::new("Failed\nerror\n --> a.rs:2:1".into()));
+        panel.chat.library = Some(Library::Tests(tests));
+        panel.scroll = 15;
+        press(&mut panel, PageUp);
+        for key in [ShiftLeft, ControlRight, F1, F3, F6, KeyX] {
+            press(&mut panel, key);
+            assert_eq!(panel.scroll, 11);
+        }
+        press(&mut panel, ArrowDown);
+        assert_eq!(panel.scroll, 0);
+    }
+
+    #[test]
+    fn diagnostic_preview_needs_explicit_send_and_f7_keeps_the_draft() {
+        use super::super::{diagnostics::Diagnostics, test_runner::Tests};
+        use KeyCode::*;
+        let mut panel = Harness::default();
+        let press = |panel: &mut Harness, code| panel.press(PhysicalKey::Code(code), None, false);
+        press(&mut panel, F8);
+        panel.draft.text = "why".into();
+        let mut tests = Tests::preview(None);
+        tests.result = Some(Diagnostics::new(
+            "Failed\nprivate\nerror\n --> main.rs:3:2".into(),
+        ));
+        panel.chat.library = Some(Library::Tests(tests));
+        press(&mut panel, F4);
+        panel.modifiers = winit::keyboard::ModifiersState::SHIFT;
+        press(&mut panel, ArrowUp);
+        panel.modifiers = Default::default();
+        press(&mut panel, F2);
+        panel.preview.visible = true;
+        press(&mut panel, Enter);
+        assert!(!panel.chat.pending);
+        assert_eq!(
+            panel.chat.attachment.as_ref().unwrap().summary,
+            "error\n --> main.rs:3:2"
+        );
+        press(&mut panel, F7);
+        assert!(panel.chat.attachment.is_none());
+        assert_eq!(panel.draft.text, "why");
+    }
+
     #[test]
     fn source_keys_preserve_the_reader_scroll_and_draft() {
         use KeyCode::*;

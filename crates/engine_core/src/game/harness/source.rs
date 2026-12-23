@@ -92,11 +92,20 @@ pub(super) struct Viewer {
     worker: Option<Receiver<Preview>>,
     preview: Option<Preview>,
     return_scroll: usize,
+    pub tests: Option<Box<super::test_runner::Tests>>,
 }
 
 impl Chat {
+    pub fn has_selection(&self) -> bool {
+        self.attachment
+            .as_ref()
+            .is_some_and(|attachment| attachment.selection.is_some())
+    }
     pub fn excerpt(&self) -> Option<&Excerpt> {
-        self.attachment.as_ref()?.source.as_ref()
+        match self.attachment.as_ref()?.selection.as_ref()? {
+            super::bridge::Selection::Source(source) => Some(source),
+            super::bridge::Selection::Diagnostics => None,
+        }
     }
     pub fn stage_source(&mut self, propose: bool) -> bool {
         let Some(Library::Source(viewer)) = &mut self.library else {
@@ -131,11 +140,11 @@ impl Chat {
         }
     }
     pub fn close_source(&mut self) -> usize {
-        let Some(Library::Source(viewer)) = &self.library else {
+        let Some(Library::Source(viewer)) = &mut self.library else {
             return 0;
         };
         let scroll = viewer.return_scroll;
-        self.library = None;
+        self.library = viewer.tests.take().map(|tests| Library::Tests(*tests));
         scroll
     }
 
@@ -169,7 +178,19 @@ impl Chat {
         if clicked.is_some() && selected.is_none() {
             return;
         }
+        self.show_targets(root, targets, selected, return_scroll, None);
+    }
+
+    pub fn show_targets(
+        &mut self,
+        root: Option<PathBuf>,
+        targets: Vec<Reference>,
+        selected: Option<usize>,
+        return_scroll: usize,
+        tests: Option<Box<super::test_runner::Tests>>,
+    ) {
         let mut viewer = Viewer {
+            tests,
             root,
             targets,
             selected: selected.unwrap_or(0),
@@ -181,7 +202,7 @@ impl Chat {
             preview: None,
             return_scroll,
         };
-        if clicked.is_some() {
+        if selected.is_some() {
             viewer.open();
         }
         self.library = Some(Library::Source(viewer));

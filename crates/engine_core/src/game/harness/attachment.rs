@@ -133,7 +133,7 @@ fn encode(frame: renderer::CapturedFrame, stamp: String) -> Option<(Attachment, 
     }
     Some((
         Attachment {
-            source: None,
+            selection: None,
             summary: format!(
                 "{stamp}\nWindow PNG  {} x {}",
                 pixels.width(),
@@ -198,7 +198,7 @@ impl<G: Game> GameRunner<G> {
                         self.game.editor_inspection(),
                     );
                     panel.chat.attachment = Some(Attachment {
-                        source: None,
+                        selection: None,
                         summary: text,
                         png_hex: None,
                     });

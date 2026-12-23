@@ -59,6 +59,19 @@ impl Layout {
         }
     }
 
+    fn diagnostic_scroll(
+        &mut self,
+        ui: &UIContext,
+        output: super::diagnostics::Output,
+        visible: usize,
+    ) -> usize {
+        let (before, current_and_later) = output.text.split_at(output.focus);
+        self.text(ui, before);
+        let cursor_row = self.lines.len();
+        self.text(ui, current_and_later);
+        cursor_row.saturating_sub(visible / 2)
+    }
+
     fn build(&mut self, ui: &UIContext, chat: &super::Chat) {
         if let Some(library) = &chat.library {
             self.text(ui, &library.instructions());
@@ -229,12 +242,14 @@ impl Harness {
         let mut can_send = true;
         if let Some(attachment) = self.chat.attachment.as_ref().filter(|_| !self.chat.pending) {
             let screenshot = attachment.png_hex.is_some();
-            let label = if let Some(source) = &attachment.source {
+            let label = if let Some(source) = self.chat.excerpt() {
                 if source.propose {
                     "Edit request    /    F7 remove"
                 } else {
                     "Source question    /    F7 remove"
                 }
+            } else if attachment.selection.is_some() {
+                "Diagnostics   /   F7 remove"
             } else if screenshot {
                 "Window attached    /    F10 to remove"
             } else {
@@ -243,7 +258,7 @@ impl Harness {
             let lines = wrap(ui, &attachment.summary.replace('\t', "    "), available);
             let mut shown = &lines[..];
             let heading;
-            let label = if attachment.source.is_some() {
+            let label = if attachment.selection.is_some() {
                 let count = (((field.y - 151.0) / STEP) as usize).max(1);
                 self.preview.source_pages = lines.len().div_ceil(count);
                 let page = self
@@ -294,7 +309,19 @@ impl Harness {
                 } else if let Some(menu) = &self.sessions.menu {
                     layout.text(ui, menu);
                 } else {
-                    layout.build(ui, &self.chat);
+                    let diagnostics = match &self.chat.library {
+                        Some(super::library::Library::Tests(tests)) => tests.result.as_ref(),
+                        _ => None,
+                    };
+                    if let Some(result) = diagnostics {
+                        let centered = layout.diagnostic_scroll(ui, result.output(), visible);
+                        // Navigation clears the layout. A width or font change only reflows it.
+                        if self.layout.lines.is_empty() {
+                            self.scroll = centered;
+                        }
+                    } else {
+                        layout.build(ui, &self.chat);
+                    }
                     if let Some(bookmarks) = self.bookmarks.as_ref().filter(|_| {
                         !self.tools.active
                             && self.chat.reading.is_none()
@@ -400,8 +427,8 @@ impl Harness {
                 );
             }
         }
-        let more = self.chat.excerpt().is_some()
-            && self.preview.source_page + 1 < self.preview.source_pages;
+        let more =
+            self.chat.has_selection() && self.preview.source_page + 1 < self.preview.source_pages;
         self.preview.visible = can_send && !more && !self.chat.pending;
         let hint;
         let status = if let Some(library) = &self.chat.library {
@@ -453,7 +480,7 @@ impl Harness {
             error
         } else if let Some(notice) = self.clipboard_notice {
             notice
-        } else if self.chat.excerpt().is_some() {
+        } else if self.chat.has_selection() {
             if cfg!(target_os = "macos") {
                 "Cmd+Enter send selection"
             } else {
@@ -488,8 +515,8 @@ impl Harness {
         ui.label_styled(
             if self.tools.active {
                 "F4 return    PgUp/Dn scroll    F9 reset"
-            } else if self.chat.excerpt().is_some() {
-                "F7 remove source    F9 reset"
+            } else if self.chat.has_selection() {
+                "F7 remove selection    F9 reset"
             } else if self.chat.reading.is_some() {
                 if cfg!(target_os = "macos") {
                     "Cmd+PgUp older    Cmd+PgDn newer / all"
@@ -520,72 +547,5 @@ impl Harness {
     }
 }
 
-#[test]
-fn history_hints_show_only_available_moves_and_warn_before_returning_to_blank() {
-    assert_eq!(
-        question_hint(1, 1),
-        "Question 1 of 1   Down blank / Enter send"
-    );
-    assert_eq!(
-        question_hint(1, 4),
-        "Question 4 of 4   Up older / Down blank / Enter send"
-    );
-    assert_eq!(
-        question_hint(2, 4),
-        "Question 3 of 4   Up older / Down newer / Enter send"
-    );
-    assert_eq!(
-        question_hint(4, 4),
-        "Question 1 of 4   Down newer / Enter send"
-    );
-}
-
-#[test]
-fn incremental_rows_match_full_wrapping_across_unicode_tabs_and_newlines() {
-    let ui = UIContext::new();
-    let mut layout = Layout {
-        width: 72.0,
-        ..Default::default()
-    };
-    let mut partial = String::new();
-    for chunk in [
-        "one",
-        " two",
-        "\n",
-        "\n",
-        "♬",
-        "\tlonger line",
-        " here",
-        "\nend",
-    ] {
-        partial.push_str(chunk);
-        layout.append_reply(&ui, &partial);
-        assert_eq!(
-            layout.lines,
-            wrap(
-                &ui,
-                &format!("Assistant (in progress)\n{}", partial.replace('\t', "    ")),
-                layout.width
-            )
-        );
-        assert_eq!(layout.append_reply(&ui, &partial), 0);
-    }
-}
-
-#[test]
-fn code_styling_is_limited_to_completed_answer_blocks() {
-    let ui = UIContext::new();
-    let mut layout = Layout {
-        width: 350.0,
-        ..Default::default()
-    };
-    let mut chat = super::Chat::default();
-    chat.questions.push_back("```".into());
-    chat.transcript
-        .push_back("You\n```\n\nAssistant\ntext\n```rust\n\tcode\n```\nafter".into());
-    layout.build(&ui, &chat);
-    assert_eq!(layout.lines[1], "```");
-    assert_eq!(layout.lines[6], "    code");
-    assert_eq!(layout.code_lines, [5, 6].into_iter().collect());
-    assert_eq!(layout.lines[7], "after");
-}
+#[cfg(test)]
+mod tests;

@@ -26,8 +26,14 @@ enum Update {
 }
 
 #[derive(Clone)]
+pub(super) enum Selection {
+    Source(super::proposal::Excerpt),
+    Diagnostics,
+}
+
+#[derive(Clone)]
 pub(super) struct Attachment {
-    pub source: Option<super::proposal::Excerpt>,
+    pub selection: Option<Selection>,
     pub summary: String,
     pub png_hex: Option<Arc<str>>,
 }
@@ -41,7 +47,11 @@ impl Question {
     fn frame(&self, identifier: u32) -> Value {
         let mut frame = serde_json::json!({"id":identifier, "message":self.text});
         if let Some(attachment) = &self.attachment {
-            if let Some(source) = &attachment.source {
+            if matches!(attachment.selection, Some(Selection::Diagnostics)) {
+                frame["diagnostics"] = Value::from(attachment.summary.as_str());
+                return frame;
+            }
+            if let Some(Selection::Source(source)) = &attachment.selection {
                 frame["source"] =
                     serde_json::json!({"text":attachment.summary,"propose":source.propose});
                 return frame;
@@ -434,7 +444,7 @@ mod tests {
             serde_json::json!({"id":7,"message":"hello"})
         );
         chat.attachment = Some(Attachment {
-            source: None,
+            selection: None,
             summary: "frame".into(),
             png_hex: Some("1234".into()),
         });
@@ -517,7 +527,7 @@ read -r until_eof"#,
         chat.finish(Ok("confirmed".into()));
         chat.draft.push_str("second");
         chat.attachment = Some(Attachment {
-            source: None,
+            selection: None,
             summary: "private".into(),
             png_hex: None,
         });

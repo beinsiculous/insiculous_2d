@@ -6,6 +6,7 @@ mod chat_keys;
 mod checked_file;
 mod clipboard;
 mod composer;
+mod diagnostics;
 mod library;
 mod library_keys;
 mod markdown;
@@ -392,7 +393,7 @@ mod tests {
     fn choosing_the_same_attachment_again_removes_it() {
         let mut panel = Harness::default();
         panel.chat.attachment = Some(bridge::Attachment {
-            source: None,
+            selection: None,
             summary: "state".into(),
             png_hex: None,
         });
@@ -460,7 +461,7 @@ mod bookmark_keys {
         };
         panel.press(PhysicalKey::Code(KeyCode::F8), None, false);
         panel.chat.attachment = Some(bridge::Attachment {
-            source: None,
+            selection: None,
             summary: "state".into(),
             png_hex: None,
         });

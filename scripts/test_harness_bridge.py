@@ -95,6 +95,25 @@ sys.exit(7)
 
 
 class ConversationTests(unittest.TestCase):
+    def test_diagnostics_are_exclusive_and_absent_from_replay(self):
+        prompts = []
+
+        def answer(prompt):
+            prompts.append(prompt)
+            return "ok"
+
+        history = []
+        request = dict(id=1, message="why", diagnostics="π" * 2048)
+        bridge.respond(request, history, answer)
+        self.assertEqual(json.loads(prompts[0].split("\n", 1)[1])["diagnostics"], request["diagnostics"])
+        bridge.respond(dict(id=2, message="again"), history, answer)
+        self.assertNotIn("π", prompts[1])
+        for extra in [dict(context="song"), dict(source=dict(text="x", propose=True)),
+                      dict(png_hex=""), dict(diagnostics=None), dict(diagnostics=" "),
+                      dict(diagnostics="π" * 2049), dict(diagnostics="\ud800")]:
+            self.assertEqual(bridge.respond(dict(request, **extra), history, answer)["error"], "invalid_context")
+        self.assertEqual(len(prompts), 2)
+
     def test_selected_source_is_one_turn_only(self):
         prompts = []
         def answer(prompt):

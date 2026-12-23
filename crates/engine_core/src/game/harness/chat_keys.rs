@@ -19,7 +19,7 @@ impl Harness {
                 }
             }
             PhysicalKey::Code(direction @ (PageUp | PageDown))
-                if !self.chat.pending && self.chat.excerpt().is_some() =>
+                if !self.chat.pending && self.chat.has_selection() =>
             {
                 let page = self.preview.source_page;
                 self.preview.source_page = if direction == PageUp {
@@ -33,7 +33,7 @@ impl Harness {
             PhysicalKey::Code(PageDown) => self.scroll_by(-4),
             _ if self.chat.pending => {}
             PhysicalKey::Code(Enter | NumpadEnter | F9) if self.preview.busy() => {}
-            PhysicalKey::Code(F7 | F10) if self.chat.excerpt().is_some() => {
+            PhysicalKey::Code(F7 | F10) if self.chat.has_selection() => {
                 if key == PhysicalKey::Code(F7) && !repeat {
                     self.chat.attachment = None;
                     self.chat.error = None;
@@ -50,7 +50,7 @@ impl Harness {
                 }
             }
             PhysicalKey::Code(Enter | NumpadEnter) if !repeat => {
-                if self.chat.excerpt().is_some() && self.modifiers != clipboard::COMMAND {
+                if self.chat.has_selection() && self.modifiers != clipboard::COMMAND {
                     return;
                 }
                 if !self.project_ready() {

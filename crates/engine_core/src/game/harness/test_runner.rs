@@ -1,5 +1,5 @@
-//! Mirrored in the engine and MIDI Evil. Local diagnostics never enter a conversation.
-use super::bridge::SCRIPT;
+//! Mirrored in the engine and MIDI Evil. Only selected lines can leave the test view.
+use super::{bridge::SCRIPT, diagnostics::Diagnostics};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
@@ -48,7 +48,7 @@ pub(super) struct Tests {
     worker: Option<Receiver<String>>,
     ready: Option<Receiver<ChildStdin>>,
     input: Option<ChildStdin>,
-    result: Option<String>,
+    pub result: Option<Diagnostics>,
 }
 
 impl Tests {
@@ -74,7 +74,7 @@ impl Tests {
             return UNAVAILABLE.into();
         };
         if let Some(output) = &self.result {
-            return format!("Workspace tests · {output}");
+            return output.output().text;
         }
         let status = if self.busy() {
             if self.ready.is_some() || self.input.is_some() {
@@ -83,7 +83,7 @@ impl Tests {
                 "Cancelling…"
             }
         } else {
-            "Verify Cargo root and run trusted workspace code? Build scripts and tests have your permissions, including network access. Output stays local."
+            "Verify Cargo root and run trusted workspace code? Build scripts and tests have your permissions, including network access. Output is local until shared."
         };
         format!(
             "{COMMAND}\n{}\n\n{status}",
@@ -91,6 +91,14 @@ impl Tests {
                 .to_string_lossy()
                 .replace(['\r', '\n'], " ")
         )
+    }
+    pub fn target(&mut self) -> Option<(PathBuf, super::markdown::Reference)> {
+        let project = self.project.as_ref()?.canonicalize().ok()?;
+        let target = self
+            .result
+            .as_mut()?
+            .target(self.directory.as_ref()?, &project)?;
+        Some((project, target))
     }
     pub fn action(&mut self, number: usize) {
         if number == 1 {
@@ -126,7 +134,7 @@ impl Tests {
             })
             .is_err()
         {
-            self.result = Some(FAILED.into());
+            self.result = Some(Diagnostics::new(FAILED.into()));
             return;
         }
         self.worker = Some(worker);
@@ -145,12 +153,12 @@ impl Tests {
             }
         }
         let cancelled = self.ready.is_none() && self.input.is_none();
-        self.result = Some(match worker.try_recv() {
+        self.result = Some(Diagnostics::new(match worker.try_recv() {
             Ok(_) if cancelled => "Cancelled".into(),
             Ok(output) => output,
             Err(TryRecvError::Empty) => return false,
             Err(TryRecvError::Disconnected) => FAILED.into(),
-        });
+        }));
         self.worker = None;
         self.ready = None;
         self.input = None;

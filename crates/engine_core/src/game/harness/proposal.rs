@@ -69,7 +69,7 @@ impl Excerpt {
         Ok(Attachment {
             summary,
             png_hex: None,
-            source: Some(excerpt),
+            selection: Some(super::bridge::Selection::Source(excerpt)),
         })
     }
 
@@ -423,7 +423,10 @@ mod tests {
         let original = super::super::source::load(directory.path(), &target).unwrap();
         let attachment = Excerpt::stage(original, target, 1..=2, true).unwrap();
         assert_eq!(attachment.summary, "sample.rs:2-3\nold\ncode");
-        (directory, attachment.source.unwrap())
+        let Some(super::super::bridge::Selection::Source(source)) = attachment.selection else {
+            panic!()
+        };
+        (directory, source)
     }
     const ANSWER: &str = "```\n  new\n\tline\n```";
     #[test]
