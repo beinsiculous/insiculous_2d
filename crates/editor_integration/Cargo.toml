@@ -27,7 +27,7 @@ log = { workspace = true }
 winit = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+arboard = { workspace = true }
 
 # The OS default on Windows opens a file through its shell association with
 # ShellExecuteW: `cmd /C start`, `explorer.exe` and `rundll32` each mangle some path.

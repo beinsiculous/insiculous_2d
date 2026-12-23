@@ -1,0 +1,239 @@
+use super::{clipboard, library::Library, panel::Layout, snapshot::Scope, Harness};
+use winit::keyboard::{KeyCode, PhysicalKey};
+
+impl Harness {
+    pub(super) fn library_key(
+        &mut self,
+        key: PhysicalKey,
+        text: Option<&str>,
+        repeat: bool,
+    ) -> bool {
+        use KeyCode::*;
+        if !self.open {
+            return false;
+        }
+        if self.chat.saving_source() {
+            return true;
+        }
+        if let Some(Library::Source(viewer)) = &mut self.chat.library {
+            let changed = match key {
+                PhysicalKey::Code(Escape | F8) if !repeat => {
+                    self.scroll = self.chat.close_source();
+                    self.layout = Layout::default();
+                    if key == PhysicalKey::Code(F8) {
+                        self.press_chat_key(key, None, false)
+                    }
+                    return true;
+                }
+                PhysicalKey::Code(ArrowLeft) => viewer.select(-1),
+                PhysicalKey::Code(ArrowRight) => viewer.select(1),
+                PhysicalKey::Code(direction @ (ArrowUp | ArrowDown))
+                    if self.modifiers.shift_key() || self.modifiers.control_key() =>
+                {
+                    viewer.step(direction == ArrowDown, self.modifiers.shift_key())
+                }
+                PhysicalKey::Code(code @ (F2 | F3)) if !repeat => {
+                    self.chat.stage_source(code == F3);
+                    self.preview.source_page = 0;
+                    self.preview.source_pages = 0;
+                    self.preview.visible = false;
+                    true
+                }
+                PhysicalKey::Code(ArrowUp) => viewer.page(false),
+                PhysicalKey::Code(ArrowDown) => viewer.page(true),
+                PhysicalKey::Code(Enter | NumpadEnter) if !repeat => viewer.open(),
+                PhysicalKey::Code(PageUp) => {
+                    self.scroll_by(4);
+                    return true;
+                }
+                PhysicalKey::Code(PageDown) => {
+                    self.scroll_by(-4);
+                    return true;
+                }
+                _ => return true,
+            };
+            if !changed {
+                return true;
+            }
+        } else if self.chat.library.is_some() {
+            match key {
+                PhysicalKey::Code(Escape | F8) if !repeat => {
+                    self.chat.library = None;
+                    if key == PhysicalKey::Code(F8) {
+                        self.press_chat_key(key, None, false)
+                    }
+                }
+                PhysicalKey::Code(PageUp) => {
+                    self.scroll_by(4);
+                    return true;
+                }
+                PhysicalKey::Code(PageDown) => {
+                    self.scroll_by(-4);
+                    return true;
+                }
+                PhysicalKey::Code(code @ (F1 | F2 | F3 | F4 | F6)) if !repeat => {
+                    if self.layout.confirm_visible
+                        || (code != F6 && !matches!(self.chat.library, Some(Library::Review(_))))
+                    {
+                        self.chat.library_action(match code {
+                            F1 => 1,
+                            F2 => 2,
+                            F3 => 3,
+                            F4 => 4,
+                            _ => 6,
+                        });
+                    }
+                }
+                _ => {
+                    if let Some(Library::Find(query)) = &mut self.chat.library {
+                        if key == PhysicalKey::Code(Backspace) {
+                            query.pop();
+                        } else if (!self.modifiers.control_key() || self.modifiers.alt_key())
+                            && !self.modifiers.super_key()
+                        {
+                            query.extend(
+                                text.unwrap_or_default()
+                                    .chars()
+                                    .filter(|letter| !letter.is_control())
+                                    .take(64 - query.chars().count()),
+                            );
+                        }
+                    }
+                }
+            }
+        } else {
+            if self.tools.active
+                || self.sessions.menu.is_some()
+                || self.preview.busy()
+                || self.chat.pending
+                || self.chat.attachment.is_some()
+            {
+                return false;
+            }
+            match key {
+                PhysicalKey::Code(code @ (KeyU | KeyT)) if self.modifiers == clipboard::COMMAND => {
+                    if repeat {
+                        return true;
+                    }
+                    if code == KeyU && self.chat.undo.is_none() {
+                        self.clipboard_notice = Some("No source edit to undo in this chat.");
+                        return true;
+                    }
+                    self.leave_reader();
+                    if code == KeyT {
+                        self.chat.library = Some(Library::Tests(
+                            super::test_runner::Tests::preview(self.chat.project.clone()),
+                        ));
+                    } else {
+                        self.chat.review_undo()
+                    }
+                }
+                PhysicalKey::Code(KeyL) if self.modifiers == clipboard::COMMAND => {
+                    if repeat || self.chat.code.is_some() {
+                        return true;
+                    }
+                    self.chat
+                        .sources(self.chat.project.clone(), None, self.scroll);
+                }
+                PhysicalKey::Code(KeyF | KeyJ) if self.modifiers == clipboard::COMMAND => {
+                    if repeat {
+                        return true;
+                    }
+                    let view = if key == PhysicalKey::Code(KeyF) {
+                        Library::Find(String::new())
+                    } else {
+                        // Revalidating for a send can reset both sessions after a move.
+                        // A local snapshot belongs to the existing session.
+                        if self.chat.project.is_none() {
+                            self.clipboard_notice = Some("No project bound. Chat kept.");
+                            return true;
+                        }
+                        Library::snapshots(Scope {
+                            app: "engine",
+                            project: self.chat.project.clone(),
+                        })
+                    };
+                    self.leave_reader();
+                    self.chat.library = Some(view);
+                }
+                PhysicalKey::Code(F1) if self.chat.reading.is_some() && !repeat => {
+                    if !self.chat.cycle_code() {
+                        self.clipboard_notice = Some("No code blocks.");
+                        return true;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        self.layout = Layout::default();
+        self.scroll = 0;
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn source_keys_preserve_the_reader_scroll_and_draft() {
+        use KeyCode::*;
+        let mut panel = Harness::default();
+        let press = |panel: &mut Harness, code| panel.press(PhysicalKey::Code(code), None, false);
+        press(&mut panel, F8);
+        panel.chat.record("q".into(), "src/main.rs:8 Cargo.toml");
+        panel.draft.text = "draft".into();
+        panel.modifiers = clipboard::COMMAND;
+        press(&mut panel, PageUp);
+        panel.scroll = 9;
+        press(&mut panel, KeyL);
+        panel.modifiers = Default::default();
+        for key in [F3, F4, F7, F9, ArrowRight, Enter] {
+            press(&mut panel, key)
+        }
+        assert!(panel
+            .chat
+            .library
+            .as_ref()
+            .unwrap()
+            .instructions()
+            .contains("Cargo.toml"));
+        press(&mut panel, Escape);
+        assert_eq!(panel.scroll, 9);
+        assert_eq!(panel.chat.reading, Some(0));
+        assert_eq!(panel.draft.text, "draft");
+        assert!(panel.chat.attachment.is_none() && !panel.chat.pending);
+    }
+
+    #[test]
+    fn find_consumes_send_reset_and_tool_keys_without_touching_the_selection() {
+        use KeyCode::*;
+        let mut panel = Harness::default();
+        let press =
+            |panel: &mut Harness, code, text| panel.press(PhysicalKey::Code(code), text, false);
+        press(&mut panel, F8, None);
+        panel.chat.record("q".into(), "~~~\n\tvalue\n~~~");
+        panel.draft.text.push_str("draft");
+        panel.draft.select_all();
+        panel.modifiers = clipboard::COMMAND;
+        press(&mut panel, KeyF, None);
+        panel.modifiers = Default::default();
+        panel.modifiers =
+            winit::keyboard::ModifiersState::CONTROL | winit::keyboard::ModifiersState::ALT;
+        press(&mut panel, KeyQ, Some("@"));
+        assert!(matches!(&panel.chat.library,Some(Library::Find(query)) if query=="@"));
+        panel.modifiers = Default::default();
+        press(&mut panel, Backspace, None);
+        press(&mut panel, KeyV, Some("v"));
+        for code in [F5, F7, F9, Enter] {
+            press(&mut panel, code, None)
+        }
+        assert!(!panel.chat.pending);
+        assert!(panel.chat.attachment.is_none());
+        press(&mut panel, F1, None);
+        assert_eq!(panel.chat.reading, Some(0));
+        press(&mut panel, F1, None);
+        assert_eq!(panel.chat.snippet(), Some(("", "\tvalue\n")));
+        assert_eq!(panel.draft.text, "draft");
+        assert!(panel.draft.selected_range().is_some());
+    }
+}

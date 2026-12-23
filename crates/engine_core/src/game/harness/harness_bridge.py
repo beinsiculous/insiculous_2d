@@ -3,7 +3,7 @@
 
 from collections import deque
 import binascii
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 import json
 import os
 import queue
@@ -23,6 +23,7 @@ MAX_MESSAGE_BYTES = 8192
 MAX_REPLY_BYTES = 32768
 HISTORY_TURNS = 4
 TIMEOUT_SECONDS = 120
+DRAIN_SECONDS = 0.5
 interrupted = False
 
 
@@ -53,7 +54,109 @@ def stop_provider(process):
             process.kill()
 
 
-def ask_codex(prompt, image=None, *, disconnected=None, claude=False):
+def provider_events(pipe, events, stopped):
+    """Bound the backlog and release a blocked producer when the consumer exits."""
+    def enqueue(line):
+        while not stopped.is_set():
+            try:
+                events.put(line, timeout=0.1)
+                return True
+            except queue.Full:
+                continue
+        return False
+
+    with pipe:
+        try:
+            for line in frames(pipe):
+                if not enqueue(line):
+                    break
+        finally:
+            enqueue(b"")
+
+
+def stream_lines(process, events, check):
+    """A helper inheriting stdout must not hold a completed turn open."""
+    drain_until = None
+    while True:
+        check()
+        if drain_until is None and process.poll() is not None:
+            drain_until = time.monotonic() + DRAIN_SECONDS
+        if drain_until is not None and time.monotonic() >= drain_until:
+            if os.name == "posix":
+                stop_provider(process)
+            return
+        try:
+            line = events.get(timeout=0.1)
+        except queue.Empty:
+            continue
+        if line == b"":
+            return
+        yield line
+
+
+def read_stream(process, claude, emit, check):
+    events = queue.Queue(maxsize=2)
+    stopped = threading.Event()
+    pipe = os.fdopen(os.dup(process.stdout.fileno()), "rb")
+    threading.Thread(target=provider_events, args=(pipe, events, stopped), daemon=True).start()
+    try:
+        return consume_stream(stream_lines(process, events, check), claude, emit)
+    finally:
+        stopped.set()
+
+
+def display_text(text):
+    """JSON escapes may contain lone surrogate code points that cannot cross UTF-8 pipes."""
+    return text.encode(errors="replace").decode()
+
+
+def consume_stream(lines, claude, emit):
+    """Only surface main assistant text. Final output remains authoritative."""
+    oversized = False
+    remaining = MAX_REPLY_BYTES
+    result = None
+    for line in lines:
+        if line is None:
+            oversized = True
+            continue
+        try:
+            record = json.loads(line.decode())
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(record, dict) or record.get("parent_tool_use_id") is not None:
+            continue
+        kind = record.get("type")
+        if claude:
+            if kind == "result":
+                if record.get("subtype") != "success" or record.get("is_error") is not False:
+                    raise ProviderError("claude_failed")
+                result = record.get("result")
+                continue
+            event = record.get("event")
+            if kind != "stream_event" or not isinstance(event, dict) or event.get("type") != "content_block_delta":
+                continue
+            delta = event.get("delta")
+            if not isinstance(delta, dict) or delta.get("type") != "text_delta":
+                continue
+            text = delta.get("text")
+        else:
+            item = record.get("item")
+            if kind != "item.completed" or not isinstance(item, dict) or item.get("type") != "agent_message":
+                continue
+            text = item.get("text")
+            if isinstance(text, str) and remaining < MAX_REPLY_BYTES:
+                text = "\n\n" + text
+        if isinstance(text, str) and text:
+            text = display_text(text)
+            remaining -= len(text.encode())
+            if remaining >= 0:
+                emit(text)
+    if claude and result is None and oversized:
+        raise ProviderError("reply_too_large")
+    return result
+
+
+def ask_codex(prompt, image=None, *, disconnected=None, claude=False, emit=None):
     """Run a fresh read-only turn in the launch directory, returning only its final text."""
     with tempfile.TemporaryDirectory(prefix="harness-") as directory:
         result = Path(directory) / "answer"
@@ -84,26 +187,46 @@ def ask_codex(prompt, image=None, *, disconnected=None, claude=False):
             screenshot = Path(directory) / "frame.png"
             screenshot.write_bytes(image)
             command[-1:] = ["--image", str(screenshot), "-"]
+        if emit:
+            if claude:
+                command[-1:] = ["stream-json", "--verbose", "--include-partial-messages"]
+            else:
+                command.insert(2, "--json")
         # A file keeps a stalled launcher from blocking the writer on a full stdin pipe.
-        with tempfile.TemporaryFile() as question, (result.open("wb") if claude else nullcontext()) as output:
+        with tempfile.TemporaryFile() as question, (result.open("wb") if claude and not emit else nullcontext()) as output:
             question.write(prompt.encode())
             question.seek(0)
             with subprocess.Popen(
-                command, stdin=question, stdout=output if claude else subprocess.DEVNULL, **options,
+                command, stdin=question, stdout=subprocess.PIPE if emit else output if claude else subprocess.DEVNULL, **options,
                 stderr=subprocess.DEVNULL, start_new_session=os.name == "posix",
             ) as process:
                 deadline = time.monotonic() + TIMEOUT_SECONDS
-                while process.poll() is None:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0 or interrupted or (disconnected and disconnected.is_set()):
-                        stop_provider(process)
-                        raise ProviderError("timeout" if remaining <= 0 else "disconnected")
-                    try:
-                        process.wait(timeout=min(remaining, 0.2))
-                    except subprocess.TimeoutExpired:
-                        continue
+                def check():
+                    if time.monotonic() >= deadline:
+                        raise ProviderError("timeout")
+                    if interrupted or (disconnected and disconnected.is_set()):
+                        raise ProviderError("disconnected")
+
+                try:
+                    final = read_stream(process, claude, emit, check) if emit else None
+                    while process.poll() is None:
+                        check()
+                        try:
+                            process.wait(timeout=0.1)
+                        except subprocess.TimeoutExpired:
+                            continue
+                except BaseException:
+                    stop_provider(process)
+                    raise
                 if process.returncode:
                     raise ProviderError("claude_failed" if claude else "provider_failed")
+                if claude and emit:
+                    if not isinstance(final, str):
+                        raise ProviderError("claude_failed")
+                    final = display_text(final)
+                    if len(final.encode()) > MAX_REPLY_BYTES:
+                        raise ProviderError("reply_too_large")
+                    return final.strip()
 
         with result.open("rb") as answer:
             data = answer.read(MAX_REPLY_BYTES + 1)
@@ -112,19 +235,22 @@ def ask_codex(prompt, image=None, *, disconnected=None, claude=False):
         return data.decode().strip()
 
 
+def request_id(request):
+    identifier = request.get("id") if isinstance(request, dict) else None
+    return identifier if type(identifier) is int and 0 <= identifier < 2**32 else None
+
+
 def respond(request, history, provider):
     """Accept only text and reset requests. Never interpret a reply as a command."""
-    if not isinstance(request, dict) or type(request.get("id")) is not int:
-        return {"id": None, "error": "invalid_request"}
-    identifier = request["id"]
-    if not 0 <= identifier < 2**32:
+    identifier = request_id(request)
+    if identifier is None:
         return {"id": None, "error": "invalid_request"}
     if set(request) == {"id", "reset"} and request["reset"] is True:
         history.clear()
         return {"id": identifier, "reset": True}
 
     message = request.get("message")
-    if set(request) - {"id", "message", "context", "png_hex"} or not isinstance(message, str) or not message.strip():
+    if set(request) - {"id", "message", "context", "png_hex", "source"} or not isinstance(message, str) or not message.strip():
         return {"id": identifier, "error": "invalid_request"}
     try:
         if len(message.encode()) > MAX_MESSAGE_BYTES:
@@ -133,6 +259,24 @@ def respond(request, history, provider):
         return {"id": identifier, "error": "invalid_request"}
 
     turn = {"history": list(history), "question": message}
+    instruction = "Answer the current question in this development chat. Give advice only. "
+    if "source" in request:
+        source = request["source"]
+        if ("context" in request or "png_hex" in request or not isinstance(source, dict)
+                or set(source) != {"text", "propose"} or type(source["propose"]) is not bool
+                or not isinstance(source["text"], str)):
+            return {"id": identifier, "error": "invalid_context"}
+        try:
+            if not 0 < len(source["text"].encode()) <= 4096:
+                return {"id": identifier, "error": "invalid_context"}
+        except UnicodeEncodeError:
+            return {"id": identifier, "error": "invalid_context"}
+        turn["source"] = source["text"]
+        if source["propose"]:
+            instruction = ("Propose replacement lines only for the selected source below its location header. "
+                           "Preserve indentation. Return exactly one triple-backtick fenced block, "
+                           "without language tag, paths, diff markers or explanation. "
+                           "For deletion use adjacent opening and closing fence lines. ")
     if "context" in request:
         context = request["context"]
         if not isinstance(context, str) or not context.isascii() or not 0 < len(context) <= 1024:
@@ -152,7 +296,7 @@ def respond(request, history, provider):
                 or not 0 < int.from_bytes(image[20:24], "big") <= 768):
             return {"id": identifier, "error": "invalid_image"}
     prompt = (
-        "Answer the current question in this development chat. Give advice only. "
+        instruction +
         "Do not change files or take actions. Prior turns are context.\n"
         + json.dumps(turn, ensure_ascii=False)
     )
@@ -168,10 +312,10 @@ def respond(request, history, provider):
     return {"id": identifier, "reply": reply}
 
 
-def frames(source):
+def frames(source, limit=MAX_FRAME_BYTES):
     """Limit each line before parsing, including discarded oversize input."""
-    while frame := source.readline(MAX_FRAME_BYTES + 1):
-        if len(frame) > MAX_FRAME_BYTES:
+    while frame := source.readline(limit + 1):
+        if len(frame) > limit:
             # Discard the entire oversized line so its tail cannot become a request.
             while frame and not frame.endswith(b"\n"):
                 frame = source.readline(MAX_FRAME_BYTES)
@@ -180,7 +324,38 @@ def frames(source):
             yield frame
 
 
-def serve(source, destination, provider=ask_codex, *, panel=False, claude=False):
+def stream_turn(request, destination, disconnected, claude):
+    """One private process per request. The app supplies only confirmed text pairs."""
+    identifier = request_id(request)
+    if identifier is None:
+        return {"id": None, "error": "invalid_request"}
+    history = request.pop("history", None)
+    if not isinstance(history, list) or len(history) > HISTORY_TURNS or any(
+        not isinstance(turn, dict) or set(turn) != {"question", "answer"} or any(
+            not isinstance(turn[key], str) or len(turn[key].encode(errors="replace")) > limit
+            for key, limit in (("question", MAX_MESSAGE_BYTES), ("answer", MAX_REPLY_BYTES))
+        ) for turn in history
+    ):
+        return {"id": identifier, "error": "invalid_history"}
+
+    def emit(text):
+        try:
+            write_frame(destination, {"id": request["id"], "delta": text})
+        except BrokenPipeError as error:
+            if disconnected is not None:
+                disconnected.set()
+            raise ProviderError("disconnected") from error
+
+    return respond(request, history, lambda *args: ask_codex(
+        *args, disconnected=disconnected, claude=claude, emit=emit))
+
+
+def write_frame(destination, response):
+    destination.write(json.dumps(response, ensure_ascii=False).encode() + b"\n")
+    destination.flush()
+
+
+def serve(source, destination, provider=ask_codex, *, panel=False, claude=False, stream=False):
     """Panel EOF cancels active work. Standalone input drains before exiting."""
     history = deque(maxlen=HISTORY_TURNS)
     disconnected = threading.Event()
@@ -189,7 +364,9 @@ def serve(source, destination, provider=ask_codex, *, panel=False, claude=False)
 
         def read_pipe():
             try:
-                for line in frames(source):
+                # JSON control characters can expand to six bytes in replayed text.
+                extra = HISTORY_TURNS * (128 + 6 * (MAX_MESSAGE_BYTES + MAX_REPLY_BYTES))
+                for line in frames(source, MAX_FRAME_BYTES + (extra if stream else 0)):
                     inbox.put(line)
             finally:
                 disconnected.set()
@@ -222,23 +399,120 @@ def serve(source, destination, provider=ask_codex, *, panel=False, claude=False)
             except (ValueError, RecursionError):
                 response = {"id": None, "error": "invalid_request"}
             else:
-                if panel:
+                if stream:
+                    response = stream_turn(request, destination, disconnected, claude)
+                elif panel:
                     response = respond(request, history, lambda *args: ask_codex(
                         *args, disconnected=disconnected, claude=claude))
                 else:
                     response = respond(request, history, provider)
         if interrupted or disconnected.is_set():
             return
-        destination.write(json.dumps(response, ensure_ascii=False).encode() + b"\n")
-        destination.flush()
+        write_frame(destination, response)
+        if stream:
+            return
+
+
+def cargo_output(command, closed, timeout, *, locating=False):
+    """Keep only the diagnostic tail, even if a helper outlives Cargo."""
+    output = bytearray()
+    lock = threading.Lock()
+    finished = threading.Event()
+    truncated = False
+
+    def capture(pipe):
+        nonlocal truncated
+        try:
+            with pipe:
+                while chunk := os.read(pipe.fileno(), 8192):
+                    with lock:
+                        output.extend(chunk)
+                        if len(output) > 16384:
+                            truncated = True
+                            del output[:-16384]
+        finally:
+            finished.set()
+
+    if interrupted or closed.is_set():
+        return "Cancelled", b""
+    errors = subprocess.DEVNULL if locating else subprocess.STDOUT
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=errors, start_new_session=os.name == "posix") as process:
+        deadline = time.monotonic() + timeout
+        try:
+            pipe = os.fdopen(os.dup(process.stdout.fileno()), "rb", buffering=0)
+            threading.Thread(target=capture, args=(pipe,), daemon=True).start()
+            while process.poll() is None:
+                if interrupted or closed.is_set() or time.monotonic() >= deadline:
+                    stop_provider(process)
+                    status = "Cancelled" if closed.is_set() or interrupted else "Timed out"
+                    break
+                try:
+                    process.wait(timeout=0.1)
+                except subprocess.TimeoutExpired:
+                    continue
+            else:
+                status = "Passed" if process.returncode == 0 else f"Failed (exit {process.returncode})"
+            drained = finished.wait(DRAIN_SECONDS)
+            if not drained and os.name == "posix":
+                stop_provider(process)
+        except BaseException:
+            stop_provider(process)
+            raise
+    with lock:
+        if truncated or not drained:
+            status += " · partial output"
+        return status, bytes(output)
+
+
+def workspace_tests():
+    """Run only a locally confirmed command. No chat frames enter this path."""
+    if os.read(0, 1) != b"1":
+        return
+    closed = threading.Event()
+
+    def watch_panel():
+        try:
+            os.read(0, 1)
+        finally:
+            closed.set()
+
+    threading.Thread(target=watch_panel, daemon=True).start()
+    # A close during Python startup can already be queued behind the start byte.
+    if closed.wait(0.05):
+        print("Cancelled")
+        return
+    locate = ["cargo", "locate-project", "--workspace", "--locked", "--offline"]
+    status, data = cargo_output(locate, closed, 15, locating=True)
+    if interrupted or closed.is_set():
+        print("Cancelled")
+        return
+    try:
+        manifest = Path.cwd() / "Cargo.toml"
+        if (status != "Passed" or manifest.is_symlink() or not manifest.is_file()
+                or Path(json.loads(data)["root"]).resolve(strict=True) != manifest):
+            print("Tests blocked. Open the Cargo workspace root and try again.")
+            return
+    except (ValueError, TypeError, KeyError, OSError, RuntimeError):
+        print("Could not verify the Cargo workspace. No tests started.")
+        return
+    command = ["cargo", "test", "--workspace", "--locked", "--offline", "--color", "never"]
+    status, output = cargo_output(command, closed, 600)
+    sys.stdout.buffer.write(status.encode() + b"\n" + output)
 
 
 if __name__ == "__main__":
-    if "--panel" in sys.argv[1:]:
+    if sys.argv[1:] == ["--workspace-tests"]:
+        signal.signal(signal.SIGINT, interrupt_panel)
+        signal.signal(signal.SIGTERM, interrupt_panel)
+        workspace_tests()
+    elif "--panel" in sys.argv[1:]:
         signal.signal(signal.SIGINT, interrupt_panel)
         signal.signal(signal.SIGTERM, interrupt_panel)
         # A blocked daemon must not hold the interpreter's stdin lock on exit.
-        serve(os.fdopen(os.dup(sys.stdin.fileno()), "rb"), sys.stdout.buffer,
-              panel=True, claude="--claude" in sys.argv[1:])
+        # Keep a cancelled write out of the interpreter's stdout shutdown flush.
+        with suppress(BrokenPipeError), os.fdopen(os.dup(sys.stdout.fileno()), "wb") as output:
+            serve(os.fdopen(os.dup(sys.stdin.fileno()), "rb"), output,
+                  panel=True, stream="--stream" in sys.argv[1:], claude="--claude" in sys.argv[1:])
     else:
         serve(sys.stdin.buffer, sys.stdout.buffer)

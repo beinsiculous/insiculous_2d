@@ -139,6 +139,7 @@ impl Tools {
 
 impl Harness {
     fn switch_tools(&mut self) {
+        self.leave_reader();
         std::mem::swap(&mut self.chat, &mut self.tools.parked);
         std::mem::swap(&mut self.draft, &mut self.tools.draft);
         self.tools.active = !self.tools.active;
@@ -179,6 +180,9 @@ impl Harness {
             PhysicalKey::Code(Escape | F8) if !repeat => {
                 self.switch_tools();
                 self.open = false;
+            }
+            PhysicalKey::Code(Enter | NumpadEnter) if self.modifiers.shift_key() => {
+                return self.tools.turn.is_some();
             }
             PhysicalKey::Code(key @ (Enter | NumpadEnter | F7))
                 if !repeat
@@ -371,5 +375,22 @@ impl Harness {
         self.tools.proposal = Some(proposal);
         self.layout = Layout::default();
         self.scroll = 0;
+    }
+}
+
+#[cfg(test)]
+mod isolation_tests {
+    use super::*;
+
+    #[test]
+    fn late_adapter_replies_stay_with_scene_tools_after_switching_back() {
+        let mut panel = Harness::default();
+        panel.chat.transcript.push_back("chat".into());
+        panel.switch_tools();
+        panel.tool_message("selection".into());
+        panel.switch_tools();
+        panel.tool_message("adapter".into());
+        assert_eq!(panel.chat.transcript, ["chat"]);
+        assert_eq!(panel.tools.parked.transcript, ["selection", "adapter"]);
     }
 }

@@ -982,6 +982,7 @@ dependencies = [
 name = "engine_core"
 version = "0.1.0"
 dependencies = [
+ "arboard",
  "audio",
  "common",
  "console_error_panic_hook",

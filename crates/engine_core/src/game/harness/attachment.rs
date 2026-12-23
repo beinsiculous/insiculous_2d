@@ -14,6 +14,8 @@ use std::{
 pub(super) struct Preview {
     requested: Option<Kind>,
     pub(super) visible: bool,
+    pub(super) source_page: usize,
+    pub(super) source_pages: usize,
     waiting: Option<mpsc::Receiver<(Attachment, image::RgbaImage)>>,
     pub(super) texture: Option<(TextureHandle, f32)>,
 }
@@ -29,6 +31,7 @@ impl Harness {
         if self.preview.busy() {
             return;
         }
+        self.leave_reader();
         self.preview.visible = false;
         self.chat.error = None;
         let remove = self.chat.attachment.take().is_some_and(|attachment| {
@@ -130,6 +133,7 @@ fn encode(frame: renderer::CapturedFrame, stamp: String) -> Option<(Attachment, 
     }
     Some((
         Attachment {
+            source: None,
             summary: format!(
                 "{stamp}\nWindow PNG  {} x {}",
                 pixels.width(),
@@ -194,6 +198,7 @@ impl<G: Game> GameRunner<G> {
                         self.game.editor_inspection(),
                     );
                     panel.chat.attachment = Some(Attachment {
+                        source: None,
                         summary: text,
                         png_hex: None,
                     });

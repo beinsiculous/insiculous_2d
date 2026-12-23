@@ -26,19 +26,7 @@ fn project_root(assets: &str) -> Option<std::path::PathBuf> {
         .canonicalize()
         .ok()
         .filter(|path| path.is_dir())
-        .map(launcher_path)
-}
-
-// Windows canonicalization adds a verbatim prefix that command shims may reject.
-fn launcher_path(path: std::path::PathBuf) -> std::path::PathBuf {
-    if cfg!(windows) {
-        if let Some(normal) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
-            if normal.as_bytes().get(1) == Some(&b':') && normal.len() < 260 {
-                return normal.into();
-            }
-        }
-    }
-    path
+        .map(super::test_runner::launcher_path)
 }
 
 impl Harness {
@@ -48,6 +36,9 @@ impl Harness {
         }
         let project = project_root(assets);
         if self.sessions.assets.is_some() || self.chat.project.is_some() {
+            self.composer.clear_project();
+            self.clipboard.cancel();
+            self.clipboard_notice = None;
             self.tools = super::scene::Tools::default();
             self.chat = Chat::default();
             self.sessions = Sessions::default();
@@ -79,6 +70,10 @@ impl Harness {
         if project_root(&assets) == previous {
             return true;
         }
+        if self.chat.excerpt().is_some() {
+            self.chat.error = Some("Project changed. Source not sent.");
+            return false;
+        }
         self.sessions.assets = None;
         self.bind_project(&assets);
         self.chat.error = Some("Project changed or unavailable. Chat cleared.");
@@ -108,12 +103,13 @@ impl Harness {
             "Resume"
         };
         let mut menu = format!(
-            "Project\n{}\n\nF1   {action} {target} without sharing\nEsc   Cancel\n\nOnly this window can resume these chats.\nClaude uses your login or API key.\nIt may see your email and use your plan quota.",
+            "Project\n{}\n\nF1   {action} {target} without sharing\nEsc   Cancel\n\nLocal snapshots are saved manually.\nClaude uses your login or API key.\nIt may see your email and use your plan quota.",
             root.display()
         );
         if !self.chat.claude {
             menu.push_str("\n\nF2   Preview latest exchange for Claude");
         }
+        self.leave_reader();
         self.sessions.menu = Some(menu);
         self.chat.error = None;
     }
@@ -241,6 +237,37 @@ mod tests {
         panel.chat.transcript.push_back("latest".into());
         panel.draft.insert_char('x');
         panel
+    }
+
+    #[test]
+    fn local_history_refuses_an_unbound_project_without_clearing_the_draft() {
+        let mut panel = Harness::default();
+        press(&mut panel, F8);
+        panel.draft.insert_char('x');
+        panel.modifiers = super::super::clipboard::COMMAND;
+        press(&mut panel, KeyJ);
+        assert!(panel.chat.library.is_none());
+        assert_eq!(panel.draft.text, "x");
+    }
+
+    #[test]
+    fn snapshots_keep_both_live_chats_when_the_directory_disappears() {
+        let project = tempfile::tempdir().unwrap();
+        let mut panel = Harness::default();
+        panel.bind_project(project.path().to_str().unwrap());
+        press(&mut panel, F8);
+        panel.chat.record("active".into(), "reply");
+        panel.draft.insert_char('x');
+        panel.sessions.other.record("parked".into(), "reply");
+        panel.sessions.other_draft.insert_char('y');
+        drop(project);
+        panel.modifiers = super::super::clipboard::COMMAND;
+        press(&mut panel, KeyJ);
+        assert_eq!(panel.draft.text, "x");
+        assert_eq!(panel.sessions.other_draft.text, "y");
+        assert_eq!(panel.chat.answer(0), Some("reply"));
+        assert_eq!(panel.sessions.other.answer(0), Some("reply"));
+        assert!(panel.chat.library.is_some());
     }
 
     #[test]

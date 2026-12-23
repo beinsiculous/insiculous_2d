@@ -360,7 +360,7 @@ impl<G: Game> ApplicationHandler<WakeUp> for GameRunner<G> {
         }
 
         #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
-        if self.harness.capture(&event, &self.input) {
+        if self.harness.capture(&event, &self.input, &self.ui) {
             return;
         }
 
