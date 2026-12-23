@@ -27,7 +27,7 @@ fn unpack(mapped: &[u8], width: usize, stride: usize, blue_first: bool) -> Vec<u
     for row in mapped.chunks_exact(stride) {
         output.extend_from_slice(&row[..width * 4]);
     }
-    for pixel in output.chunks_exact_mut(4) {
+    for pixel in output.as_chunks_mut::<4>().0 {
         if blue_first {
             pixel.swap(0, 2);
         }

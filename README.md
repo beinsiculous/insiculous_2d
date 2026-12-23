@@ -497,7 +497,7 @@ This codebase implements patterns from [Robert Nystrom's Game Programming Patter
 
 ## Requirements
 
-- Recent stable Rust toolchain
+- Rust, through `rustup`: `rust-toolchain.toml` names the version and rustup installs it on the first build
 - Cargo
 - GPU with Vulkan, Metal, or DX12 support (games/editor only — tests run headless)
 
