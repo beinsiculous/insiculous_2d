@@ -1,6 +1,11 @@
 use super::{clipboard, library::Library, panel::Layout, snapshot::Scope, Harness};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
+fn accepts_query_text(modifiers: winit::keyboard::ModifiersState) -> bool {
+    // Windows reports AltGr as Control and Alt together.
+    (!modifiers.control_key() || modifiers.alt_key()) && !modifiers.super_key()
+}
+
 impl Harness {
     pub(super) fn library_key(
         &mut self,
@@ -37,7 +42,49 @@ impl Harness {
             self.scroll = 0;
             return true;
         }
-        if let Some(Library::Source(viewer)) = &mut self.chat.library {
+        if let Some(Library::Project(browser)) = &mut self.chat.library {
+            match key {
+                PhysicalKey::Code(Escape | F8) if !repeat => {
+                    self.chat.library = None;
+                    if key == PhysicalKey::Code(F8) {
+                        self.press_chat_key(key, None, false);
+                    }
+                }
+                PhysicalKey::Code(F6)
+                    if !repeat && self.layout.confirm_visible && self.modifiers.is_empty() =>
+                {
+                    browser.confirm()
+                }
+                PhysicalKey::Code(F3)
+                    if !repeat && self.layout.confirm_visible && self.modifiers.is_empty() =>
+                {
+                    browser.type_path()
+                }
+                PhysicalKey::Code(F1) if !repeat => browser.cancel(),
+                PhysicalKey::Code(F5) if !repeat => browser.refresh(),
+                PhysicalKey::Code(F2) if !repeat => browser.toggle(),
+                PhysicalKey::Code(Enter | NumpadEnter) if !repeat => browser.activate(),
+                PhysicalKey::Code(direction @ (ArrowUp | ArrowDown | PageUp | PageDown)) => {
+                    browser.step(
+                        matches!(direction, ArrowDown | PageDown),
+                        matches!(direction, PageUp | PageDown),
+                    );
+                }
+                PhysicalKey::Code(Backspace) => {
+                    let mut query = browser.query().to_owned();
+                    query.pop();
+                    browser.set_query(query);
+                }
+                _ if accepts_query_text(self.modifiers) => {
+                    if let Some(input) = text.filter(|value| !value.chars().any(char::is_control)) {
+                        browser.set_query(format!("{}{input}", browser.query()));
+                    } else {
+                        return true;
+                    }
+                }
+                _ => return true,
+            }
+        } else if let Some(Library::Source(viewer)) = &mut self.chat.library {
             let changed = match key {
                 PhysicalKey::Code(Escape | F8) if !repeat => {
                     self.scroll = self.chat.close_source();
@@ -137,9 +184,7 @@ impl Harness {
                     if let Some(Library::Find(query)) = &mut self.chat.library {
                         if key == PhysicalKey::Code(Backspace) {
                             query.pop();
-                        } else if (!self.modifiers.control_key() || self.modifiers.alt_key())
-                            && !self.modifiers.super_key()
-                        {
+                        } else if accepts_query_text(self.modifiers) {
                             query.extend(
                                 text.unwrap_or_default()
                                     .chars()
@@ -160,6 +205,12 @@ impl Harness {
                 return false;
             }
             match key {
+                PhysicalKey::Code(KeyP) if self.modifiers == clipboard::COMMAND => {
+                    if repeat {
+                        return true;
+                    }
+                    self.chat.browse_project(self.sessions.test_path());
+                }
                 PhysicalKey::Code(code @ (KeyU | KeyT)) if self.modifiers == clipboard::COMMAND => {
                     if repeat {
                         return true;
@@ -222,6 +273,15 @@ impl Harness {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn printable_altgr_text_reaches_both_search_fields() {
+        use winit::keyboard::ModifiersState;
+        assert!(accepts_query_text(
+            ModifiersState::CONTROL | ModifiersState::ALT
+        ));
+        assert!(!accepts_query_text(ModifiersState::CONTROL));
+        assert!(!accepts_query_text(ModifiersState::SUPER));
+    }
     #[test]
     fn modifiers_and_unbound_keys_keep_the_manual_diagnostic_scroll() {
         use super::super::{diagnostics::Diagnostics, test_runner::Tests};

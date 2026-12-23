@@ -58,6 +58,30 @@ reply or the full transcript, newest answer first. Select with Left and Right,
 press Enter to open, then use Up and Down for 32-line sections and Page Up or
 Page Down to scroll. Escape returns to the conversation.
 
+**Ctrl+P** (Command+P on macOS) opens Project files from idle chat. Check
+the source root and operation first. **F6** steps through long roots and
+confirms the listing on the last page. Use only trusted local projects.
+In Git this runs the displayed read-only `git ls-files` command, including
+tracked files and untracked files allowed by standard ignores. Git failure
+stops browsing. Outside Git, a local scan skips nested worktrees and trees
+with ignore files. An ancestor ignore file blocks scanning. In a plain
+project **F3** on the last preview page accepts an exact relative path
+instead of listing. Hidden, generated, linked and common sensitive paths
+are filtered. File names alone cannot detect every secret.
+
+Type a case-sensitive path substring. **F2** switches to literal content
+search within that filter. Press Enter to search, then use arrows or page
+keys and Enter to open a result. Click a row to open, click a source line
+to select and Shift-click to extend. Escape returns to results, then chat.
+**F5** prepares a new listing for approval. Refresh after changes to files
+or ignore rules. **F1** requests cancellation. A blocked filesystem call
+can delay cancellation. Queries and results stay in memory in this view.
+Review selected lines before sending.
+
+Queries allow 256 UTF-8 bytes. Listings stop at 20,000 entries or 2 MiB
+of names. Plain scans descend at most 32 directories. Searches stop at
+64 MiB or 200 matching lines. Each operation has a 15-second deadline.
+
 The viewer reads relative source and documentation paths under the active project directory.
 Use trusted projects on Linux, macOS or Windows. The viewer skips fenced examples, hidden paths, parent traversal,
 URLs, symlinks and unsupported extensions. Each answer contributes up to 16

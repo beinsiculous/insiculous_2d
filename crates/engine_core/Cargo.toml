@@ -5,7 +5,7 @@ edition = "2021"
 description = "Core functionality for the insiculous_2d game engine"
 
 [features]
-harness = ["dep:tempfile", "renderer/harness", "dep:arboard"]
+harness = ["dep:libc", "dep:tempfile", "renderer/harness", "dep:arboard"]
 default = ["physics"]
 physics = ["dep:physics"]
 # Exposes `engine_core::test_support` (scene round-trip fixtures, the
@@ -34,6 +34,9 @@ physics = { path = "../physics", optional = true }
 audio = { path = "../audio" }
 ui = { path = "../ui" }
 rhai = { version = "1.26", default-features = false, features = ["std", "f32_float"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { version = "0.2", optional = true }
 
 # pollster only blocks at the native outer edge (render_manager init);
 # blocking is impossible on the browser main thread.

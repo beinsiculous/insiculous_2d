@@ -18,14 +18,14 @@ pub(super) struct Roots {
 
 // A directory can be renamed and replaced while the approval prompt is visible.
 #[cfg(unix)]
-fn directory_identity(path: &Path) -> Option<(u64, u64)> {
+pub(super) fn directory_identity(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     let metadata = path.symlink_metadata().ok()?;
     metadata.is_dir().then(|| (metadata.dev(), metadata.ino()))
 }
 
 #[cfg(windows)]
-fn directory_identity(path: &Path) -> Option<(u64, u64)> {
+pub(super) fn directory_identity(path: &Path) -> Option<(u64, u64)> {
     use std::os::windows::fs::OpenOptionsExt;
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x02000000;
     let file = std::fs::File::options()
@@ -38,7 +38,7 @@ fn directory_identity(path: &Path) -> Option<(u64, u64)> {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn directory_identity(_: &Path) -> Option<(u64, u64)> {
+pub(super) fn directory_identity(_: &Path) -> Option<(u64, u64)> {
     None
 }
 

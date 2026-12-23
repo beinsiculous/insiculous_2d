@@ -6,6 +6,7 @@ use super::{
 use std::sync::mpsc::Receiver;
 
 pub(super) enum Library {
+    Project(Box<super::explorer::Explorer>),
     Tests(super::test_runner::Tests),
     Review(Box<super::proposal::Review>),
     Source(super::source::Viewer),
@@ -30,6 +31,7 @@ impl Library {
 
     pub fn instructions(&self) -> String {
         match self {
+            Self::Project(browser) => browser.header(),
             Self::Tests(tests) => tests.instructions(),
             Self::Review(review) => review.instructions(),
             Self::Source(viewer) => format!("{}\n\n{}", viewer.title(), viewer.body()),
@@ -77,6 +79,7 @@ impl Library {
 
     pub fn controls(&self) -> &'static [&'static str] {
         match self {
+            Self::Project(_) => &[],
             Self::Tests(tests) if tests.confirming() => &["F6 Run tests    Esc back"],
             Self::Tests(tests) if tests.busy() => &["F1 Cancel tests"],
             Self::Tests(tests)
@@ -101,6 +104,9 @@ impl Library {
     }
 
     pub fn confirming(&self) -> bool {
+        if let Self::Project(browser) = self {
+            return browser.confirming();
+        }
         if let Self::Tests(tests) = self {
             return tests.confirming();
         }
@@ -118,6 +124,9 @@ impl Library {
     }
 
     pub fn busy(&self) -> bool {
+        if let Self::Project(browser) = self {
+            return browser.busy();
+        }
         if let Self::Tests(tests) = self {
             return tests.busy();
         }
@@ -295,6 +304,9 @@ impl Chat {
     }
 
     pub fn poll_library(&mut self) -> bool {
+        if matches!(self.library, Some(Library::Project(_))) {
+            return self.poll_project();
+        }
         if let Some(Library::Tests(tests)) = &mut self.library {
             let changed = tests.poll();
             if changed {

@@ -5,6 +5,12 @@ use std::path::{Path, PathBuf};
 pub(super) fn open(path: &Path) -> Option<File> {
     let mut options = File::options();
     options.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Opening a FIFO swapped in after path validation must not block the worker.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::fs::OpenOptionsExt;

@@ -8,7 +8,7 @@ use std::{
     sync::mpsc::{self, Receiver, TryRecvError},
 };
 
-const LIMIT: u64 = 512 * 1024;
+pub(super) const LIMIT: u64 = 512 * 1024;
 const UNAVAILABLE: &str = "Cannot open this project file.";
 const UNSUPPORTED: &str = "Preview needs UTF-8 text up to 512 KiB.";
 const PAGE: usize = 32;
@@ -23,9 +23,20 @@ pub(super) struct Original {
 }
 
 pub(super) fn load(project: &Path, target: &Reference) -> Preview {
+    preview(read_text(project, &target.path, None)?, target.line)
+}
+
+pub(super) fn read_text(
+    project: &Path,
+    relative: &str,
+    device: Option<u64>,
+) -> Result<Original, &'static str> {
     let root = project.canonicalize().map_err(|_| UNAVAILABLE)?;
+    if device.is_some() && root != project {
+        return Err(UNAVAILABLE);
+    }
     let mut path = root.clone();
-    for part in Path::new(&target.path).components() {
+    for part in Path::new(relative).components() {
         let Component::Normal(name) = part else {
             return Err(UNAVAILABLE);
         };
@@ -49,6 +60,9 @@ pub(super) fn load(project: &Path, target: &Reference) -> Preview {
         return Err(UNSUPPORTED);
     }
     let identity = checked_file::identity(&file);
+    if device.is_some_and(|expected| identity.map(|identity| identity.0) != Some(expected)) {
+        return Err(UNAVAILABLE);
+    }
     let mut text = String::new();
     file.take(LIMIT + 1)
         .read_to_string(&mut text)
@@ -56,7 +70,18 @@ pub(super) fn load(project: &Path, target: &Reference) -> Preview {
     if text.len() as u64 > LIMIT || text.contains('\0') {
         return Err(UNSUPPORTED);
     }
-    let lines: Vec<_> = text
+    Ok(Original {
+        path,
+        text,
+        metadata,
+        identity,
+        lines: Vec::new(),
+    })
+}
+
+pub(super) fn preview(mut original: Original, line_number: usize) -> Preview {
+    let lines: Vec<_> = original
+        .text
         .lines()
         .map(|line| {
             let mut characters = line.chars();
@@ -67,16 +92,11 @@ pub(super) fn load(project: &Path, target: &Reference) -> Preview {
             shown
         })
         .collect();
-    if target.line > lines.len().max(1) {
+    if line_number > lines.len().max(1) {
         return Err("Requested line is outside this file.");
     }
-    Ok(Arc::new(Original {
-        path,
-        text,
-        metadata,
-        identity,
-        lines,
-    }))
+    original.lines = lines;
+    Ok(Arc::new(original))
 }
 
 type Preview = Result<Arc<Original>, &'static str>;
@@ -93,6 +113,7 @@ pub(super) struct Viewer {
     preview: Option<Preview>,
     return_scroll: usize,
     pub tests: Option<Box<super::test_runner::Tests>>,
+    pub explorer: Option<Box<super::explorer::Explorer>>,
 }
 
 impl Chat {
@@ -144,7 +165,11 @@ impl Chat {
             return 0;
         };
         let scroll = viewer.return_scroll;
-        self.library = viewer.tests.take().map(|tests| Library::Tests(*tests));
+        self.library = viewer
+            .tests
+            .take()
+            .map(|tests| Library::Tests(*tests))
+            .or_else(|| viewer.explorer.take().map(Library::Project));
         scroll
     }
 
@@ -190,6 +215,7 @@ impl Chat {
         tests: Option<Box<super::test_runner::Tests>>,
     ) {
         let mut viewer = Viewer {
+            explorer: None,
             tests,
             root,
             targets,
@@ -210,6 +236,43 @@ impl Chat {
 }
 
 impl Viewer {
+    pub fn from_project(
+        explorer: Box<super::explorer::Explorer>,
+        target: Reference,
+        original: Arc<Original>,
+    ) -> Self {
+        let cursor = target.line - 1;
+        Self {
+            explorer: Some(explorer),
+            root: None,
+            targets: vec![target],
+            selected: 0,
+            first: cursor.saturating_sub(3),
+            anchor: cursor,
+            cursor,
+            notice: None,
+            worker: None,
+            preview: Some(Ok(original)),
+            return_scroll: 0,
+            tests: None,
+        }
+    }
+
+    pub fn select_row(&mut self, offset: usize, extend: bool) {
+        let Some(Ok(original)) = &self.preview else {
+            return;
+        };
+        let index = self.first + offset;
+        if offset >= PAGE || index >= original.lines.len() {
+            return;
+        }
+        self.cursor = index;
+        if !extend {
+            self.anchor = index;
+        }
+        self.notice = None;
+    }
+
     pub fn busy(&self) -> bool {
         self.worker.is_some()
     }
@@ -268,7 +331,7 @@ impl Viewer {
     }
 
     pub fn open(&mut self) -> bool {
-        if self.busy() {
+        if self.explorer.is_some() || self.busy() {
             return false;
         }
         let Some(target) = self.targets.get(self.selected).cloned() else {
@@ -342,7 +405,7 @@ impl Viewer {
                     self.anchor.min(self.cursor) + 1,
                     self.anchor.max(self.cursor) + 1,
                     self.notice
-                        .unwrap_or("Ctrl+Up/Down line   Shift+Up/Down extend")
+                        .unwrap_or("Click or Ctrl+Up/Down · Shift extends")
                 );
                 for (index, line) in lines.iter().enumerate().skip(self.first).take(PAGE) {
                     let marker = if (self.anchor.min(self.cursor)..=self.anchor.max(self.cursor))

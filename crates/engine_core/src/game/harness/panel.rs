@@ -1,4 +1,5 @@
 mod markup;
+mod project;
 use super::{
     replies::{blocks, Block},
     Harness,
@@ -14,6 +15,7 @@ pub(super) const PAD: f32 = 16.0;
 pub(super) struct Layout {
     pub(super) confirm_visible: bool,
     markup: markup::Markup,
+    project: project::Rows,
     width: f32,
     lines: Vec<String>,
     fractional_lines: f64,
@@ -26,6 +28,7 @@ impl Layout {
     pub(super) fn invalidate_hits(&mut self) {
         self.confirm_visible = false;
         self.markup.visible.clear();
+        self.project.visible.clear();
     }
 
     fn text(&mut self, ui: &UIContext, text: &str) {
@@ -74,6 +77,9 @@ impl Layout {
 
     fn build(&mut self, ui: &UIContext, chat: &super::Chat) {
         if let Some(library) = &chat.library {
+            if self.project_rows(ui, library) {
+                return;
+            }
             self.text(ui, &library.instructions());
             if matches!(library, super::library::Library::Find(_)) {
                 let results = chat.matches();
@@ -196,6 +202,7 @@ impl Harness {
             return;
         }
         self.layout.markup.visible.clear();
+        self.layout.project.visible.clear();
         let window = ui.window_size();
         let width = self.composer.width(window.x);
         let left = window.x - width;
@@ -322,6 +329,9 @@ impl Harness {
                         }
                     } else {
                         layout.build(ui, &self.chat);
+                        if let Some(row) = layout.project.selected {
+                            self.scroll = (row + 1).saturating_sub(visible);
+                        }
                     }
                     if let Some(bookmarks) = self.bookmarks.as_ref().filter(|_| {
                         !self.tools.active
@@ -382,6 +392,7 @@ impl Harness {
                 );
                 ui.label_styled(&range, Vec2::new(x, field.y - 35.0), ink, 14.0);
             }
+            self.layout.project.visible_rows(start, end, x, available);
             for row in start..end {
                 let index = row - start;
                 let baseline = 80.0 + index as f32 * STEP;
@@ -433,10 +444,19 @@ impl Harness {
         self.preview.visible = can_send && !more && !self.chat.pending;
         let hint;
         let status = if let Some(library) = &self.chat.library {
-            hint = if matches!(library, super::library::Library::Source(_)) {
+            hint = if matches!(library, super::library::Library::Source(viewer) if viewer.explorer.is_some())
+            {
+                "Shift+click extend   F2 attach   F3 edit   Esc results".into()
+            } else if matches!(library, super::library::Library::Source(_)) {
                 "Left/Right file   Enter open   F2 attach   F3 edit".into()
             } else if matches!(library, super::library::Library::Find(_)) {
                 "Type to find    F1-F4 open reply    Esc back".to_owned()
+            } else if let super::library::Library::Project(browser) = library {
+                if browser.confirming() && !self.layout.confirm_visible {
+                    "Enlarge window to confirm".into()
+                } else {
+                    browser.controls().into()
+                }
             } else if matches!(library, super::library::Library::Tests(tests) if tests.previous()) {
                 "Previous · may be stale   F4 next   Enter open   Esc back".into()
             } else if matches!(library, super::library::Library::Tests(_)) && library.busy() {
@@ -505,9 +525,9 @@ impl Harness {
                 "Up edit    Ctrl+PgUp read    Ctrl+F find    Ctrl+J history"
             }
         } else if cfg!(target_os = "macos") {
-            "Enter send    Shift+Enter newline    Cmd+T tests"
+            "Enter send   Cmd+P project   Cmd+T tests"
         } else {
-            "Enter send    Shift+Enter newline    Ctrl+T tests"
+            "Enter send   Ctrl+P project   Ctrl+T tests"
         };
         ui.label_styled(status, Vec2::new(x, field.y - 14.0), ink, 15.0);
         if hidden {

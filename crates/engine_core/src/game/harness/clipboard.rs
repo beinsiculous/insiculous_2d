@@ -20,6 +20,9 @@ pub(super) fn shortcut(
         return Some(key);
     }
     match logical {
+        Key::Character(letter) if letter.eq_ignore_ascii_case("p") => {
+            Some(PhysicalKey::Code(KeyCode::KeyP))
+        }
         Key::Character(letter) if letter.eq_ignore_ascii_case("u") => {
             Some(PhysicalKey::Code(KeyCode::KeyU))
         }
@@ -58,6 +61,7 @@ pub(super) fn shortcut(
                         | KeyCode::KeyF
                         | KeyCode::KeyJ
                         | KeyCode::KeyL
+                        | KeyCode::KeyP
                         | KeyCode::KeyU
                         | KeyCode::KeyT
                         | KeyCode::Period
@@ -268,6 +272,15 @@ mod tests {
     #[test]
     fn shortcut_letters_follow_the_layout_and_leave_plain_typing_alone() {
         let physical = PhysicalKey::Code(KeyCode::KeyI);
+        let project = PhysicalKey::Code(KeyCode::KeyP);
+        assert_eq!(
+            shortcut(physical, &Key::Character("p".into()), COMMAND),
+            Some(project)
+        );
+        assert_eq!(
+            shortcut(project, &Key::Character("r".into()), COMMAND),
+            None
+        );
         let copy = PhysicalKey::Code(KeyCode::KeyC);
         let letter = Key::Character("C".into());
         assert_eq!(shortcut(physical, &letter, COMMAND), Some(copy));
