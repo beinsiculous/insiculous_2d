@@ -32,3 +32,6 @@ editor_prefs.json
 
 # Web playground build output
 crates/playground/dist/
+
+# A Fort Knight slab is a real household's schedule; no repository holds one.
+*.xlsx

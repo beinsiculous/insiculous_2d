@@ -74,6 +74,80 @@ impl MenuInput {
         menu
     }
 
+    /// Local-only menu navigation for Settings / Pause overlays: reads local
+    /// keyboard and connected local gamepads, never inspects `remote_players()`,
+    /// and excludes `GamepadButton::Start` from `confirm` so `Start` remains
+    /// exclusively reserved for Pause/Cancel.
+    #[must_use]
+    pub fn read_local(input: &InputHandler) -> Self {
+        let mut menu = Self {
+            up: input.is_key_just_pressed(KeyCode::ArrowUp)
+                || input.is_key_just_pressed(KeyCode::KeyW),
+            down: input.is_key_just_pressed(KeyCode::ArrowDown)
+                || input.is_key_just_pressed(KeyCode::KeyS),
+            confirm: input.is_key_just_pressed(KeyCode::Space)
+                || input.is_key_just_pressed(KeyCode::Enter)
+                || input.is_key_just_pressed(KeyCode::NumpadEnter),
+            back: input.is_key_just_pressed(KeyCode::Escape),
+        };
+        for (_, pad) in input.gamepads().iter() {
+            menu.up |= pad_up(pad);
+            menu.down |= pad_down(pad);
+            menu.confirm |= pad.is_button_just_pressed(GamepadButton::A);
+            menu.back |= pad.is_button_just_pressed(GamepadButton::B);
+        }
+        menu
+    }
+
+    /// Whether this machine confirmed a title row: [`read_local`](Self::read_local)'s confirm, or a
+    /// local pad's Start, which a title screen has no pause to reserve it for. For the rows a
+    /// Party Room guest must not reach. Never inspects `remote_players()`.
+    #[must_use]
+    pub fn read_local_title_confirm(input: &InputHandler) -> bool {
+        Self::read_local(input).confirm || Self::read_local_start_pressed(input)
+    }
+
+    /// Local-only horizontal step (`-1`, `0`, or `+1`) for sliders and cycle rows.
+    /// Never inspects `remote_players()`.
+    #[must_use]
+    pub fn read_local_horizontal(input: &InputHandler) -> i8 {
+        let mut left = input.is_key_just_pressed(KeyCode::ArrowLeft)
+            || input.is_key_just_pressed(KeyCode::KeyA);
+        let mut right = input.is_key_just_pressed(KeyCode::ArrowRight)
+            || input.is_key_just_pressed(KeyCode::KeyD);
+        for (_, pad) in input.gamepads().iter() {
+            left |= pad_left(pad);
+            right |= pad_right(pad);
+        }
+        (right as i8) - (left as i8)
+    }
+
+    /// Local-only tab switch delta (`-1`, `0`, or `+1`) from `LB`/`RB`,
+    /// `PageUp`/`PageDown`, and `Shift+Tab`/`Tab`. Never inspects `remote_players()`.
+    #[must_use]
+    pub fn read_local_tab_delta(input: &InputHandler) -> i8 {
+        let shift = input.is_key_pressed(KeyCode::ShiftLeft)
+            || input.is_key_pressed(KeyCode::ShiftRight);
+        let tab = input.is_key_just_pressed(KeyCode::Tab);
+        let mut prev = (tab && shift) || input.is_key_just_pressed(KeyCode::PageUp);
+        let mut next = (tab && !shift) || input.is_key_just_pressed(KeyCode::PageDown);
+        for (_, pad) in input.gamepads().iter() {
+            prev |= pad.is_button_just_pressed(GamepadButton::LeftBumper);
+            next |= pad.is_button_just_pressed(GamepadButton::RightBumper);
+        }
+        (next as i8) - (prev as i8)
+    }
+
+    /// Whether any local connected gamepad just pressed `GamepadButton::Start`.
+    /// Never inspects `remote_players()`.
+    #[must_use]
+    pub fn read_local_start_pressed(input: &InputHandler) -> bool {
+        input
+            .gamepads()
+            .iter()
+            .any(|(_, pad)| pad.is_button_just_pressed(GamepadButton::Start))
+    }
+
     /// Move `current` through a `count`-item list with wraparound.
     /// `up` takes precedence when both directions fire on the same frame.
     pub fn navigate(&self, current: u8, count: u8) -> u8 {
@@ -109,6 +183,24 @@ fn pad_down(pad: &GamepadState) -> bool {
         || pad.axis_just_activated(
             GamepadAxis::LeftStickY,
             AxisDirection::Negative,
+            AXIS_ACTIVATION_THRESHOLD,
+        )
+}
+
+fn pad_left(pad: &GamepadState) -> bool {
+    pad.is_button_just_pressed(GamepadButton::DPadLeft)
+        || pad.axis_just_activated(
+            GamepadAxis::LeftStickX,
+            AxisDirection::Negative,
+            AXIS_ACTIVATION_THRESHOLD,
+        )
+}
+
+fn pad_right(pad: &GamepadState) -> bool {
+    pad.is_button_just_pressed(GamepadButton::DPadRight)
+        || pad.axis_just_activated(
+            GamepadAxis::LeftStickX,
+            AxisDirection::Positive,
             AXIS_ACTIVATION_THRESHOLD,
         )
 }
@@ -183,5 +275,54 @@ mod tests {
         ]);
         let input = MenuInput::read(&handler);
         assert_eq!(input, MenuInput { up: true, down: false, confirm: false, back: false });
+    }
+
+    #[test]
+    fn local_helpers_ignore_remote_players_and_exclude_start_from_confirm() {
+        let mut handler = InputHandler::new();
+        frame(
+            &mut handler,
+            &[
+                InputEvent::RemotePlayerUpdated {
+                    player: input::PlayerId::P2,
+                    action_mask: input::REMOTE_ACTION_1
+                        | input::REMOTE_ACTION_MOVE_UP
+                        | input::REMOTE_ACTION_MOVE_LEFT
+                        | input::REMOTE_ACTION_MENU,
+                    move_x: -1.0,
+                    move_y: 1.0,
+                },
+                InputEvent::GamepadButtonPressed(0, GamepadButton::Start),
+            ],
+        );
+        let local = MenuInput::read_local(&handler);
+        assert!(!local.up && !local.down && !local.confirm && !local.back, "Start and remote actions must not trigger read_local");
+        assert_eq!(MenuInput::read_local_horizontal(&handler), 0);
+        assert!(MenuInput::read_local_start_pressed(&handler));
+        assert!(MenuInput::read_local_title_confirm(&handler), "a title row still takes Start");
+
+        // Local LB/RB and horizontal stick edges work cleanly.
+        frame(
+            &mut handler,
+            &[
+                InputEvent::GamepadButtonReleased(0, GamepadButton::Start),
+                InputEvent::GamepadButtonPressed(0, GamepadButton::RightBumper),
+                InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickX, 0.9),
+            ],
+        );
+        assert_eq!(MenuInput::read_local_tab_delta(&handler), 1);
+        assert_eq!(MenuInput::read_local_horizontal(&handler), 1);
+        assert!(!MenuInput::read_local_start_pressed(&handler));
+        assert!(!MenuInput::read_local_title_confirm(&handler), "and never a guest");
+
+        // Shift+Tab cycles backward.
+        frame(
+            &mut handler,
+            &[
+                InputEvent::KeyPressed(KeyCode::ShiftLeft),
+                InputEvent::KeyPressed(KeyCode::Tab),
+            ],
+        );
+        assert_eq!(MenuInput::read_local_tab_delta(&handler), -1);
     }
 }

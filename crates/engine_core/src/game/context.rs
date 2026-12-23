@@ -6,6 +6,7 @@ macro_rules! build_context {
             input: &$runner.input,
             key_auto_repeat: false,
             players: &mut $runner.player_input,
+            settings: &mut $runner.settings,
             world: &mut $runner.scene.world,
             assets: $assets,
             audio: &mut $runner.audio_manager,

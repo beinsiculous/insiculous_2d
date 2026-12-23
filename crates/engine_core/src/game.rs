@@ -47,6 +47,7 @@ mod locale_font;
 mod render;
 mod tiled_sprite;
 mod save_documents;
+mod settings_sync;
 mod startup_frame;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -99,15 +100,7 @@ pub fn run_game<G: Game>(game: G, config: GameConfig) -> Result<(), crate::Engin
         let export = manifest_export_path()
             .map_err(|e| crate::EngineError::InitializationError(e.to_string()))?;
         if export.is_some() {
-            // An export reads and writes no save, and its names are the site's contract: always
-            // the fallback locale, whatever default a game's config carries.
-            config.achievement_save_path = None;
-            config.score_save_path = None;
-            config.input_settings_path = None;
-            config.former_achievement_save_path = None;
-            config.former_score_save_path = None;
-            config.former_input_settings_path = None;
-            config.locale = crate::localization::FALLBACK_LOCALE.to_string();
+            save_documents::clear_for_manifest_export(&mut config);
         }
         (config, export)
     };
@@ -199,9 +192,14 @@ pub(crate) struct GameRunner<G: Game> {
     /// Player-aware input bindings (universal per-player mapping layer),
     /// loaded from `GameConfig::input_settings_path` when set.
     player_input: input::InputSettings,
-    /// True while the last dirty-triggered input-settings save failed —
-    /// gates the warning to once per failure streak (retries stay silent).
-    input_save_failing: bool,
+    /// Studio-wide and per-game user preferences (audio, visual, window, locale).
+    settings: crate::user_settings::SettingsManager,
+    /// Game's authored `BloomConfig`, captured once after `Game::init()`.
+    base_bloom_config: Option<renderer::bloom::BloomConfig>,
+    /// True while an in-game modal/capture overlay requested key suppression.
+    modal_input_active: bool,
+    /// Unclamped wall seconds elapsed on the most recent frame (drives retry backoff).
+    last_wall_delta_seconds: f32,
     /// UI context and widget management
     ui: UIContext,
     /// Game loop timing and frame management
@@ -288,14 +286,23 @@ impl<G: Game> GameRunner<G> {
     /// The runner around `audio_manager`, which reads a song's files under the config's
     /// asset base.
     fn with_audio_manager(game: G, config: GameConfig, mut audio_manager: AudioManager) -> Self {
+        let save_documents::SaveDocuments {
+            achievements,
+            scores,
+            player_input,
+            settings,
+        } = save_documents::open_save_documents(&config);
+        let effective = settings.effective();
+        settings_sync::apply_startup_audio(&settings, &mut audio_manager);
+
         let physical_window_size = config.pixel_snap && !game.prefers_logical_window_size();
-        let window_manager = WindowManager::new(WindowConfig::from(&config))
-            .with_physical_inner_size(physical_window_size);
+        let startup_fullscreen = config.allow_window_settings && effective.fullscreen;
+        let window_manager = WindowManager::new(
+            WindowConfig::from(&config).with_fullscreen(startup_fullscreen),
+        )
+        .with_physical_inner_size(physical_window_size);
         let startup = crate::startup_splash::StartupSplash::new(config.startup_splashes.clone());
         audio_manager.set_asset_base(config.asset_base());
-
-        let save_documents::SaveDocuments { achievements, scores, player_input } =
-            save_documents::open_save_documents(&config);
 
         let mut game_loop_manager = GameLoopManager::new();
         game_loop_manager.set_target_fps(config.target_fps);
@@ -303,7 +310,7 @@ impl<G: Game> GameRunner<G> {
         // Locale tables live under the asset base (default `assets/locales`).
         let locales_dir = std::path::Path::new(config.asset_base()).join(&config.locales_dir);
         let mut strings = crate::localization::Strings::load_dir(&locales_dir);
-        strings.set_locale(config.locale.clone());
+        settings_sync::apply_startup_locale(&effective, &config.locale, &mut strings);
         let localization = locale_font::Localization::new(strings);
 
         #[cfg(feature = "physics")]
@@ -327,7 +334,10 @@ impl<G: Game> GameRunner<G> {
             input: InputHandler::new(),
             gamepad_backend: crate::gamepad_backend::GamepadBackend::new_or_disabled(),
             player_input,
-            input_save_failing: false,
+            settings,
+            base_bloom_config: None,
+            modal_input_active: false,
+            last_wall_delta_seconds: 0.0,
             ui: UIContext::new(),
             game_loop_manager,
             glyph_textures: GlyphTextureCache::new(),
@@ -370,10 +380,11 @@ impl<G: Game> GameRunner<G> {
         })?;
 
         // Initialize render manager
+        let vsync = if self.config.allow_window_settings { self.settings.effective().vsync } else { self.config.vsync };
         self.render_manager.init(
             window,
             self.config.clear_color,
-            renderer::RendererConfig { vsync: self.config.vsync },
+            renderer::RendererConfig { vsync },
         )?;
         self.finish_renderer_setup();
         Ok(())
@@ -461,6 +472,7 @@ impl<G: Game> GameRunner<G> {
         window_size: Vec2,
         now: common::clock::Instant,
     ) -> Vec<DrawCommand> {
+        self.last_wall_delta_seconds = wall_delta_seconds;
         // Flush events from previous frame before processing new input
         self.scene.world.flush_events();
 
@@ -569,6 +581,7 @@ impl<G: Game> GameRunner<G> {
         self.absorb(outcome);
         self.initialized = true;
         self.localization.base_font = self.ui.default_font();
+        self.capture_and_apply_post_init_settings();
     }
 
     /// End UI frame and return draw commands

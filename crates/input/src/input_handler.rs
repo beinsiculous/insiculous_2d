@@ -168,7 +168,7 @@ impl InputHandler {
             InputSource::Gamepad(id, button) => self
                 .gamepads
                 .get_gamepad(*id)
-                .is_some_and(|g| g.is_button_pressed(*button)),
+                .is_some_and(|g| g.is_source_button_pressed(*button)),
             InputSource::GamepadAxis(id, axis, direction) => self
                 .gamepads
                 .get_gamepad(*id)
@@ -184,12 +184,11 @@ impl InputHandler {
             InputSource::Gamepad(id, button) => self
                 .gamepads
                 .get_gamepad(*id)
-                .is_some_and(|g| g.is_button_just_pressed(*button)),
-            InputSource::GamepadAxis(id, axis, direction) => {
-                self.gamepads.get_gamepad(*id).is_some_and(|g| {
-                    g.axis_just_activated(*axis, *direction, AXIS_ACTIVATION_THRESHOLD)
-                })
-            }
+                .is_some_and(|g| g.is_source_button_just_pressed(*button)),
+            InputSource::GamepadAxis(id, axis, direction) => self
+                .gamepads
+                .get_gamepad(*id)
+                .is_some_and(|g| g.axis_just_activated(*axis, *direction, AXIS_ACTIVATION_THRESHOLD)),
         }
     }
 
@@ -201,12 +200,11 @@ impl InputHandler {
             InputSource::Gamepad(id, button) => self
                 .gamepads
                 .get_gamepad(*id)
-                .is_some_and(|g| g.is_button_just_released(*button)),
-            InputSource::GamepadAxis(id, axis, direction) => {
-                self.gamepads.get_gamepad(*id).is_some_and(|g| {
-                    g.axis_just_deactivated(*axis, *direction, AXIS_ACTIVATION_THRESHOLD)
-                })
-            }
+                .is_some_and(|g| g.is_source_button_just_released(*button)),
+            InputSource::GamepadAxis(id, axis, direction) => self
+                .gamepads
+                .get_gamepad(*id)
+                .is_some_and(|g| g.axis_just_deactivated(*axis, *direction, AXIS_ACTIVATION_THRESHOLD)),
         }
     }
 
@@ -218,7 +216,7 @@ impl InputHandler {
             InputSource::Gamepad(id, button) => self
                 .gamepads
                 .get_gamepad(*id)
-                .is_some_and(|g| g.was_button_pressed(*button)),
+                .is_some_and(|g| g.was_source_button_pressed(*button)),
             InputSource::GamepadAxis(id, axis, direction) => self
                 .gamepads
                 .get_gamepad(*id)

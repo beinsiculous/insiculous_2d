@@ -8,6 +8,7 @@
 //! (text measurement is injected) so they stay headless-testable.
 
 use glam::Vec2;
+pub use ui::ellipsize;
 
 use crate::field_style::EditableFieldStyle;
 use crate::layout::GAP;
@@ -116,34 +117,9 @@ pub fn scrub_step(range: &std::ops::RangeInclusive<f32>) -> f32 {
     }
 }
 
-/// Truncate `text` with a trailing ellipsis so it fits in `max_w` according
-/// to the injected measurement. Returns the text unchanged when it already
-/// fits; degrades to a bare ellipsis when nothing fits.
-pub fn ellipsize(text: &str, max_w: f32, measure: impl Fn(&str) -> f32) -> String {
-    if measure(text) <= max_w {
-        return text.to_string();
-    }
-    const ELLIPSIS: char = '…';
-    let mut best = ELLIPSIS.to_string();
-    for (i, _) in text.char_indices().skip(1) {
-        let mut candidate = text[..i].to_string();
-        candidate.push(ELLIPSIS);
-        if measure(&candidate) <= max_w {
-            best = candidate;
-        } else {
-            break;
-        }
-    }
-    best
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn char_measure(s: &str) -> f32 {
-        s.chars().count() as f32 * 7.0
-    }
 
     #[test]
     fn test_field_row_keeps_the_label_column_and_moves_only_the_right_edge() {
@@ -215,19 +191,5 @@ mod tests {
         assert!((scrub_step(&(0.0..=10.0)) - 0.05).abs() < 1e-6);
         assert_eq!(scrub_step(&(-1000.0..=1000.0)), 1.0);
         assert_eq!(scrub_step(&(f32::NEG_INFINITY..=f32::INFINITY)), 1.0);
-    }
-
-    #[test]
-    fn test_ellipsize_keeps_short_labels_and_truncates_long_ones_within_budget() {
-        let cases: [(&str, f32, &str); 3] = [
-            ("Scale", 100.0, "Scale"),
-            // 15 chars = 105px; an 8-char budget keeps a prefix plus "…".
-            ("Angular Damping", 60.0, "Angular…"),
-            // No prefix fits: a bare ellipsis is the floor.
-            ("Anything", 3.0, "…"),
-        ];
-        for (label, budget, expected) in cases {
-            assert_eq!(ellipsize(label, budget, char_measure), expected, "{label:?} in {budget}px");
-        }
     }
 }

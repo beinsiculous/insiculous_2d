@@ -172,10 +172,31 @@ impl AudioManager {
         self.update_all_volumes();
     }
 
-    /// Get the current master volume.
+    /// Get the current master volume (unaffected by [`Self::is_muted`]).
     #[must_use]
     pub fn master_volume(&self) -> f32 {
         self.master_volume
+    }
+
+    /// Mute or unmute all audio output without modifying [`Self::master_volume`].
+    ///
+    /// Keeping mute orthogonal to `master_volume` ensures saved mute stays
+    /// silent even when game initialization calls `set_master_volume`.
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
+        self.update_all_volumes();
+    }
+
+    /// Whether audio output is currently muted.
+    #[must_use]
+    pub fn is_muted(&self) -> bool {
+        self.muted
+    }
+
+    /// Effective master gain applied to sinks (`0.0` while muted).
+    #[must_use]
+    pub fn effective_master_volume(&self) -> f32 {
+        if self.muted { 0.0 } else { self.master_volume }
     }
 
     /// Set the sound effects volume (re-applied to currently playing sounds).
@@ -205,22 +226,23 @@ impl AudioManager {
     /// Re-derive sink volumes for the music track, every live SFX instance
     /// and every caller-built source from `base * bus * master`.
     fn update_all_volumes(&mut self) {
+        let master = self.effective_master_volume();
         self.songs.set_buses(self.music_volume, self.sfx_volume);
         if let Some(sink) = self.songs.sink() {
-            sink.set_volume(effective_volume(1.0, 1.0, self.master_volume));
+            sink.set_volume(effective_volume(1.0, 1.0, master));
         }
         if let Some(ref sink) = self.music_sink {
-            sink.set_volume(effective_volume(self.music_base_volume, self.music_volume, self.master_volume));
+            sink.set_volume(effective_volume(self.music_base_volume, self.music_volume, master));
         }
         for active in &self.active_sounds {
             active
                 .sink
-                .set_volume(effective_volume(active.base_volume, self.sfx_volume, self.master_volume));
+                .set_volume(effective_volume(active.base_volume, self.sfx_volume, master));
         }
         for active in &self.active_sources {
             active
                 .sink
-                .set_volume(effective_volume(1.0, self.bus_volume(active.bus), self.master_volume));
+                .set_volume(effective_volume(1.0, self.bus_volume(active.bus), master));
         }
     }
 }

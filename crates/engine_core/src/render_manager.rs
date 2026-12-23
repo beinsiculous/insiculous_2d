@@ -388,6 +388,14 @@ impl RenderManager {
         self.renderer.as_ref().map(|r| r.adapter_info())
     }
 
+    /// Reconfigure surface presentation mode (deduped in the renderer; safe
+    /// no-op when headless or after device loss).
+    pub fn set_vsync(&mut self, vsync: bool) {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_vsync(vsync);
+        }
+    }
+
     /// Read-only view of the bloom configuration.
     pub fn bloom_config(&self) -> Option<&BloomConfig> {
         self.renderer.as_ref().map(|r| r.bloom_config())

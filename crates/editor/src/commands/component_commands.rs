@@ -9,7 +9,7 @@ use crate::stored_component::{ComponentKind, ComponentRef, StoredComponent};
 
 use super::{
     entity_is_alive, patch_changed_leaves, script_references_resolve, sync_active_sheet_sprite_uv,
-    EditorCommand, Rebase, SheetReloadPatch, UnresolvedClipPolicy,
+    EditorCommand, Rebase, SheetReloadPatch, UnresolvedClipPolicy, region_is_animation_driven,
 };
 
 // ---------------------------------------------------------------------------
@@ -23,6 +23,8 @@ pub struct AddComponentCommand {
     display: String,
     /// Captured on undo so that redo can restore modifications made between add and undo.
     captured: Option<StoredComponent>,
+    /// Whether the animation drove the sprite's region when `captured` was taken.
+    region_was_driven: bool,
 }
 
 impl AddComponentCommand {
@@ -41,6 +43,7 @@ impl AddComponentCommand {
             target,
             display,
             captured: None,
+            region_was_driven: false,
         }
     }
 }
@@ -50,7 +53,7 @@ impl EditorCommand for AddComponentCommand {
         if let Some(ref stored) = self.captured {
             // Redo — restore the captured value.
             stored.apply_to(world, self.entity);
-            sync_for_stored_component(world, self.entity, stored, UnresolvedClipPolicy::KeepWritten);
+            sync_restored_component(world, self.entity, stored, self.region_was_driven);
         } else {
             // First execute — add default.
             self.target.add_default(world, self.entity);
@@ -59,6 +62,7 @@ impl EditorCommand for AddComponentCommand {
 
     fn undo(&mut self, world: &mut World) {
         // Capture the component before removing it.
+        self.region_was_driven = region_is_animation_driven(world, self.entity);
         self.captured = self.target.capture(world, self.entity);
         self.target.remove(world, self.entity);
     }
@@ -105,6 +109,8 @@ pub struct RemoveComponentCommand {
     stored: Option<StoredComponent>,
     /// Extra component captured during RigidBody cascade (the Collider).
     cascade_stored: Option<StoredComponent>,
+    /// Whether the animation drove the sprite's region when `stored` was taken.
+    region_was_driven: bool,
 }
 
 impl RemoveComponentCommand {
@@ -124,6 +130,7 @@ impl RemoveComponentCommand {
             display,
             stored: None,
             cascade_stored: None,
+            region_was_driven: false,
         }
     }
 }
@@ -131,6 +138,7 @@ impl RemoveComponentCommand {
 impl EditorCommand for RemoveComponentCommand {
     fn execute(&mut self, world: &mut World) {
         // Capture before removal.
+        self.region_was_driven = region_is_animation_driven(world, self.entity);
         self.stored = self.target.capture(world, self.entity);
 
         // Handle RigidBody → Collider cascade (a collider without a rigid
@@ -151,7 +159,7 @@ impl EditorCommand for RemoveComponentCommand {
             stored.apply_to(world, self.entity);
         }
         if let Some(ref stored) = self.stored {
-            sync_for_stored_component(world, self.entity, stored, UnresolvedClipPolicy::KeepWritten);
+            sync_restored_component(world, self.entity, stored, self.region_was_driven);
         }
     }
 
@@ -204,7 +212,10 @@ impl SetComponentValueCommand {
         Self { entity, old, new, name }
     }
 
-    fn sprite_unresolved_policy(&self, world: &World) -> UnresolvedClipPolicy {
+    fn unresolved_policy(&self, world: &World) -> UnresolvedClipPolicy {
+        if matches!(self.new, StoredComponent::SpriteAnimation(_)) {
+            return UnresolvedClipPolicy::for_region(region_is_animation_driven(world, self.entity));
+        }
         if let (StoredComponent::Sprite(old_sprite), StoredComponent::Sprite(new_sprite)) =
             (&self.old, &self.new)
         {
@@ -222,15 +233,15 @@ impl SetComponentValueCommand {
 
 impl EditorCommand for SetComponentValueCommand {
     fn execute(&mut self, world: &mut World) {
-        let sprite_policy = self.sprite_unresolved_policy(world);
+        let policy = self.unresolved_policy(world);
         self.new.apply_to(world, self.entity);
-        sync_for_stored_component(world, self.entity, &self.new, sprite_policy);
+        sync_for_stored_component(world, self.entity, &self.new, policy);
     }
 
     fn undo(&mut self, world: &mut World) {
-        let sprite_policy = self.sprite_unresolved_policy(world);
+        let policy = self.unresolved_policy(world);
         self.old.apply_to(world, self.entity);
-        sync_for_stored_component(world, self.entity, &self.old, sprite_policy);
+        sync_for_stored_component(world, self.entity, &self.old, policy);
     }
 
     fn rebase_onto(&mut self, world: &mut World) -> Rebase {
@@ -279,21 +290,26 @@ impl EditorCommand for SetComponentValueCommand {
 }
 
 
-/// Sync active animation UV when restoring or writing a `Sprite` or `SpriteAnimation`.
+/// Sync the active animation's UV after restoring a captured `Sprite` or `SpriteAnimation`.
+fn sync_restored_component(
+    world: &mut World,
+    entity: EntityId,
+    stored: &StoredComponent,
+    region_was_driven: bool,
+) {
+    let policy = UnresolvedClipPolicy::for_region(region_was_driven);
+    sync_for_stored_component(world, entity, stored, policy);
+}
+
+/// Sync the active animation's UV after writing a `Sprite` or `SpriteAnimation`.
 fn sync_for_stored_component(
     world: &mut World,
     entity: EntityId,
     stored: &StoredComponent,
-    sprite_policy: UnresolvedClipPolicy,
+    policy: UnresolvedClipPolicy,
 ) {
-    match stored {
-        StoredComponent::Sprite(_) => sync_active_sheet_sprite_uv(world, entity, sprite_policy),
-        StoredComponent::SpriteAnimation(_) => sync_active_sheet_sprite_uv(
-            world,
-            entity,
-            UnresolvedClipPolicy::FallbackToFirstCell,
-        ),
-        _ => {}
+    if matches!(stored, StoredComponent::Sprite(_) | StoredComponent::SpriteAnimation(_)) {
+        sync_active_sheet_sprite_uv(world, entity, policy);
     }
 }
 

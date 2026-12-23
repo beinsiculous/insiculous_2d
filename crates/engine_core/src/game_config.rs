@@ -11,6 +11,10 @@ fn default_vsync() -> bool {
     true
 }
 
+fn default_true() -> bool {
+    true
+}
+
 fn default_locale() -> String {
     "en".to_string()
 }
@@ -71,6 +75,23 @@ pub struct GameConfig {
     /// When `None`, the default two-player bindings are used in memory only.
     #[serde(default)]
     pub input_settings_path: Option<String>,
+    /// Optional path (natively) or `localStorage` key (wasm) for studio-wide
+    /// audio, visual, window, and locale preferences. Defaults to `None` so
+    /// tests, examples, manifest exports, and editor sessions stay in memory.
+    #[serde(default)]
+    pub studio_settings_path: Option<String>,
+    /// Optional path (natively) or `localStorage` key (wasm) for per-game
+    /// sparse A/V overrides and custom gameplay preferences. Defaults to `None`.
+    #[serde(default)]
+    pub game_settings_path: Option<String>,
+    /// Whether native window settings (Fullscreen, VSync) may be shown and
+    /// applied at runtime. Defaults to `true`; cleared by the editor host so
+    /// an inner game cannot fullscreen or reconfigure the editor window.
+    #[serde(default = "default_true")]
+    pub allow_window_settings: bool,
+    /// Whether bloom post-processing may be enabled via user settings.
+    #[serde(default = "default_true")]
+    pub allow_bloom: bool,
     /// Where a renamed game saved its achievements before the rename. Read at
     /// startup and unioned into `achievement_save_path`'s document so players
     /// keep their unlocks; never written. Only consulted beside a save path.
@@ -144,6 +165,10 @@ impl Default for GameConfig {
             score_save_path: None,
             asset_base_path: None,
             input_settings_path: None,
+            studio_settings_path: None,
+            game_settings_path: None,
+            allow_window_settings: true,
+            allow_bloom: true,
             former_achievement_save_path: None,
             former_score_save_path: None,
             former_input_settings_path: None,
@@ -226,6 +251,47 @@ impl GameConfig {
     /// created on first save.
     pub fn with_input_settings_path(mut self, path: impl Into<String>) -> Self {
         self.input_settings_path = Some(path.into());
+        self
+    }
+
+    /// Persist studio-wide audio/visual preferences to an explicit path (native)
+    /// or `localStorage` key (wasm).
+    pub fn with_studio_settings_path(mut self, path: impl Into<String>) -> Self {
+        self.studio_settings_path = Some(path.into());
+        self
+    }
+
+    /// Persist studio-wide audio/visual preferences to the standard OS config
+    /// directory natively and `"beinsiculous.games.settings"` on `wasm32`.
+    pub fn with_default_studio_settings(mut self) -> Self {
+        self.studio_settings_path = Some(crate::user_settings::io::default_studio_settings_path());
+        self
+    }
+
+    /// Persist per-game sparse overrides and custom gameplay preferences to an
+    /// explicit path (native) or `localStorage` key (wasm).
+    pub fn with_game_settings_path(mut self, path: impl Into<String>) -> Self {
+        self.game_settings_path = Some(path.into());
+        self
+    }
+
+    /// Persist per-game sparse overrides and custom gameplay preferences using
+    /// the canonical site slug (`docs/WEB_SAVES.md`): OS config dir natively,
+    /// `"beinsiculous.games.<site_slug>.settings"` on `wasm32`.
+    pub fn with_default_game_settings(mut self, site_slug: &str) -> Self {
+        self.game_settings_path = Some(crate::user_settings::io::default_game_settings_path(site_slug));
+        self
+    }
+
+    /// Permit or hide native window/surface settings (`Fullscreen`, `VSync`).
+    pub fn with_allow_window_settings(mut self, allow: bool) -> Self {
+        self.allow_window_settings = allow;
+        self
+    }
+
+    /// Permit or disable bloom tuning via user settings.
+    pub fn with_allow_bloom(mut self, allow: bool) -> Self {
+        self.allow_bloom = allow;
         self
     }
 

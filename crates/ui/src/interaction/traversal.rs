@@ -29,6 +29,7 @@ pub(crate) struct FieldTraversal {
     pending: Option<(FieldKey, u8)>,
     entry: Option<(WidgetId, bool)>,
     blocked: bool,
+    suspended: bool,
 }
 
 impl FieldTraversal {
@@ -37,6 +38,7 @@ impl FieldTraversal {
         std::mem::swap(&mut self.previous, &mut self.current);
         self.viewport = None;
         self.blocked = false;
+        self.suspended = false;
         if pointer_pressed {
             self.schedule(None);
         } else if let Some((region, backwards)) = self.entry.take() {
@@ -62,7 +64,23 @@ impl FieldTraversal {
         FieldKey { id, region: self.viewport.map(|viewport| viewport.id) }
     }
 
+    pub(crate) fn set_suspended(&mut self, suspended: bool) -> bool {
+        std::mem::replace(&mut self.suspended, suspended)
+    }
+
+    pub(crate) fn current_len(&self) -> usize {
+        self.current.len()
+    }
+
+    pub(crate) fn discard_prefix(&mut self, count: usize) {
+        let clamped = count.min(self.current.len());
+        self.current.drain(0..clamped);
+    }
+
     pub(crate) fn register(&mut self, id: WidgetId, bounds: Rect) {
+        if self.suspended {
+            return;
+        }
         if self.viewport.is_none_or(|viewport| bounds.height <= viewport.bounds.height) {
             self.current.push(Field { key: self.key(id), bounds });
         }
@@ -83,6 +101,9 @@ impl FieldTraversal {
     }
 
     pub(crate) fn enter(&mut self, region: WidgetId, backwards: bool) -> bool {
+        if self.suspended {
+            return false;
+        }
         if self.current.iter().any(|field| field.key.region == Some(region)) {
             self.entry = Some((region, backwards));
             true
@@ -103,6 +124,9 @@ impl FieldTraversal {
     }
 
     pub(crate) fn is_pending(&self, id: WidgetId) -> bool {
+        if self.suspended {
+            return false;
+        }
         self.pending.is_some_and(|(key, _)| key == self.key(id))
     }
 
@@ -124,6 +148,9 @@ impl FieldTraversal {
     }
 
     pub(crate) fn pending_bounds(&mut self, viewport: FieldViewport) -> Option<Rect> {
+        if self.suspended {
+            return None;
+        }
         let (key, _) = self.pending?;
         if key.region != Some(viewport.id) {
             return None;

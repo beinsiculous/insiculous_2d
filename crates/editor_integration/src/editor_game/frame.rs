@@ -73,7 +73,7 @@ impl<G: Game> EditorGame<G> {
         }
         if let Some(action) = play_action {
             if self.handle_play_action(action, ctx.world) {
-                self.inner.on_play_stopped(ctx);
+                self.call_inner(ctx, |inner, context| inner.on_play_stopped(context));
             }
         }
     }
@@ -160,11 +160,15 @@ impl<G: Game> EditorGame<G> {
         // points. Only blocking regions are checked for overlays (not
         // `wants_mouse`), so an inner-game active widget is not misclassified
         // as chrome on a multi-button press.
-        let pointer_on_chrome = ctx.ui.is_input_blocked_at(ctx.ui.mouse_pos())
-            || !self
-                .editor
-                .scene_view_bounds()
-                .is_some_and(|bounds| bounds.contains(ctx.ui.mouse_pos()));
+        let pointer_on_chrome = if self.inner_modal_active && !self.dialog_up() {
+            ctx.ui.is_blocked_above(ui::UiLayer::Modal, ctx.ui.mouse_pos())
+        } else {
+            ctx.ui.is_input_blocked_at(ctx.ui.mouse_pos())
+                || !self
+                    .editor
+                    .scene_view_bounds()
+                    .is_some_and(|bounds| bounds.contains(ctx.ui.mouse_pos()))
+        };
         let mouse = ctx.input.mouse();
         if mouse.any_button_just_pressed() && pointer_on_chrome {
             self.chrome_mouse_gesture = true;
@@ -176,6 +180,8 @@ impl<G: Game> EditorGame<G> {
         }
 
         if !self.editor.is_playing() {
+            self.inner_modal_active = false;
+            self.inner_owns_text_focus = false;
             return;
         }
 
@@ -191,13 +197,33 @@ impl<G: Game> EditorGame<G> {
             ctx.ui.set_default_font(game_font);
         }
         ctx.ui.set_pixels_per_point(1.0);
+        let was_inner_modal = self.inner_modal_active;
+        let focus_before_inner = ctx.ui.focused_widget();
+        let traversal_before_inner = ctx.ui.current_traversal_count();
         if mask_mouse {
             let masked_input = ctx.input.without_mouse_buttons();
             let saved_ui_mouse = ctx.ui.mask_mouse_input();
-            ctx.with_input(&masked_input, |inner_ctx| self.inner.update(inner_ctx));
+            ctx.with_input(&masked_input, |inner_ctx| self.call_inner(inner_ctx, |inner, context| inner.update(context)));
             ctx.ui.restore_mouse_input(saved_ui_mouse);
         } else {
-            self.inner.update(ctx);
+            self.call_inner(ctx, |inner, context| inner.update(context));
+        }
+        let focus_after_inner = ctx.ui.focused_widget();
+        if focus_after_inner.is_none() {
+            self.inner_owns_text_focus = false;
+        } else if focus_after_inner != focus_before_inner {
+            self.inner_owns_text_focus = true;
+        }
+        self.inner_modal_active = ctx.is_modal_input_active();
+        if self.inner_modal_active && !was_inner_modal && !self.dialog_up() {
+            // Entering an inner modal: drop editor-owned text focus without
+            // disturbing focus that the inner game owns (from update or key callback),
+            // prune editor fields from this frame's Tab order, and dismiss popups.
+            if !self.inner_owns_text_focus {
+                ctx.ui.clear_text_focus();
+            }
+            ctx.ui.discard_traversal_prefix(traversal_before_inner);
+            self.dismiss_editor_popups();
         }
         ctx.ui.set_pixels_per_point(self.resolved_ui_scale);
         if let Some(editor_font) = self.editor_font {
@@ -320,7 +346,7 @@ impl<G: Game> EditorGame<G> {
         }
         self.render_scene_confirm_dialog(ctx);
         if self.render_stop_confirm_dialog(ctx) {
-            self.inner.on_play_stopped(ctx);
+            self.call_inner(ctx, |inner, context| inner.on_play_stopped(context));
         }
 
         self.editor.drag_drop.begin_frame(

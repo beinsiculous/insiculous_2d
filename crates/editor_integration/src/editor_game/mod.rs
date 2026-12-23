@@ -158,6 +158,10 @@ struct EditorGame<G: Game> {
     /// keeping the entire chrome gesture (including a drag onto the scene view) masked
     /// from the Playing inner game.
     chrome_mouse_gesture: bool,
+    /// True when the Playing inner game requested modal/capture input on the
+    /// previous frame, pausing editor chrome pointer/camera and play chords.
+    pub(super) inner_modal_active: bool,
+    pub(super) inner_owns_text_focus: bool,
     suppress_pointer_until_release: bool,
 }
 
@@ -213,6 +217,8 @@ impl<G: Game> EditorGame<G> {
             hot_reload: hot_reload::HotReload::default(),
             chrome_mouse_gesture: false,
             suppress_pointer_until_release: false,
+            inner_modal_active: false,
+            inner_owns_text_focus: false,
         }
     }
 
@@ -370,5 +376,7 @@ mod dock_keys_tests;
 mod inspector_keys_tests;
 #[cfg(test)]
 mod focus_loss_tests;
+#[cfg(test)]
+mod modal_isolation_tests;
 #[cfg(all(test, unix))]
 mod asset_mutation_tests;

@@ -83,6 +83,7 @@ required-features = ["editor"]
 [[example]]
 name = "hello_world"
 path = "examples/hello_world.rs"
+test = true
 
 [[example]]
 name = "editor_demo"

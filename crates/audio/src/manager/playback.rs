@@ -49,11 +49,12 @@ impl AudioManager {
     /// playback is a no-op.
     pub fn set_playback_mix(&mut self, playback: PlaybackId, volume: f32, pan: f32) {
         let base_volume = clamp_volume(volume);
+        let master_volume = self.effective_master_volume();
         if let Some(active) = self.active_sounds.iter_mut().find(|active| active.playback == playback) {
             active.base_volume = base_volume;
             active
                 .sink
-                .set_volume(effective_volume(base_volume, self.sfx_volume, self.master_volume));
+                .set_volume(effective_volume(base_volume, self.sfx_volume, master_volume));
             active.pan.set(pan);
         } else if let Some(held) = self.held_playbacks.iter_mut().find(|held| held.playback == playback) {
             held.settings.volume = base_volume;

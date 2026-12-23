@@ -547,6 +547,25 @@ fn test_effective_volume_combines_base_bus_and_master() {
     assert_eq!(effective_volume(0.8, 0.5, 0.25), 0.1);
 }
 
+#[test]
+fn test_muted_stays_silent_across_master_volume_changes_and_restores_on_unmute() {
+    let mut manager = AudioManager::disabled();
+    manager.set_master_volume(0.75);
+    assert!(!manager.is_muted());
+    assert_eq!(manager.effective_master_volume(), 0.75);
+
+    manager.set_muted(true);
+    assert!(manager.is_muted());
+    assert_eq!(manager.effective_master_volume(), 0.0);
+    // Changing master volume while muted must not break the mute latch.
+    manager.set_master_volume(0.9);
+    assert_eq!(manager.master_volume(), 0.9);
+    assert_eq!(manager.effective_master_volume(), 0.0);
+
+    manager.set_muted(false);
+    assert_eq!(manager.effective_master_volume(), 0.9);
+}
+
 /// A host that silences a game's music at boot asks for it again from the request: the
 /// track's path and volume while it is pending or sounding, nothing once it is stopped.
 #[test]

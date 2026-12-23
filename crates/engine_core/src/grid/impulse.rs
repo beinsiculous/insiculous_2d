@@ -22,3 +22,16 @@ pub enum GridImpulse {
         attractive: bool,
     },
 }
+
+impl GridImpulse {
+    /// The same impulse at `scale` times its force.
+    #[must_use]
+    pub fn scaled(self, scale: f32) -> Self {
+        match self {
+            Self::Point { position, force, radius } => Self::Point { position, force: force * scale, radius },
+            Self::Radial { position, strength, radius, attractive } => {
+                Self::Radial { position, strength: strength * scale, radius, attractive }
+            }
+        }
+    }
+}

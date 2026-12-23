@@ -5,11 +5,16 @@
 
 pub use crate::{
     button_tracker::ButtonTracker,
+    capture::{AxisNeutralMask, CapturedLocalInput, AXIS_REARM_THRESHOLD},
     gamepad::{AxisDirection, GamepadAxis, GamepadButton, GamepadManager, GamepadState},
     input_mapping::{GameAction, InputMapping, InputSource, AXIS_ACTIVATION_THRESHOLD},
     keyboard::KeyboardState,
     mouse::{MousePosition, MouseState},
-    player::{InputSettings, PlayerBindings, PlayerId, PlayerSource},
+    player::{InputSettings, PlayerBindings, PlayerId, PlayerSource, SlotOrigin},
+    rebind::{
+        default_player_template, is_reserved_action, is_reserved_source, PhysicalControl,
+        RebindError, RebindOutcome, ResetConflict, ResetOutcome, SourceClass,
+    },
     remote::{
         remote_action_bit, RemotePlayerManager, RemotePlayerState,
         DEFAULT_REMOTE_INPUT_TIMEOUT_SECONDS, REMOTE_ACTION_1, REMOTE_ACTION_2, REMOTE_ACTION_3,

@@ -107,6 +107,9 @@ pub(super) struct SceneConfirm {
     /// Enter pressed while the dialog is up — consumed by the next dialog
     /// render as the primary (Save) action.
     pub pending_choice: Option<editor::ConfirmChoice>,
+    /// The running exit flow began with the game's own `request_exit`, so the game has already
+    /// agreed: asking its close policy again would reopen a prompt the player just answered.
+    inner_agreed_to_exit: bool,
 }
 
 impl<G: Game> EditorGame<G> {
@@ -129,6 +132,7 @@ impl<G: Game> EditorGame<G> {
         if self.dialog_up() {
             return false;
         }
+        self.scene_confirm.inner_agreed_to_exit = false;
         self.cancel_armed_play();
         self.confirm_exit_for(&[Document::Scene, Document::Song])
     }
@@ -142,8 +146,35 @@ impl<G: Game> EditorGame<G> {
         false
     }
 
+    /// Run one of the game's callbacks, holding an exit it requests until the editor's unsaved
+    /// documents are settled. An exit already pending from the editor itself is kept.
+    pub(super) fn call_inner(
+        &mut self,
+        ctx: &mut GameContext,
+        callback: impl FnOnce(&mut G, &mut GameContext),
+    ) {
+        let exit_already_pending = ctx.take_exit_request();
+        callback(&mut self.inner, ctx);
+        let inner_requested = ctx.take_exit_request();
+        if exit_already_pending || (inner_requested && self.inner_exit_may_proceed()) {
+            ctx.request_exit();
+        }
+    }
+
+    fn inner_exit_may_proceed(&mut self) -> bool {
+        if cfg!(target_arch = "wasm32") {
+            return true;
+        }
+        if self.dialog_up() {
+            return false;
+        }
+        let documents_are_settled = self.request_editor_exit();
+        self.scene_confirm.inner_agreed_to_exit = true;
+        documents_are_settled
+    }
+
     fn finish_editor_exit(&mut self, ctx: &mut GameContext) {
-        if self.inner.on_close_requested() {
+        if self.scene_confirm.inner_agreed_to_exit || self.inner.on_close_requested() {
             ctx.request_exit();
         }
     }

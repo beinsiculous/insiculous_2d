@@ -148,6 +148,11 @@ fn editor_config(config: GameConfig) -> GameConfig {
     let mut config = clamp_editor_window_size(config).with_surface_follows_web_box(true);
     config.startup_splashes.clear();
     config.window_icon = None;
+    config.studio_settings_path = None;
+    config.game_settings_path = None;
+    config.input_settings_path = None;
+    config.former_input_settings_path = None;
+    config.allow_window_settings = false;
     config
 }
 
@@ -159,7 +164,11 @@ mod tests {
     fn test_a_game_in_the_editor_starts_without_its_startup_cards_or_icon() {
         let game_config = GameConfig::new("Test")
             .with_startup_splashes(["sprites/studio.png", "sprites/engine.png"])
-            .with_window_icon("sprites/icon.png");
+            .with_window_icon("sprites/icon.png")
+            .with_studio_settings_path("studio.json")
+            .with_game_settings_path("game.json")
+            .with_input_settings_path("input.json")
+            .with_former_input_settings_path("former_input.json");
         let config = editor_config(game_config);
         assert!(
             config.startup_splashes.is_empty(),
@@ -167,5 +176,10 @@ mod tests {
         );
         assert_eq!(config.window_icon, None);
         assert!(config.surface_follows_web_box);
+        assert_eq!(config.studio_settings_path, None);
+        assert_eq!(config.game_settings_path, None);
+        assert_eq!(config.input_settings_path, None);
+        assert_eq!(config.former_input_settings_path, None);
+        assert!(!config.allow_window_settings);
     }
 }
