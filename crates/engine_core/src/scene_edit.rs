@@ -16,6 +16,10 @@ pub enum SceneEdit {
     Rename { name: String },
     /// Toggle drawing without removing the sprite.
     Visibility { visible: bool },
+    /// Set the sprite's RGBA multiplier.
+    Tint { color: [f32; 4] },
+    /// Set sprite draw order.
+    Depth { depth: f32 },
     /// Spawn a new root sprite with default components.
     CreateSprite { name: String, position: [f32; 2] },
     /// Remove a leaf whose components can be captured by undo.
@@ -35,6 +39,10 @@ impl SceneEdit {
     /// Validate the requested values and describe the exact change for approval.
     pub fn preview(&self, before: &Value) -> Option<String> {
         let entity = &before["entity"];
+        if !entity.is_object() && !matches!(self, Self::CreateSprite { .. }) {
+            return None;
+        }
+        let sprite = &entity["components"]["Sprite"];
         let transform = &entity["components"]["Transform2D"];
         let (field, old, new) = match self {
             Self::Move { position } if position.iter().all(|value| value.is_finite()) => {
@@ -59,11 +67,15 @@ impl SceneEdit {
                 &transform["rotation"],
                 json!(radians),
             ),
-            Self::Visibility { visible } => (
-                "Sprite visibility",
-                &entity["components"]["Sprite"]["visible"],
-                json!(visible),
-            ),
+            Self::Tint { color } if color.iter().all(|channel| (0.0..=1.0).contains(channel)) => {
+                ("Sprite tint (RGBA)", &sprite["color"], json!(color))
+            }
+            Self::Depth { depth } if depth.is_finite() => {
+                ("Sprite depth", &sprite["depth"], json!(depth))
+            }
+            Self::Visibility { visible } => {
+                ("Sprite visibility", &sprite["visible"], json!(visible))
+            }
             Self::Rename { name } if valid_name(name) => ("Name", &entity["name"], json!(name)),
             Self::CreateSprite { name, position }
                 if valid_name(name) && position.iter().all(|value| value.is_finite()) =>
@@ -94,6 +106,27 @@ impl SceneEdit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sprite_previews_refuse_invalid_channels_depth_and_unchanged_values() {
+        let before =
+            json!({"entity":{"components":{"Sprite":{"color":[1.0,1.0,1.0,1.0],"depth":0.5}}}});
+        for edit in [
+            SceneEdit::Tint { color: [1.; 4] },
+            SceneEdit::Tint {
+                color: [0., 0., 0., 1.1],
+            },
+            SceneEdit::Tint {
+                color: [f32::NAN; 4],
+            },
+            SceneEdit::Depth {
+                depth: f32::INFINITY,
+            },
+            SceneEdit::Depth { depth: 0.5 },
+        ] {
+            assert!(edit.preview(&before).is_none());
+        }
+    }
+
     #[test]
     fn invalid_or_ambiguous_proposals_never_reach_approval() {
         for input in [

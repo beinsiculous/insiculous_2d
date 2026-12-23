@@ -16,14 +16,33 @@ fn write_executable(path: &Path) -> std::io::Result<()> {
 }
 
 /// A shell script at `path` running `body`, executable.
+///
+/// Another process writes it, and never this one. The tests run on threads of one process, and a
+/// file open for writing here is inherited by whatever program another test is starting at that
+/// moment, until that child execs; running the script meanwhile fails with "Text file busy".
 #[cfg(unix)]
 fn write_script(path: &Path, body: &str) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::io::Write;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(path, format!("#!/bin/sh\n{body}"))?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+    let mut writer = std::process::Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "write_script"])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    // Taken and dropped here, so `cat` sees the end of its input before the wait.
+    let written = writer
+        .stdin
+        .take()
+        .map_or(Ok(()), |mut input| write!(input, "#!/bin/sh\n{body}"));
+    let status = writer.wait()?;
+    written?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!("writing {}: {status}", path.display())))
+    }
 }
 
 #[test]

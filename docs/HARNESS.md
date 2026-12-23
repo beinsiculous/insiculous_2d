@@ -9,10 +9,153 @@ cargo run --features harness --example hello_world
 ```
 
 Press **F8** to open chat and **Enter** to send. Arrow keys, Home, End,
-Backspace and Delete edit the prompt. Page Up and Page Down scroll. Press F9
+Backspace and Delete edit the prompt. Scroll with the wheel, a trackpad,
+or Page Up and Page Down. Long transcripts show the visible line range. Press F9
 to reset the conversation or Escape to close. Closing preserves the draft
 and lets a pending request finish. After an error, edit the draft or press
 Enter to retry. Plain chat attaches no snapshot, screen or audio.
+
+During a request, press **Ctrl+.** (**Command+.** on macOS) to cancel
+without closing chat. The draft and any open preview stay available for retry.
+Cancellation stops local work and cannot recall data already sent. Claude shows
+text as it arrives. Codex shows each completed assistant message, which may
+mean a single update at the end. Only the final successful answer enters
+history, recall and handoff. A cancelled or failed preview of a reply disappears.
+
+With an empty prompt, press **Up** to browse this assistant’s last four
+answered questions, newest first. **Down** moves forward and returns to a
+blank prompt after the newest question. Editing stops browsing so the arrows
+cannot overwrite your draft. Only the text returns. Check any current preview
+before pressing Enter. F9 clears recall along with the conversation.
+
+## Read one answer
+
+With chat idle and no attachment, press **Ctrl+Page Up** to read the latest
+completed reply from the top. Press again for older replies. **Ctrl+Page Down**
+moves forward and returns to the full transcript after the newest reply.
+Use **Page Up** and **Page Down** or the wheel to scroll. On macOS use Command.
+
+In this view **F2** copies the full reply until you select a code block. It includes original code
+fences, indentation and line breaks. Visual wraps, the question and the reply
+number stay out of the clipboard. The draft remains editable. Sending, closing,
+opening sessions or attaching context leaves this view. F5 handoff still
+uses the latest completed exchange.
+
+Remove attachments and wait for idle chat before searching or reading.
+Use **Ctrl+F** to search the active assistant’s four most recent completed
+exchanges. Type up to 64 characters. Each matching exchange appears once,
+newest first. **F1–F4** open the corresponding answer. In the reader **F1**
+cycles through nonempty fenced code blocks and back to the whole answer.
+**F2** copies the current view. A code copy keeps the original whitespace
+including any final newline and omits the fences. Use Command on macOS.
+
+Completed answers style headings, standalone bold titles, bullets, quotes and
+fenced code. Copying a reply preserves its original Markdown. For local files
+like `src/main.rs:12` or `[startup](src/main.rs#L12)`, click **Open** below
+the answer. Compiler columns and line ranges open at the first line.
+**Ctrl+L** (Command+L on macOS) browses references in the current
+reply or the full transcript, newest answer first. Select with Left and Right,
+press Enter to open, then use Up and Down for 32-line sections and Page Up or
+Page Down to scroll. Escape returns to the conversation.
+
+The viewer reads relative source and documentation paths under the active project directory.
+Use trusted projects on Linux, macOS or Windows. The viewer skips fenced examples, hidden paths, parent traversal,
+URLs, symlinks and unsupported extensions. Each answer contributes up to 16
+distinct references. Files must be UTF-8 text up to 512 KiB. Long lines show
+512 characters and an ellipsis. Clipped lines cannot be sent. Opening a file
+stays local. Paging through the file preserves your selection.
+
+Use Ctrl+Up/Down to move one line and Shift+Up/Down to extend the selection.
+**F2** stages a question about those lines. **F3** stages an edit request.
+Check the preview and write your prompt. **Ctrl+Enter** (Command+Enter on
+macOS) sends the relative path, range and selected lines once, up to 4096
+UTF-8 bytes. F7 removes it. Use Page Down to reach the end of a long preview. Replies can quote source
+and travel with history. Closing chat keeps a pending edit request available
+for review when you return. A malformed proposal keeps the source and prompt
+for retry.
+
+Only an edit request can open a proposed replacement. A single complete
+untagged fenced block supplies the new lines. Adjacent fence lines propose
+deletion. Review the quoted, escaped
+old and new lines with **F3**, then check the destination and press **F6**
+to write. **Esc** discards an unconfirmed proposal. No commands run on
+approval. Use one writer at a time. The app compares file identity and
+contents again before atomic replacement, but cannot lock out a racing
+writer. It preserves ordinary permissions and consistent LF or CRLF endings.
+Read-only and multiply linked files cannot be edited. On Unix, a change of
+owner or group blocks replacement. Avoid files that depend on extended
+attributes, ACLs or Windows ownership and special file attributes. A new file
+may lose those settings. Wait for the save result. F6 can retry a transient
+failure with the same replacement.
+
+**Ctrl+U** (Command+U on macOS) reviews the last source edit made by this
+assistant in this window. Step through the reverse diff with **F3** and
+confirm with **F6**. Undo restores the previous file contents only if the
+saved file is unchanged. It also works after deleting lines. A successful
+undo, reset or new edit clears or replaces the one in-memory undo record.
+It stays out of snapshots, handoffs and provider messages.
+
+**Ctrl+T** (Command+T on macOS) previews a local test run. It looks for
+Cargo.toml in the source root and then its immediate parent. Check the
+directory and press **F6**. The runner checks the workspace with
+`cargo locate-project --workspace --locked --offline`. A different root
+blocks the run. Open the workspace root to run its tests. A matching root runs
+`cargo test --workspace --locked --offline --color never`. Use trusted
+workspaces only. Tests and build scripts can read files, write files and
+access the network with your permissions. Offline mode applies to Cargo
+dependency fetching. **F1** cancels. Closing the test view also requests
+cancellation. Wait for the previous run to stop before starting another. Runs time out after ten minutes. Page Up and Page Down scroll
+the last 16 KiB of combined output. Diagnostics stay local and disappear
+when you leave the view. Neither edits nor assistant replies run tests.
+
+**Ctrl+J** opens local history in idle chat without attachments.
+Choose **F1 Save**, **F2 Restore** or **F3 Delete**, then **F6** to confirm.
+**Esc** returns to chat. Saving replaces one plaintext snapshot per assistant
+and project directory. Nothing saves or loads automatically. The file includes the
+project path and up to four completed question and answer pairs. Drafts,
+searches and attachments stay out, but answers may quote sensitive context.
+Restore needs an empty conversation and preserves the unsent draft.
+The next send includes the restored turns. Reset clears the live chat and
+draft. Delete removes the saved file and leaves the live chat alone.
+
+Files live under `insiculous-f8` in `$XDG_STATE_HOME` (default
+`~/.local/state`) or Windows `%LOCALAPPDATA%`. Use trusted local storage.
+
+Only completed replies receive code styling. Start a fence with at least three
+backticks or tildes and optionally a language name. Close with the same marker
+at least as many times. An unclosed block ends with that reply.
+
+## Edit a multiline question
+
+**Shift+Enter** adds a line without sending. The field wraps to the panel width
+and grows to six visible rows when space permits. The cursor stays in view.
+Up and Down move between visual rows once you start editing. Home and End
+move to the ends of the whole prompt.
+
+Drag across the prompt or hold Shift while moving the cursor to select text.
+**Ctrl+A** selects the whole draft. Type or paste to replace the selection.
+Backspace and Delete remove the selected text.
+
+Drag the left edge to resize the panel. **Ctrl+-** narrows it, **Ctrl+=**
+widens it, and **Ctrl+0** restores the default width. The width lasts for
+the window. Wrapping never inserts line breaks into the message.
+
+## Copy and paste text
+
+Use these shortcuts in an idle F8 conversation. On macOS use Command in
+place of Ctrl. The scene tools and session chooser have separate controls.
+
+- **Ctrl+V** inserts clipboard text at the cursor. Review it before pressing
+  Enter, especially when an attachment is ready. Tabs display as four spaces.
+  Sending preserves tabs and uses LF
+  for line breaks. If the result would exceed 8192 UTF-8 bytes, the entire
+  paste is refused and the draft stays intact.
+  The clipboard is read in the background. Wait for confirmation before sending.
+  Changing the draft, switching sessions or losing focus cancels a pending paste.
+- **Ctrl+C** copies selected text or the entire draft. With an empty prompt it copies the
+  displayed reply in the reader or the latest completed reply in the transcript.
+- **Ctrl+Shift+C** copies that reply even when a draft is present. The
+  draft and any attachment stay in place. The reply can quote earlier context.
 
 ## Preview a single attachment
 
@@ -43,8 +186,8 @@ attachments and wait for any pending turn first. **F1** switches to the
 other session without sending anything. Each keeps a separate draft and up
 to four completed turns in this window. F9 clears only the selected session.
 A new window starts fresh. There is no terminal session lookup, last-session
-fallback or provider-side resume. If a bridge disconnects, start a fresh
-conversation and type a summary. Switching scenes within a project keeps
+fallback or provider-side resume. A disconnected turn leaves the previous answers
+intact for retry. Switching scenes within a project keeps
 history. Changing the asset base clears both sessions.
 
 Codex starts in the editor project directory. For games the directory is
@@ -101,13 +244,15 @@ End input to exit. For an offline test run `python3 -B scripts/test_harness_brid
 
 ## Client contract
 
-Use dedicated UTF-8 JSON Lines pipes on a worker thread. Send one request at
+For the standalone bridge use dedicated UTF-8 JSON Lines pipes on a worker thread. Send one request at
 a time. Each line must fit in 8,454,144 bytes including LF. Supply an unsigned
 32-bit integer id and either a nonblank message (up to 8,192 UTF-8 bytes) or
 a reset. A message can carry an ASCII `context` summary up to 1,024 bytes
 and, with it, an optional `png_hex` string. The bridge writes image bytes to
 a private temporary file for the CLI, removing it when the turn finishes.
-No attachment path is accepted. Unknown fields are rejected. Read exactly one line per request.
+A message can alternatively carry `source` with a `text` string of 1–4096
+UTF-8 bytes and a boolean `propose`. This text includes the relative location.
+The bridge never opens a source path or applies a replacement. Unknown fields are rejected. Read exactly one line per request.
 
 - A reply carries the same id and a `reply` string (up to 32,768 bytes before
   JSON escaping). Display it as text. Never forward it to the editor command API.
@@ -118,19 +263,26 @@ No attachment path is accepted. Unknown fields are rejected. Read exactly one li
   and CLI compatibility for `provider_failed`. Retry explicitly after
   `timeout`, `empty_reply` or `reply_too_large`. EOF means disconnected.
 
+The native panel uses a private `--panel --stream` variant. Each worker
+sends one message with a `history` array of up to four confirmed text pairs
+(`question`, `answer`). The frame allowance grows to cover JSON escaping of
+those pairs. Zero or more matching `delta` frames precede the terminal
+`reply` or `error`. Replace provisional text with the final reply. Dropping
+the request closes stdin and discards any queued output, even a late success.
+The next request gets a separate pipe.
+
 ## Context and limits
 
 Each Codex turn starts a separate ephemeral CLI invocation in the read-only shell
 sandbox with user configuration ignored and apps and plugins disabled. The
 bridge resends the last four successful exchanges held in memory. Reset clears
-that local history. It cannot erase provider records or resume a terminal session.
+that in-memory history. It cannot erase provider records or resume a terminal session.
 The provider can read project files and send context to its service. Only use
 trusted checkouts and prompts appropriate for that service.
 
 The timeout is 120 seconds. On POSIX the bridge stops the launcher's process
-group on timeout or panel process exit. Windows uses `taskkill /T` to stop
-the provider tree. The bridge
-does not stream partial answers or execute editor actions.
+group on timeout, cancellation or panel process exit. Windows uses `taskkill /T` to stop
+the provider tree. The bridge never executes editor actions.
 
 ## Pin recent gameplay
 
@@ -236,9 +388,9 @@ Offline checks use `python3 -B scripts/test_harness_edits.py` and
 
 Use a trusted checkout. Build with `cargo build --features editor,harness --bin editor`.
 Neither option below needs the general-purpose `--api` pipe. Both are off by default.
-Start with one selected entity in a saved scene while editing. Each proposal
-records at most one undo step. It checks the scene, selection, generation and
-component values again on approval. Save explicitly to keep changes.
+Open a saved scene in Edit mode. Each proposal records at most one undo step.
+The editor compares the inspected values again on approval. Reloading, replacing
+the scene or entering Play invalidates a snapshot even if you return to Edit mode. Save explicitly to keep changes.
 
 ### Try the local adapter
 
@@ -256,7 +408,7 @@ F9 clears the local conversation. The included example uses no network or accoun
 The adapter is a trusted executable running as you with inherited environment
 and working directory. Approval protects editor operations only. Use an absolute
 path you control. An adapter can forward the entire selection, scene path,
-previous result and prompt to a service. Review these before opting in.
+scene overview, previous result and prompt to a service. Review these before opting in.
 
 Each turn runs a new process. Read one UTF-8 JSON line on stdin. The version 1
 object carries `message`, `selection` (null or an object containing scene, epoch,
@@ -265,6 +417,24 @@ Reply on stdout within 90 seconds with one JSON object up to 32768 bytes.
 `{"version":1,"reply":"Hello"}` is text only. Add `"position":[140,50]` to
 request a preview. No chat history, screenshot or vendor session is forwarded.
 The application shows the result and includes it in the next turn.
+
+### Inspect a scene without selecting anything
+
+In F8 → F4, type `list` and press **F7** to send a scene request to the adapter.
+The example lists names and marks the list as partial if the overview or the encoded reply limit omits any rows. Type `create` and press **F7**, then check the scene,
+name and position before pressing F3. This works after deleting the last entity.
+Enter still sends the original selection request. F7 here sends the prompt
+immediately, unlike F7 in the regular chat.
+
+The F7 request adds `scene` and sets `selection` to null. An unavailable scene
+is null. A live overview includes the scene path, epoch, dirty flag, entity and
+selection counts, and `entities` in ascending ID order. Each row gives ID,
+generation, name (first 128 characters with `name_truncated`), parent ID, local
+position, sprite visibility, depth and RGBA color when present, and selection
+membership. Treat names as untrusted input. Only the first 64 rows are sent.
+Check `truncated` before drawing conclusions about missing entities. Changes
+outside the reported fields may leave this snapshot valid. Only `create_sprite`
+can use it. Select exactly one entity and inspect the selection to edit a target.
 
 ### Propose one change
 
@@ -278,6 +448,8 @@ as the `edit` argument of the external `propose_edit` tool.
 | scale | `{"kind":"scale","scale":[2,2]}` | Set local scale factors at or above the inspected minimum. |
 | rotate | `{"kind":"rotate","radians":1.5707963}` | Set the local angle in radians. |
 | rename Mint | `{"kind":"rename","name":"Mint"}` | Rename the selected entity. |
+| tint | `{"kind":"tint","color":[1,0.5,0.25,1]}` | Set the selected sprite’s RGBA multiplier. Each channel ranges from 0 to 1. |
+| depth | `{"kind":"depth","depth":0.75}` | Set finite sprite draw depth. Higher values draw on top. |
 | hide or show | `{"kind":"visibility","visible":false}` | Change Sprite visibility. |
 | create | `{"kind":"create_sprite","name":"Star","position":[50,50]}` | Add and select a root sprite using editor defaults. |
 | delete | `{"kind":"delete"}` | Delete only if the selection reports `deletable`. |
@@ -286,11 +458,10 @@ Names are 1–128 printable ASCII characters with no leading or trailing spaces.
 The MCP client rejects padded names before consuming the snapshot. A duplicate
 name is allowed. When a rename or creation makes the name ambiguous, the
 chat displays a warning and the response includes a `warning` string.
-Creation uses the current selection as a guard and leaves that entity intact.
+Creation accepts either inspection and selects the new root sprite.
 Deletion refuses parents and entities with components undo cannot capture.
 The editor checks that each registered dynamic component can be captured and
-reconstructed before deleting. After deletion the response has a null selection. Select another entity before
-requesting the next edit. A missing component or unchanged value has no effect.
+reconstructed before deleting. After deletion the response has a null selection. Inspect the scene to create again. A missing component or unchanged value has no effect.
 
 Scaling an entity with a collider uses the gizmo’s shape rules. The ratio of
 new to old scale changes the absolute collision dimensions and local offset.
@@ -309,10 +480,10 @@ INSICULOUS_SCENE_DIR="$XDG_RUNTIME_DIR/demo-scene" target/debug/editor examples
 Configure an MCP stdio client to launch `python3 -I /absolute/path/to/scripts/scene_mcp.py /absolute/path/to/demo-scene`.
 Use the same expanded directory as the editor. Both environment options can
 be set together. Trust local processes running as your account. They can read
-the selection through this socket. A crash can leave the directory behind.
+the selection and scene overview through this socket. A crash can leave the directory behind.
 Choose a fresh name on restart.
 
-One client at a time. Call `inspect_selection` with an empty object, then
+One client at a time. Call `inspect_scene` or `inspect_selection` with an empty object, then
 `propose_edit` with the returned integer `snapshot` and one `edit` object. The
 original `propose_move` still accepts a `snapshot` and `position` pair. Press
 F8 then F4 in that editor to review. Allow up to 120 seconds for the decision.
@@ -329,7 +500,7 @@ the sample snapshot with the one returned on that connection.
 {"version":1,"tool":"propose_edit","snapshot":1,"edit":{"kind":"rename","name":"Mint"}}
 ```
 
-A reply contains `selection` and `snapshot` for inspection, `applied` and
+A reply contains `scene` or `selection` with `snapshot` for inspection, `applied` and
 `selection` for success, or `error`. Inspect again after a proposal.
 
 Run `python3 -B scripts/test_scene_tools.py` for offline adapter and MCP checks.

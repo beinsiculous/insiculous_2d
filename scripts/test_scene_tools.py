@@ -56,12 +56,47 @@ class Clients(unittest.TestCase):
         import scene_adapter
         target = {"entity": {"display": "coin", "components": {}}}
         kinds = set()
-        for message in ("scale", "rotate", "rename Mint", "hide", "show", "create", "delete"):
+        for message in ("scale", "rotate", "rename Mint", "hide", "show", "tint", "depth", "create", "delete"):
             reply = scene_adapter.respond({"version": 1, "selection": target, "message": message})
             arguments = {"snapshot": 2, "edit": reply["edit"]}
             request = scene_mcp.tool_request({"name": "propose_edit", "arguments": arguments})
             kinds.add(request["edit"]["kind"])
         self.assertEqual(kinds, set(scene_mcp.EDITS) - {"move"})
+
+    def test_scene_list_obeys_stdout_limit_after_unicode_escaping(self):
+        name = "🌠" * 128
+        for count, partial in [(22, False), (64, True)]:
+            scene = {"entity_count": count, "entities": [{"name": name}] * count, "truncated": False}
+            request = {"version": 1, "message": "list", "selection": None, "scene": scene}
+            output = subprocess.check_output(
+                [sys.executable, "-I", SCRIPTS / "scene_adapter.py"],
+                input=json.dumps(request).encode(), timeout=5,
+            )
+            self.assertLessEqual(len(output), runpy.run_path(str(SUPERVISOR))["LIMIT"])
+            reply = json.loads(output)["reply"]
+            self.assertEqual("partial list" in reply, partial)
+            self.assertIn(name, reply)
+            if not partial:
+                self.assertEqual(reply.count(name), count)
+
+    def test_unavailable_scene_and_missing_selection_have_distinct_guidance(self):
+        import scene_adapter
+        request = {"version": 1, "message": "create", "selection": None}
+        self.assertIn("Select one entity", scene_adapter.respond(request)["reply"])
+        request["scene"] = None
+        response = scene_adapter.respond(request)
+        self.assertIn("Open or save a scene", response["reply"])
+        self.assertNotIn("edit", response)
+
+    def test_empty_scene_accepts_creation_without_a_selection(self):
+        import scene_adapter
+        scene = {"entity_count": 0, "entities": [], "truncated": False}
+        request = {"version": 1, "scene": scene, "selection": None, "message": "delete"}
+        self.assertNotIn("edit", scene_adapter.respond(request))
+        request["message"] = "create"
+        self.assertEqual(scene_adapter.respond(request)["edit"]["kind"], "create_sprite")
+        self.assertEqual(scene_mcp.tool_request({"name": "inspect_scene"}),
+                         {"version": 1, "tool": "inspect_scene"})
 
     def test_name_boundaries_are_checked_before_sending_a_snapshot(self):
         for kind in ("rename", "create_sprite"):

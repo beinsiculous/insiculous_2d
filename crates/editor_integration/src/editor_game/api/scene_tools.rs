@@ -1,4 +1,4 @@
-//! Resolve one selection on the frame thread. No caller-supplied command lines.
+//! Resolve a scene or single selection on the frame thread. No caller-supplied command lines.
 use super::*;
 use editor::command_api::{EntityRef, PureWrite, Query};
 use editor::commands::DeleteEntityCommand;
@@ -6,16 +6,47 @@ use engine_core::SceneEdit;
 use serde_json::{json, Value};
 
 impl<G: Game> EditorGame<G> {
-    pub(in crate::editor_game) fn inspect_selected(&self, world: &ecs::World) -> Option<Value> {
+    fn editable_scene(&self) -> Option<&str> {
         if self.editor.play_state() != editor::EditorPlayState::Editing
             || self.editor.gizmo_has_priority()
             || self.api.batch.is_some()
             || self.dialog_up()
-            || self.editor.selection.len() != 1
         {
             return None;
         }
-        let scene = self.editor.scene_path()?.to_str()?;
+        self.editor.scene_path()?.to_str()
+    }
+
+    pub(in crate::editor_game) fn inspect_scene(&self, world: &ecs::World) -> Option<Value> {
+        const LIMIT: usize = 64;
+        let scene = self.editable_scene()?;
+        let mut ids = world.entities();
+        ids.sort_unstable_by_key(ecs::EntityId::value);
+        let entities: Vec<_> = ids.iter().take(LIMIT).map(|&id| {
+            let name = world.get::<ecs::Name>(id).map(ecs::Name::as_str);
+            let sprite = world.get::<ecs::sprite_components::Sprite>(id);
+            json!({
+                "id":id.value(), "generation":id.generation(),
+                "name":name.map(|text|text.chars().take(128).collect::<String>()),
+                "name_truncated":name.is_some_and(|text|text.chars().nth(128).is_some()),
+                "parent":world.get::<ecs::Parent>(id).map(|parent|parent.entity().value()),
+                "position":world.get::<common::Transform2D>(id).map(|transform|transform.position.to_array()),
+                "sprite":sprite.map(|sprite|json!({"visible":sprite.visible,"depth":sprite.depth,"color":sprite.color.to_array()})),
+                "selected":self.editor.selection.contains(id)
+            })
+        }).collect();
+        Some(
+            json!({"scene":scene,"epoch":self.api.scene_epoch,"dirty":self.is_scene_dirty(),
+            "entity_count":ids.len(),"truncated":ids.len()>LIMIT,"entities":entities,
+            "selection_count":self.editor.selection.len()}),
+        )
+    }
+
+    pub(in crate::editor_game) fn inspect_selected(&self, world: &ecs::World) -> Option<Value> {
+        let scene = self.editable_scene()?;
+        if self.editor.selection.len() != 1 {
+            return None;
+        }
         let selected = self.editor.selection.primary()?;
         let context = command_api::QueryCtx {
             world,
@@ -48,14 +79,29 @@ impl<G: Game> EditorGame<G> {
         )
     }
 
-    pub(in crate::editor_game) fn edit_selected(
+    pub(in crate::editor_game) fn edit_snapshot(
         &mut self,
         world: &mut ecs::World,
         before: &Value,
         edit: &SceneEdit,
     ) -> bool {
-        if self.inspect_selected(world).as_ref() != Some(before) || edit.preview(before).is_none() {
+        let current = if before.get("entities").is_some() {
+            self.inspect_scene(world)
+        } else {
+            self.inspect_selected(world)
+        };
+        if current.as_ref() != Some(before) || edit.preview(before).is_none() {
             return false;
+        }
+        if let SceneEdit::CreateSprite { name, position } = edit {
+            let request = HostedWrite::Create {
+                archetype: editor::Archetype::Sprite,
+                name: Some(name.clone()),
+                position: Some((position[0], position[1])),
+            };
+            return self
+                .run_hosted_write(&request, world, &|_| String::new())
+                .is_ok();
         }
         let Some(selected) = self.editor.selection.primary() else {
             return false;
@@ -64,6 +110,11 @@ impl<G: Game> EditorGame<G> {
         let transform = |patch| PureWrite::Set {
             entity: EntityRef::Id(selected.value()),
             component: "Transform2D".into(),
+            patch,
+        };
+        let sprite = |patch| PureWrite::Set {
+            entity: EntityRef::Id(selected.value()),
+            component: "Sprite".into(),
             patch,
         };
         let write = match edit {
@@ -77,11 +128,9 @@ impl<G: Game> EditorGame<G> {
             }
             SceneEdit::Scale { scale } => transform(json!({"scale":scale})),
             SceneEdit::Rotate { radians } => transform(json!({"rotation":radians})),
-            SceneEdit::Visibility { visible } => PureWrite::Set {
-                entity,
-                component: "Sprite".into(),
-                patch: json!({"visible":visible}),
-            },
+            SceneEdit::Visibility { visible } => sprite(json!({"visible":visible})),
+            SceneEdit::Tint { color } => sprite(json!({"color":color})),
+            SceneEdit::Depth { depth } => sprite(json!({"depth":depth})),
             SceneEdit::Rename { name } => PureWrite::Rename {
                 entity,
                 name: name.clone(),
@@ -95,18 +144,9 @@ impl<G: Game> EditorGame<G> {
                 self.editor.selection.remove(selected);
                 return true;
             }
-            SceneEdit::CreateSprite { name, position } => {
-                let request = HostedWrite::Create {
-                    archetype: editor::Archetype::Sprite,
-                    name: Some(name.clone()),
-                    position: Some((position[0], position[1])),
-                };
-                return self
-                    .run_hosted_write(&request, world, &|_| String::new())
-                    .is_ok();
-            }
+            SceneEdit::CreateSprite { .. } => return false,
         };
-        // A visibility patch can only retain the selected sprite's existing handle.
+        // A sprite patch can only retain the selected sprite's existing handle.
         let texture = world
             .get::<ecs::sprite_components::Sprite>(selected)
             .map(|sprite| sprite.texture_handle);
@@ -228,6 +268,10 @@ mod tests {
         let before = game.tool_selection(&world).unwrap();
         for edit in [
             SceneEdit::Visibility { visible: false },
+            SceneEdit::Tint {
+                color: [1., 0.25, 0., 0.5],
+            },
+            SceneEdit::Depth { depth: 0.75 },
             SceneEdit::Rotate { radians: 1.5 },
             SceneEdit::Scale { scale: [2., 3.] },
             SceneEdit::Rename {
@@ -362,5 +406,104 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("ambiguous"));
+    }
+
+    #[test]
+    fn last_deletion_allows_one_root_creation_then_undo_and_reopen() {
+        use crate::editor_game::play_session::PausedEdits;
+        use engine_core::{
+            test_support::{test_texture_path, StubResolver},
+            SceneEdit,
+        };
+        let mut game = editor_game();
+        let mut world = ecs::World::new();
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("empty.scene.ron");
+        assert!(game.tool_scene(&world).is_none());
+        let last = spawn_at(&mut world, Vec2::ZERO);
+        game.editor.selection.select(last);
+        game.save_scene_with(&mut world, &test_texture_path, path.clone())
+            .unwrap();
+        let selected = game.tool_selection(&world).unwrap();
+        assert!(game.tool_edit(&mut world, &selected, &SceneEdit::Delete {}));
+        assert!(game.tool_selection(&world).is_none());
+        let empty = game.tool_scene(&world).unwrap();
+        assert_eq!(empty["entity_count"], 0);
+        let create = SceneEdit::CreateSprite {
+            name: "First".into(),
+            position: [12., 34.],
+        };
+        assert!(!game.tool_edit(&mut world, &empty, &SceneEdit::Rename { name: "No".into() }));
+        assert!(game.tool_edit(&mut world, &empty, &create));
+        assert!(!game.tool_edit(&mut world, &empty, &create));
+        assert_eq!(
+            game.tool_selection(&world).unwrap()["entity"]["name"],
+            "First"
+        );
+        assert!(game.command_history.undo(&mut world));
+        assert_eq!(world.entity_count(), 0);
+        game.save_scene_with(&mut world, &test_texture_path, path.clone())
+            .unwrap();
+        let saved = game.tool_scene(&world).unwrap();
+        let mut assets = StubResolver::default();
+        game.load_scene(&mut world, &mut assets, &path).unwrap();
+        assert!(!game.tool_edit(&mut world, &saved, &create));
+        let reopened = game.tool_scene(&world).unwrap();
+        game.start_play_session(&mut world);
+        assert!(game.tool_scene(&world).is_none());
+        game.stop_play_session(&mut world, PausedEdits::Discard);
+        assert!(!game.tool_edit(&mut world, &reopened, &create));
+        let fresh = game.tool_scene(&world).unwrap();
+        assert!(game.tool_edit(&mut world, &fresh, &create));
+        game.save_scene_with(&mut world, &test_texture_path, path.clone())
+            .unwrap();
+        game.load_scene(&mut world, &mut assets, &path).unwrap();
+        let overview = game.tool_scene(&world).unwrap();
+        assert_eq!(overview["entity_count"], 1);
+        let first = &overview["entities"][0];
+        assert_eq!(first["name"], "First");
+        assert_eq!(first["position"], serde_json::json!([12., 34.]));
+        assert!(first["parent"].is_null());
+        assert_eq!(first["sprite"]["visible"], true);
+    }
+
+    #[test]
+    fn overview_is_ordered_bounded_and_never_grants_target_edits() {
+        let mut game = editor_game();
+        let mut world = ecs::World::new();
+        game.editor.set_scene_path(Some("demo.scene.ron".into()));
+        let parent = spawn_at(&mut world, Vec2::ZERO);
+        let child = spawn_at(&mut world, Vec2::ONE);
+        world
+            .add_component(&child, ecs::Parent::new(parent))
+            .unwrap();
+        for _ in 0..64 {
+            spawn_at(&mut world, Vec2::ZERO);
+        }
+        game.editor.selection.select_multiple([parent, child]);
+        assert!(game.tool_selection(&world).is_none());
+        let overview = game.tool_scene(&world).unwrap();
+        assert_eq!(overview["entities"].as_array().unwrap().len(), 64);
+        assert_eq!(overview["truncated"], true);
+        assert_eq!(overview["entities"][1]["parent"], parent.value());
+        game.editor.selection.select(child);
+        let single = game.tool_scene(&world).unwrap();
+        assert!(!game.tool_move(&mut world, &single, [2., 2.]));
+        assert!(!game.tool_edit(
+            &mut world,
+            &single,
+            &engine_core::SceneEdit::Rename {
+                name: "Other".into()
+            }
+        ));
+        game.editor.set_scene_path(Some("other.scene.ron".into()));
+        assert!(!game.tool_edit(
+            &mut world,
+            &single,
+            &engine_core::SceneEdit::CreateSprite {
+                name: "Other".into(),
+                position: [0., 0.]
+            }
+        ));
     }
 }
