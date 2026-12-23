@@ -433,10 +433,10 @@ pub(super) fn partition_for_deferred_reset(
                     }
                 }
                 ReconcileOp::Rebind { player, action, .. }
-                | ReconcileOp::AssignPadAndRebind { player, action, .. } => {
-                    if !tainted_actions.contains(&(*player, *action)) {
-                        tainted_actions.push((*player, *action));
-                    }
+                | ReconcileOp::AssignPadAndRebind { player, action, .. }
+                    if !tainted_actions.contains(&(*player, *action)) =>
+                {
+                    tainted_actions.push((*player, *action));
                 }
                 _ => {}
             }
