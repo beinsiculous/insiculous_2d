@@ -68,7 +68,8 @@ encode lessons already learned here — following them is cheaper than re-learni
   editor) when sprites and physics disagree. A collider's shape is one of six —
   `Box`, `Circle`, `CapsuleY`, `CapsuleX`, `Capsule` (between two points of the
   collider's frame) or `Compound` (several shapes, flattened to leaves) — and
-  `Collider.offset` moves the whole shape. A compound that is empty after
+  `Collider.offset` moves the whole shape. The in-game debug outline rotates both
+  the shape and offset around the body. A compound that is empty after
   flattening has nothing to collide with: the scene loader refuses it with a dedicated error and
   the builder attaches no collider rather than a default box.
 - **Live physics edits now apply (GPP-09):** editing `Transform2D` on a live physics
