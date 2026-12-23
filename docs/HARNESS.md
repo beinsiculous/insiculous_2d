@@ -322,9 +322,14 @@ the preview, check it, then press Ctrl+Enter with a question. Press the same key
 again to remove the attachment. Remove it before choosing the other kind. Closing
 the panel discards unsent attachments. Closing during a send cannot recall it.
 
-- **State** shows UTC time, frame number, entity count and simulation delta.
+- **State** shows UTC time, frame number, entity count, simulation delta and window size in physical pixels.
   The editor adds play mode, scene dirty status, selection count and the primary
-  entity's numeric identity and local position when available. No filenames,
+  entity's numeric identity, local position, scale and rotation in radians.
+  Missing dimensions, non-finite numbers and magnitudes above one billion
+  read as unavailable to bound the size of each decimal field.
+  The two local pins compare final entity counts and peak simulation
+  deltas (B minus A). Clamping limits these timing measurements.
+  Pins stay out of F7. No filenames,
   names, scripts, logs or arbitrary component values are included.
 - **Window** copies one rendered frame without the chat overlay. It includes
   all other visible editor text and game UI. Check it for private content.
@@ -464,6 +469,8 @@ panel, removing any attachment preview first. Page Up and Page Down scroll.
 A third pin replaces the oldest. Compare frame ranges, simulated duration,
 peak simulation delta, entity counts and input totals. The engine clamps
 simulation delta, so the peak can understate a wall-clock stall.
+The change compares two rolling window peaks. When the windows overlap,
+both can contain the same stall. Invalid timing leaves entity counts visible.
 
 Remove any pending or visible attachment preview to use these panel controls.
 

@@ -175,6 +175,11 @@ impl Chat {
         if self.pending {
             return Err("Wait for the current reply.");
         }
+        if item.selection.is_none()
+            && (item.summary.is_empty() || !item.summary.is_ascii() || item.summary.len() > 1024)
+        {
+            return Err("Application preview must fit 1024 ASCII bytes. Nothing added.");
+        }
         if self.attachment.is_some() && self.editing() != item.editing() {
             return Err("Edits require a separate request. Remove other items first.");
         }

@@ -89,17 +89,37 @@ fn stamp(frame: u64) -> String {
     )
 }
 
+fn measured(value: f32) -> String {
+    if value.is_finite() && value.abs() <= 1_000_000_000.0 {
+        let text = format!("{value:.3}");
+        if text == "-0.000" {
+            "0.000".into()
+        } else {
+            text
+        }
+    } else {
+        "unavailable".into()
+    }
+}
+
 fn summary(
     stamp: &str,
     world: &ecs::World,
     delta_seconds: f32,
+    pixels: Option<(u32, u32)>,
     editor: Option<crate::EditorInspection>,
 ) -> String {
     let mut text = format!(
-        "{stamp}\n{} entities  |  {:.2} ms delta",
+        "At capture: {stamp}\n{} entities  |  {} ms simulation delta",
         world.entity_count(),
-        delta_seconds * 1000.0
+        measured(delta_seconds * 1000.0)
     );
+    match pixels {
+        Some((width, height)) if width > 0 && height > 0 => {
+            let _ = write!(text, "\nWindow {width} x {height} physical pixels");
+        }
+        _ => text.push_str("\nWindow size unavailable"),
+    }
     if let Some(editor) = editor {
         let state = if editor.playing {
             "Playing"
@@ -124,9 +144,15 @@ fn summary(
             if let Some(transform) = world.get::<ecs::sprite_components::Transform2D>(entity) {
                 let _ = write!(
                     text,
-                    "\nLocal position ({:.3}, {:.3})",
-                    transform.position.x, transform.position.y
+                    "\nLocal position ({}, {})\nLocal scale ({}, {})  rotation {} radians",
+                    measured(transform.position.x),
+                    measured(transform.position.y),
+                    measured(transform.scale.x),
+                    measured(transform.scale.y),
+                    measured(transform.rotation)
                 );
+            } else {
+                text.push_str("\nLocal transform unavailable");
             }
         }
     }
@@ -222,6 +248,10 @@ impl<G: Game> GameRunner<G> {
                         &timestamp,
                         &self.scene.world,
                         self.game_loop_manager.delta_time(),
+                        self.window_manager.window().map(|window| {
+                            let size = window.inner_size();
+                            (size.width, size.height)
+                        }),
                         self.game.editor_inspection(),
                     );
                     if let Err(error) = panel.chat.add_item(Attachment {
@@ -264,12 +294,17 @@ mod tests {
         let mut world = ecs::World::new();
         let entity = world
             .spawn()
+            .with(ecs::sprite_components::Transform2D {
+                rotation: 0.25,
+                ..Default::default()
+            })
             .with(ecs::sprite_components::Name("/private/path".into()))
             .id();
         let text = summary(
             "test",
             &world,
             0.016,
+            Some((800, 600)),
             Some(crate::EditorInspection {
                 playing: false,
                 paused: false,
@@ -279,6 +314,16 @@ mod tests {
             }),
         );
         assert!(text.contains("Scene modified") && text.contains("1 selected"));
+        assert!(
+            text.contains("800 x 600 physical pixels") && text.contains("rotation 0.250 radians")
+        );
+        assert!(text.contains("Local scale (1.000, 1.000)"));
+        let missing = summary("test", &world, f32::NAN, None, None);
+        assert!(missing.contains("Window size unavailable") && !missing.contains("NaN"));
+        assert_eq!(measured(-0.0), "0.000");
+        assert_eq!(measured(-0.0001), "0.000");
+        assert_eq!(measured(-0.001), "-0.001");
+        assert_eq!(measured(f32::MAX), "unavailable");
         assert!(!text.contains("private"));
         assert!(text.is_ascii() && text.len() <= 1024);
     }

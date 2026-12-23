@@ -105,20 +105,48 @@ impl Bookmarks {
 
     fn describe(&mut self) {
         self.status = CONTROLS.into();
+        let mut baseline = None;
         for (label, frames) in ["A", "B"].iter().zip(&self.pins) {
             let (Some(first), Some(last)) = (frames.front(), frames.back()) else {
                 continue;
             };
-            let seconds: f32 = frames.iter().map(|frame| frame.delta_seconds).sum();
-            let peak = frames
-                .iter()
-                .map(|frame| frame.delta_seconds)
-                .fold(0.0, f32::max);
             let inputs: usize = frames.iter().map(|frame| frame.events.len()).sum();
             let dropped: usize = frames.iter().map(|frame| frame.dropped).sum();
+            let mut seconds = 0.0_f64;
+            let mut peak = 0.0_f64;
+            for frame in frames {
+                let delta = f64::from(frame.delta_seconds);
+                seconds += delta;
+                peak = peak.max(delta * 1000.0);
+            }
+            let peak = seconds.is_finite().then_some(peak);
+            let timing = match peak {
+                Some(value) => format!("{seconds:.2}s   peak {value:.1}ms"),
+                None => "timing unavailable".into(),
+            };
             let _ = write!(self.status,
-                "\n{label}  Frames {}-{}   {seconds:.2}s   peak {:.1}ms\n    Entities {} to {}   {inputs} inputs   {dropped} lost",
-                first.number, last.number, peak * 1000.0, first.entities, last.entities);
+                "\n{label}  Frames {}-{}   {timing}\n    Entities {} to {}   {inputs} inputs   {dropped} lost",
+                first.number, last.number, first.entities, last.entities);
+            if let Some((earlier_peak, earlier_entities, earlier_end)) = baseline {
+                let entities = last.entities as i128 - earlier_entities;
+                let _ = write!(self.status, "\nB - A   final entities {entities:+}");
+                match peak.zip(earlier_peak) {
+                    Some((later, earlier)) => {
+                        let change: f64 = later - earlier;
+                        let _ = write!(
+                            self.status,
+                            "\nWindow peak change {change:+.1} ms (clamped)"
+                        );
+                    }
+                    None => self.status.push_str("\nWindow peak change unavailable"),
+                }
+                if first.number <= earlier_end {
+                    self.status
+                        .push_str("\nWindows overlap. Both can include the same peak.");
+                }
+            } else {
+                baseline = Some((peak, last.entities as i128, last.number));
+            }
         }
     }
 
@@ -203,6 +231,28 @@ mod tests {
     }
 
     #[test]
+    fn pin_comparison_is_signed_and_local() {
+        let mut bookmarks = Bookmarks::default();
+        let input = InputHandler::new();
+        record(&mut bookmarks, &input, 12);
+        bookmarks.pin();
+        assert!(!bookmarks.summary().contains("B - A"));
+        bookmarks.begin(&input, 13, 0.020, SIZE);
+        bookmarks.finish(2, 1.0);
+        bookmarks.pin();
+        assert!(bookmarks.summary().contains("final entities -10"));
+        assert!(bookmarks
+            .summary()
+            .contains("Window peak change +4.0 ms (clamped)"));
+        assert!(bookmarks.summary().contains("Windows overlap"));
+        bookmarks.pins[0][0].delta_seconds = f32::NAN;
+        bookmarks.describe();
+        let text = bookmarks.summary();
+        assert!(text.contains("timing unavailable") && !text.contains("NaN"));
+        assert!(text.contains("Window peak change unavailable"));
+        assert!(text.contains("final entities -10"));
+    }
+    #[test]
     fn wrapping_preserves_two_independent_pins_until_eviction_or_clear() {
         let mut bookmarks = Bookmarks::default();
         let input = InputHandler::new();
@@ -219,6 +269,7 @@ mod tests {
         assert_eq!(bookmarks.pins[1][0].number, 302);
         assert!(bookmarks.summary().contains("Entities 2 to 301"));
         assert!(bookmarks.summary().contains("Entities 302 to 601"));
+        assert!(!bookmarks.summary().contains("Windows overlap"));
         record(&mut bookmarks, &input, 602);
         bookmarks.pin();
         assert_eq!(bookmarks.pins.len(), 2);

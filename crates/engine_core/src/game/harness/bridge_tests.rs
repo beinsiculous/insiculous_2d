@@ -397,3 +397,25 @@ fn edit_targets_keep_request_order_and_need_independent_review() {
     chat.remove_item();
     assert!(!chat.approved());
 }
+
+#[test]
+fn application_summary_is_checked_before_it_can_replace_anything() {
+    let mut chat = Chat::default();
+    for summary in [String::new(), "x".repeat(1025), "π".to_owned()] {
+        assert!(chat
+            .add_item(Attachment {
+                summary,
+                png_hex: None,
+                selection: None
+            })
+            .is_err());
+        assert!(chat.attachment.is_none());
+    }
+    assert!(chat
+        .add_item(Attachment {
+            summary: "x".repeat(1024),
+            png_hex: None,
+            selection: None
+        })
+        .is_ok());
+}
