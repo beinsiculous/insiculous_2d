@@ -314,8 +314,9 @@ impl PlatformerGame {
     }
 
     fn handle_debug_actions(&mut self, ctx: &mut GameContext) {
-        if ctx.players.just_activated(PlayerId::P1, GameAction::Action1, ctx.input)
-            || ctx.players.just_activated(PlayerId::P2, GameAction::Action1, ctx.input)
+        let players = ctx.players.solo();
+        if players.just_activated(PlayerId::P1, GameAction::Action1, ctx.input)
+            || players.just_activated(PlayerId::P2, GameAction::Action1, ctx.input)
         {
             if let Some(player) = self.player_entity() {
                 ctx.emitters.play(player, ctx.world);

@@ -28,12 +28,15 @@
 
 mod bindings;
 mod edit_log;
+mod swap_marks;
 
 pub use bindings::{
     PlayerBindings, SlotOrigin, LEGACY_AXIS_ALL, LEGACY_AXIS_DOWN, LEGACY_AXIS_LEFT,
     LEGACY_AXIS_RIGHT, LEGACY_AXIS_UP,
 };
 pub use edit_log::{DirectBindingEdit, InputEditOp};
+pub(crate) use swap_marks::mark_cross_player_swap;
+pub use swap_marks::SwappedIn;
 use edit_log::{collect_pending_direct_ops, direct_edit_to_op, is_redundant_in_log, next_slot_token};
 
 use crate::gamepad::{AxisDirection, GamepadAxis, GamepadButton};

@@ -14,7 +14,7 @@ pub(crate) use types::collision_adjusted_template;
 use pad::{assign_pad_swap_validated, resolve_legacy_conflicts, validate_swapped_source_conflicts};
 
 use crate::input_mapping::GameAction;
-use crate::player::{InputEditOp, InputSettings, PlayerBindings, PlayerId, PlayerSource};
+use crate::player::{mark_cross_player_swap, InputEditOp, InputSettings, PlayerBindings, PlayerId, PlayerSource};
 
 impl InputSettings {
     /// Enforce single-owner gamepad assignment transactionally:
@@ -453,6 +453,8 @@ fn rebind_in_vec(
         }
     }
 
+    let before_swap = players.to_vec();
+
     // Remove every conflicting source and attempt to place `replaced_same_class`
     // on the first conflicting action if it is valid and non-reserved.
     let mut swapped_with: Option<(PlayerId, GameAction)> = None;
@@ -513,7 +515,10 @@ fn rebind_in_vec(
             }
         })
         .collect();
+    // Confirming a control that a swap left here makes it the player's own.
+    let newly_chosen = players[target_index].clear_swapped_in(action, new_source);
     let target_changed = !already_bound
+        || newly_chosen
         || !to_remove.is_empty()
         || (matches!(new_source, PlayerSource::PadAxis(..))
             && players[target_index].has_legacy_axis(action));
@@ -542,6 +547,11 @@ fn rebind_in_vec(
         (swapped_with, swapped_out_source)
     {
         validate_swapped_source_conflicts(players, swap_player, swap_action, swapped_source)?;
+        let taken = conflicts
+            .iter()
+            .find(|&&(index, taken_action, _)| index == swap_player.index() && taken_action == swap_action)
+            .map_or(new_source, |&(_, _, source)| source);
+        mark_cross_player_swap(&before_swap, players, (player, action), (swap_player, swap_action), taken, swapped_source);
     }
 
     let swapped_in = swapped_with

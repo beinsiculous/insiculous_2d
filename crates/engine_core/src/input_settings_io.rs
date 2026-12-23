@@ -16,7 +16,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use input::{
-    GameAction, InputSettings, PlayerBindings, PlayerId, PlayerSource, LEGACY_AXIS_ALL,
+    GameAction, InputSettings, PlayerBindings, PlayerId, PlayerSource, SwappedIn, LEGACY_AXIS_ALL,
 };
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +62,18 @@ struct PlayerEntry {
     /// evaluation across v2 saves without injecting digital stick bindings.
     #[serde(default, skip_serializing_if = "is_zero")]
     legacy_implicit_axes: u8,
+    /// Bindings that arrived by a swap with another player, which one-player modes leave out.
+    /// A mark that cannot be read is dropped: it must not cost the player their bindings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "readable_marks")]
+    swapped_in: Vec<SwappedIn>,
+}
+
+fn readable_marks<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<SwappedIn>, D::Error> {
+    let marks = match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Array(marks) => marks,
+        _ => Vec::new(),
+    };
+    Ok(marks.into_iter().filter_map(|mark| serde_json::from_value(mark).ok()).collect())
 }
 
 fn is_zero(value: &u8) -> bool {
@@ -94,6 +106,7 @@ impl From<&InputSettings> for SettingsFile {
                     pad: player.pad(),
                     bindings,
                     legacy_implicit_axes: player.legacy_implicit_axes(),
+                    swapped_in: player.swapped_in().to_vec(),
                 }
             })
             .collect();
@@ -124,6 +137,7 @@ impl From<SettingsFile> for InputSettings {
                     entry.legacy_implicit_axes & LEGACY_AXIS_ALL
                 };
                 bindings.init_legacy_implicit_axes(mask);
+                bindings.init_swapped_in(entry.swapped_in);
                 bindings
             })
             .collect();
@@ -478,5 +492,7 @@ mod recovery_tests;
 mod reorder_tests;
 #[cfg(test)]
 mod sharing_tests;
+#[cfg(test)]
+mod swap_mark_tests;
 #[cfg(test)]
 mod tests;

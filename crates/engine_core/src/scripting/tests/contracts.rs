@@ -106,6 +106,7 @@ fn test_blackboard_read_unset_key_returns_default() {
         entities: BTreeMap::new(),
         collisions: Vec::new(),
         player_axes: Vec::new(),
+        solo_axes: Vec2::ZERO,
         player_actions_active: Vec::new(),
         player_actions_just_activated: Vec::new(),
         clip_snapshots: BTreeMap::new(),

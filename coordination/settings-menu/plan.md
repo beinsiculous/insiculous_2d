@@ -83,6 +83,7 @@ Pure helpers in `crates/input` (zero UI dependency):
    - `PhysicalControl` maps `(PadButton(LeftTrigger), PadAxis(LeftTrigger, Positive))` → `LeftTrigger` and `(PadButton(RightTrigger), PadAxis(RightTrigger, Positive))` → `RightTrigger`, while keeping distinct classes (`Keyboard`, `Mouse`, `PadButton`, `PadAxis`) for replacement.
    - `rebind_with_swap` AND capture's combined `assign_pad_and_rebind` both run on a **cloned `players` vector**, inspect **all** conflicting owners matching the `PhysicalControl` (handling legacy duplicate bindings cleanly), validate every swap destination against reserved keys (`Escape`, `Start`) and `WouldStrand`, and commit atomically — any rejection mutates zero pad assignments and zero bindings!
    - `GameAction::Menu` is non-rebindable (`Err(RebindError::ReservedAction)`).
+   - **A swap across players is remembered** (Jesse, 2026-12-23, #314): the control that lands on the other player acts in a two-player match and not in a one-player mode, which reads `InputSettings::solo()`.
    - `assign_pad_swap` enforces single-owner gamepad assignment across all local players.
    - `ensure_local_players` seeds materialized slots from default templates without marking dirty and tracks `persisted_player_count`.
    - `reset_all_to_defaults` atomically replaces all `0..player_count()` slots; `reset_player_to_defaults` validates the entire reset on a cloned `players` vector and rolls back cleanly on `WouldStrand` (`Err(ResetConflict { blocked_by })`).

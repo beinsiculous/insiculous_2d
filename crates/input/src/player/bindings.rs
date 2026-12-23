@@ -4,7 +4,7 @@ use crate::input_handler::InputHandler;
 use crate::input_mapping::{source_was_pressed, GameAction, InputMapping, InputSource};
 
 use super::edit_log::{next_direct_edit_seq, next_slot_token, DirectBindingEdit, InputEditOp};
-use super::{PlayerId, PlayerSource};
+use super::{PlayerId, PlayerSource, SwappedIn};
 
 /// Bitmask flags for movement directions using legacy v1 implicit left-stick
 /// analog evaluation (`move_x`/`move_y` reads raw left-stick directly for that
@@ -37,7 +37,9 @@ pub struct PlayerBindings {
     /// `None` makes every `PadButton`/`PadAxis` binding inert.
     pub(super) pad: Option<u32>,
     /// Action → bound sources
-    mapping: InputMapping<GameAction, PlayerSource>,
+    pub(super) mapping: InputMapping<GameAction, PlayerSource>,
+    /// Which bindings arrived by a swap with another player.
+    pub(super) swapped_in: Vec<SwappedIn>,
     /// True when a mutation actually changed state since the last
     /// [`super::InputSettings::take_dirty`] — drives the engine's save-on-change.
     pub(super) dirty: bool,
@@ -277,9 +279,11 @@ impl PlayerBindings {
         }
     }
 
-    /// Bind a source to an action. Binding the same pair twice is a no-op.
+    /// Bind a source to an action. Binding the same pair twice is a no-op,
+    /// except that a control a swap left here becomes the player's own.
     pub fn bind(&mut self, action: GameAction, source: PlayerSource) {
-        if self.mapping.bind(action, source) {
+        let newly_chosen = self.clear_swapped_in(action, source);
+        if self.mapping.bind(action, source) || newly_chosen {
             if matches!(source, PlayerSource::PadAxis(..)) {
                 self.legacy_implicit_axes &= !legacy_axis_bit(action);
             }
@@ -330,6 +334,7 @@ impl PlayerBindings {
     /// Remove one source from an action's bindings
     pub fn unbind(&mut self, action: GameAction, source: &PlayerSource) {
         if self.mapping.unbind(action, source) {
+            self.clear_swapped_in(action, *source);
             if matches!(source, PlayerSource::PadAxis(..)) {
                 self.legacy_implicit_axes &= !legacy_axis_bit(action);
             }
