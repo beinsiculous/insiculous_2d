@@ -236,6 +236,33 @@ fn an_exit_prompt_holds_the_game_until_cancel_has_returned_to_play() {
 }
 
 #[test]
+fn a_games_own_exit_request_waits_for_the_editors_unsaved_documents() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut harness = game_with_close_policy(folder.path());
+    dirty_scene(&mut harness);
+    harness.context(|game, context| press_play(game, context.world));
+    harness.game_mut().inner.requests_exit_in_update = true;
+
+    harness.steps(1, 1.0 / 60.0);
+    assert!(!harness.exit_requested());
+    assert_eq!(harness.game().scene_confirm.pending_action, Some(PendingSceneAction::Exit(Document::Scene)));
+    choose(&mut harness, ConfirmChoice::Alt);
+    assert!(harness.exit_requested());
+    assert_eq!(harness.game().inner.window_close_requests, 0, "the game already agreed to exit");
+}
+
+#[test]
+fn a_games_own_exit_request_is_immediate_when_nothing_is_unsaved() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut harness = game_with_close_policy(folder.path());
+    harness.context(|game, context| press_play(game, context.world));
+    harness.game_mut().inner.requests_exit_in_update = true;
+
+    harness.steps(1, 1.0 / 60.0);
+    assert!(harness.exit_requested());
+}
+
+#[test]
 fn the_games_close_veto_applies_after_the_editors_documents_are_settled() {
     let folder = tempfile::tempdir().unwrap();
     let mut harness = game_with_close_policy(folder.path());

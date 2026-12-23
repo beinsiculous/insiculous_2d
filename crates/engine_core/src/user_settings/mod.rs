@@ -25,6 +25,24 @@ pub(crate) use types::LoadedSettingsInit;
 
 use types::{sanitize_bloom_intensity, sanitize_volume};
 
+/// Resolve which locale should be active for `preferred_locale` and
+/// `config_locale` given the locales loaded in `strings`.
+pub(crate) fn resolve_locale_id(
+    preferred_locale: Option<&str>,
+    config_locale: &str,
+    strings: &crate::localization::Strings,
+) -> String {
+    preferred_locale
+        .filter(|preferred| {
+            strings
+                .available_locales()
+                .iter()
+                .any(|(locale_id, _)| *locale_id == *preferred)
+        })
+        .unwrap_or(config_locale)
+        .to_string()
+}
+
 /// Engine-owned manager holding studio settings, optional per-game overrides,
 /// and unified persistence status for studio, game, and input slots.
 #[derive(Debug, Clone)]
@@ -32,6 +50,7 @@ pub struct SettingsManager {
     pub(crate) studio: StudioSettings,
     pub(crate) game_override: GameSettingsOverride,
     config_default_vsync: bool,
+    config_default_locale: String,
     allow_window_settings: bool,
     allow_bloom: bool,
     apply_dirty: ApplyDirty,
@@ -64,6 +83,7 @@ impl SettingsManager {
             studio: StudioSettings::default(),
             game_override: GameSettingsOverride::default(),
             config_default_vsync,
+            config_default_locale: crate::localization::FALLBACK_LOCALE.to_string(),
             allow_window_settings,
             allow_bloom,
             apply_dirty: ApplyDirty::default(),
@@ -85,6 +105,7 @@ impl SettingsManager {
             studio: loaded.studio,
             game_override: loaded.game_override,
             config_default_vsync: loaded.config_default_vsync,
+            config_default_locale: loaded.config_default_locale,
             allow_window_settings: loaded.allow_window_settings,
             allow_bloom: loaded.allow_bloom,
             apply_dirty: ApplyDirty::default(),
@@ -134,6 +155,16 @@ impl SettingsManager {
     #[must_use]
     pub fn has_input_slot(&self) -> bool {
         self.input_slot.configured
+    }
+
+    /// Default locale configured by the game's [`GameConfig::locale`](crate::GameConfig::locale).
+    #[must_use]
+    pub fn config_default_locale(&self) -> &str {
+        &self.config_default_locale
+    }
+
+    pub(crate) fn clear_locale_apply_dirty(&mut self) {
+        self.apply_dirty.locale = false;
     }
 
     /// Whether native window settings (`Fullscreen`, `VSync`) are allowed by the host.

@@ -7,7 +7,7 @@ use glam::Vec2;
 
 use ecs::behavior::{Behavior, BehaviorPhase, BehaviorState, PatrolTarget};
 use ecs::{EntityId, World};
-use input::{GameAction, InputHandler};
+use input::{GameAction, InputHandler, InputSettings, PlayerId};
 use physics::PhysicsSystem;
 
 use super::{BehaviorCommands, BehaviorRunner, EntityCollected};
@@ -16,6 +16,7 @@ use super::{BehaviorCommands, BehaviorRunner, EntityCollected};
 /// per `BehaviorRunner::update` and shared by every entity in that frame.
 pub(super) struct HandlerFrame<'a> {
     pub input: &'a InputHandler,
+    pub players: Option<&'a InputSettings>,
     pub delta_time: f32,
     pub physics: Option<&'a PhysicsSystem>,
 }
@@ -37,7 +38,7 @@ impl BehaviorRunner {
             return;
         };
         let (move_speed, jump_impulse, jump_cooldown) = (*move_speed, *jump_impulse, *jump_cooldown);
-        let HandlerFrame { input, delta_time, physics } = *frame;
+        let HandlerFrame { input, players, delta_time, physics } = *frame;
 
         // Update cooldown timer
         if state.timer > 0.0 {
@@ -45,9 +46,14 @@ impl BehaviorRunner {
         }
 
         // Calculate horizontal velocity only - let physics handle Y (gravity + jumps)
-        let mut velocity_x = 0.0;
-        if self.actions.is_active(GameAction::MoveLeft, input) { velocity_x = -move_speed; }
-        if self.actions.is_active(GameAction::MoveRight, input) { velocity_x = move_speed; }
+        let velocity_x = if let Some(player_settings) = players {
+            player_settings.move_x(PlayerId::P1, input) * move_speed
+        } else {
+            let mut vx = 0.0;
+            if self.actions.is_active(GameAction::MoveLeft, input) { vx = -move_speed; }
+            if self.actions.is_active(GameAction::MoveRight, input) { vx = move_speed; }
+            vx
+        };
 
         // For platformers, only set X velocity - preserve Y for physics
         if let Some(physics) = physics {
@@ -63,7 +69,12 @@ impl BehaviorRunner {
         // Jump - collect impulse to apply AFTER velocity commands.
         // Action1 (Space / pad-0 A / mouse left in the default preset) so
         // rebinds and gamepad jump work — never a raw key read.
-        if self.actions.just_activated(GameAction::Action1, input) && state.timer <= 0.0 {
+        let jump_pressed = if let Some(player_settings) = players {
+            player_settings.just_activated(PlayerId::P1, GameAction::Action1, input)
+        } else {
+            self.actions.just_activated(GameAction::Action1, input)
+        };
+        if jump_pressed && state.timer <= 0.0 {
             commands.impulses.push((entity, Vec2::new(0.0, jump_impulse)));
             state.timer = jump_cooldown;
         }
@@ -76,21 +87,35 @@ impl BehaviorRunner {
     pub(super) fn update_player_top_down(
         &self,
         entity: EntityId,
-        input: &InputHandler,
+        frame: &HandlerFrame,
         move_speed: f32,
         tag: &str,
         commands: &mut BehaviorCommands,
     ) {
-        // Calculate movement velocity from input
-        let mut vel = Vec2::ZERO;
-        if self.actions.is_active(GameAction::MoveUp, input) { vel.y += move_speed; }
-        if self.actions.is_active(GameAction::MoveDown, input) { vel.y -= move_speed; }
-        if self.actions.is_active(GameAction::MoveLeft, input) { vel.x -= move_speed; }
-        if self.actions.is_active(GameAction::MoveRight, input) { vel.x += move_speed; }
-
-        // Normalize diagonal movement
-        if vel.length_squared() > 0.0 {
-            vel = vel.normalize() * move_speed;
+        let mut vel = if let Some(player_settings) = frame.players {
+            let axis = Vec2::new(
+                player_settings.move_x(PlayerId::P1, frame.input),
+                player_settings.move_y(PlayerId::P1, frame.input),
+            );
+            if axis.length_squared() > 1.0 {
+                axis.normalize() * move_speed
+            } else {
+                axis * move_speed
+            }
+        } else {
+            let mut raw = Vec2::ZERO;
+            if self.actions.is_active(GameAction::MoveUp, frame.input) { raw.y += move_speed; }
+            if self.actions.is_active(GameAction::MoveDown, frame.input) { raw.y -= move_speed; }
+            if self.actions.is_active(GameAction::MoveLeft, frame.input) { raw.x -= move_speed; }
+            if self.actions.is_active(GameAction::MoveRight, frame.input) { raw.x += move_speed; }
+            if raw.length_squared() > 0.0 {
+                raw.normalize() * move_speed
+            } else {
+                raw
+            }
+        };
+        if !vel.is_finite() {
+            vel = Vec2::ZERO;
         }
 
         commands.velocities.push((entity, vel));

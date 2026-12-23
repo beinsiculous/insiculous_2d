@@ -488,6 +488,7 @@ pub(crate) struct LoadedSettingsInit {
     pub studio: StudioSettings,
     pub game_override: GameSettingsOverride,
     pub config_default_vsync: bool,
+    pub config_default_locale: String,
     pub allow_window_settings: bool,
     pub allow_bloom: bool,
     pub has_studio_slot: bool,

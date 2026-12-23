@@ -221,6 +221,12 @@ impl GameContext<'_> {
         self.requests.exit = true;
     }
 
+    /// Withdraw a pending exit request and answer whether there was one. A host wrapping a
+    /// game takes the game's request back until its own unsaved documents are settled.
+    pub fn take_exit_request(&mut self) -> bool {
+        std::mem::take(&mut self.requests.exit)
+    }
+
     /// Retitle the OS window after this frame. One window-system round-trip, only when called.
     pub fn set_window_title(&mut self, title: impl Into<String>) {
         self.requests.window_title = Some(title.into());

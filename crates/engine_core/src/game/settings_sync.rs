@@ -34,17 +34,11 @@ pub(super) fn apply_startup_locale(
     config_locale: &str,
     strings: &mut Strings,
 ) {
-    let chosen = effective
-        .preferred_locale
-        .as_deref()
-        .filter(|preferred| {
-            strings
-                .available_locales()
-                .iter()
-                .any(|(locale_id, _)| *locale_id == *preferred)
-        })
-        .unwrap_or(config_locale)
-        .to_string();
+    let chosen = crate::user_settings::resolve_locale_id(
+        effective.preferred_locale.as_deref(),
+        config_locale,
+        strings,
+    );
     strings.set_locale(chosen);
 }
 

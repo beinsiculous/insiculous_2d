@@ -31,10 +31,13 @@
 
 use glam::Vec2;
 use input::{GameAction, InputHandler, InputSettings};
-use ui::UIContext;
+use ui::{Color, Rect, UIContext, UiLayer};
+use winit::keyboard::KeyCode;
 
+use crate::contexts::GameContext;
 use crate::menu_input::MenuInput;
 use crate::menu_panel::{MenuPanel, MenuStyle};
+use crate::settings_menu::{SettingsDescriptor, SettingsMenu};
 
 /// Width of the pause window — `update` (hit-testing) and `draw_labeled`
 /// (rendering) must agree on the same panel geometry.
@@ -89,17 +92,73 @@ impl Default for PauseMenuLabels<'_> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PauseItem {
+    Resume,
+    Settings,
+    Restart,
+    QuitToTitle,
+    ExitGame,
+}
+
 /// Pause state + menu. Embed one per game and drive it from the game's
 /// pausable states (see the module docs for the frame pattern).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct PauseMenu {
     active: bool,
     selection: u8,
+    items: Vec<PauseItem>,
+    settings: Option<SettingsMenu>,
+    locale_changed: bool,
+}
+
+impl Default for PauseMenu {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl PauseMenu {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            active: false,
+            selection: 0,
+            items: vec![
+                PauseItem::Resume,
+                PauseItem::Restart,
+                PauseItem::QuitToTitle,
+                PauseItem::ExitGame,
+            ],
+            settings: None,
+            locale_changed: false,
+        }
+    }
+
+    /// Create a pause menu with an embedded shared [`SettingsMenu`] entry.
+    #[must_use]
+    pub fn with_settings(descriptor: SettingsDescriptor) -> Self {
+        Self {
+            active: false,
+            selection: 0,
+            items: vec![
+                PauseItem::Resume,
+                PauseItem::Settings,
+                PauseItem::Restart,
+                PauseItem::QuitToTitle,
+                PauseItem::ExitGame,
+            ],
+            settings: Some(SettingsMenu::new(descriptor)),
+            locale_changed: false,
+        }
+    }
+
+    /// Drop the Restart and Quit to Title rows from a settings-enabled menu, for a game with
+    /// no match to restart and no title screen to return to. [`update`](Self::update) and
+    /// [`draw`](Self::draw) keep their fixed four rows.
+    #[must_use]
+    pub fn without_match_rows(mut self) -> Self {
+        self.items.retain(|item| !matches!(item, PauseItem::Restart | PauseItem::QuitToTitle));
+        self
     }
 
     /// Whether the game is currently paused.
@@ -107,10 +166,107 @@ impl PauseMenu {
         self.active
     }
 
+    /// Whether the embedded Settings Menu overlay is currently open.
+    #[must_use]
+    pub fn settings_open(&self) -> bool {
+        self.settings.as_ref().is_some_and(SettingsMenu::is_open)
+    }
+
+    /// Consume and return whether the player switched language inside the
+    /// embedded Settings Menu since the last check.
+    pub fn take_locale_changed(&mut self) -> bool {
+        std::mem::take(&mut self.locale_changed)
+    }
+
     /// `0.0` while paused, `1.0` otherwise — assign to `ctx.time_scale`
     /// every frame so engine-side particles freeze with the game.
     pub fn time_scale(&self) -> f32 {
         if self.active { 0.0 } else { 1.0 }
+    }
+
+    /// Advance the settings-enabled pause menu using full [`GameContext`]
+    /// services: immutable emergency `Escape` / local `Start` pause entry,
+    /// local-only ownership on both open and close (Party Room safe), modal
+    /// input capture, UI-point hit-testing inside `ctx.game_ui_bounds()`, and
+    /// embedded [`SettingsMenu`].
+    pub fn update_with_settings(&mut self, ctx: &mut GameContext) -> PauseAction {
+        let local_menu_pressed = local_menu_just_pressed(ctx.players, ctx.input);
+
+        if !self.active {
+            if local_menu_pressed {
+                self.active = true;
+                self.selection = 0;
+                ctx.request_modal_input_capture();
+            }
+            return PauseAction::Idle;
+        }
+
+        ctx.request_modal_input_capture();
+        if let Some(settings) = self.settings.as_mut() {
+            if settings.is_open() {
+                let outcome = settings.update(ctx);
+                self.locale_changed |= outcome.locale_changed;
+                return PauseAction::Idle;
+            }
+        }
+
+        let nav = MenuInput::read_local(ctx.input);
+        if local_menu_pressed || nav.back {
+            self.active = false;
+            return PauseAction::Resumed;
+        }
+
+        self.selection = nav.navigate(self.selection, self.items.len() as u8);
+        let bounds = ctx.game_ui_bounds();
+        let panel = Self::panel_in("", bounds, self.items.len());
+        let mouse_pos = ctx.ui.mouse_pos();
+        let pointer_allowed = !ctx.ui.is_blocked_above(UiLayer::Modal, mouse_pos);
+        let moved = ctx.input.mouse_movement_delta() != (0.0, 0.0);
+        if pointer_allowed && moved {
+            if let Some(hovered) = panel.row_at(mouse_pos) {
+                self.selection = hovered;
+            }
+        }
+        let clicked = if pointer_allowed && ctx.ui.mouse_just_pressed() {
+            panel.row_at(mouse_pos)
+        } else {
+            None
+        };
+
+        if nav.confirm || clicked.is_some() {
+            if let Some(clicked_row) = clicked {
+                self.selection = clicked_row;
+            }
+            let chosen = self
+                .items
+                .get(self.selection as usize)
+                .copied()
+                .unwrap_or(PauseItem::Resume);
+            return match chosen {
+                PauseItem::Settings => {
+                    if let Some(settings) = self.settings.as_mut() {
+                        settings.open();
+                    }
+                    PauseAction::Idle
+                }
+                PauseItem::Resume => {
+                    self.active = false;
+                    PauseAction::Resumed
+                }
+                PauseItem::Restart => {
+                    self.active = false;
+                    PauseAction::Restart
+                }
+                PauseItem::QuitToTitle => {
+                    self.active = false;
+                    PauseAction::QuitToTitle
+                }
+                // Still paused: a host may park the exit behind a prompt, and cancelling that
+                // prompt must return to this menu, not to live gameplay.
+                PauseItem::ExitGame => PauseAction::ExitGame,
+            };
+        }
+        PauseAction::Idle
     }
 
     /// Advance the pause state machine one frame.
@@ -174,6 +330,62 @@ impl PauseMenu {
         MenuPanel::new(title, window_size / 2.0, PANEL_WIDTH, ITEMS.len())
     }
 
+    /// Pause window layout centered inside `bounds` (UI points), clamped for
+    /// compact viewports and shared by `update_with_settings` and
+    /// `draw_labeled_with_settings`.
+    fn panel_in(title: &str, bounds: Rect, row_count: usize) -> MenuPanel {
+        let width = PANEL_WIDTH.min((bounds.width - 16.0).max(160.0));
+        let center = Vec2::new(bounds.x + bounds.width * 0.5, bounds.y + bounds.height * 0.5);
+        MenuPanel::new(title, center, width, row_count)
+    }
+
+    /// Draw the settings-enabled pause menu (or its embedded [`SettingsMenu`])
+    /// inside `ctx.game_ui_bounds()` on [`UiLayer::Modal`].
+    pub fn draw_with_settings(&self, ctx: &mut GameContext, style: &MenuStyle) {
+        self.draw_labeled_with_settings(ctx, style, &PauseMenuLabels::default());
+    }
+
+    /// [`draw_with_settings`](Self::draw_with_settings) with caller-supplied
+    /// localized labels; the Settings row resolves via `pause.settings`.
+    pub fn draw_labeled_with_settings(
+        &self,
+        ctx: &mut GameContext,
+        style: &MenuStyle,
+        labels: &PauseMenuLabels<'_>,
+    ) {
+        if !self.active {
+            return;
+        }
+        if let Some(settings) = self.settings.as_ref() {
+            if settings.is_open() {
+                settings.draw_in_context(ctx, style);
+                return;
+            }
+        }
+        let bounds = ctx.game_ui_bounds();
+        let panel = Self::panel_in(labels.title, bounds, self.items.len());
+        let screen_points = ctx.ui.window_size();
+        let screen = Rect::new(0.0, 0.0, screen_points.x.max(1.0), screen_points.y.max(1.0));
+        let settings_label = ctx.strings.tr_or("pause.settings", "Settings").to_string();
+
+        ctx.ui.begin_overlay_in(UiLayer::Modal, screen);
+        let scrim = Color::new(0.0, 0.0, 0.0, 0.55);
+        ctx.ui.panel_styled(screen, scrim, scrim, 0.0);
+        let mut y = panel.begin(ctx.ui, style);
+        for (index, &item) in self.items.iter().enumerate() {
+            let text = match item {
+                PauseItem::Resume => labels.items[0],
+                PauseItem::Settings => &settings_label,
+                PauseItem::Restart => labels.items[1],
+                PauseItem::QuitToTitle => labels.items[2],
+                PauseItem::ExitGame => labels.items[3],
+            };
+            y = panel.item(ctx.ui, y, text, index as u8 == self.selection, style);
+        }
+        panel.hint(ctx.ui, labels.hint, style);
+        ctx.ui.end_overlay();
+    }
+
     /// Draw the standard pause overlay (input-blocking, dimmed backdrop,
     /// menu-panel chrome). Call from the game's UI pass while
     /// [`is_active`](Self::is_active); the frozen world stays visible
@@ -201,218 +413,40 @@ impl PauseMenu {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::chaos_mode::ChaosMode;
-    use crate::chaos_theme::ChaosTheme;
-    use crate::test_support::frame;
-    use input::{GamepadButton, InputEvent};
-    use winit::event::MouseButton;
-    use winit::keyboard::KeyCode;
-
-    /// Window size shared by every test — the menu window centers in it.
-    const WIN: Vec2 = Vec2::new(800.0, 600.0);
-
-    fn setup() -> (PauseMenu, InputSettings, InputHandler) {
-        (PauseMenu::new(), InputSettings::default_two_player(), InputHandler::new())
+/// Local-only pause toggle check: emergency `Escape`, any local gamepad
+/// `Start`, or any local keyboard/mouse/assigned-pad binding on
+/// `GameAction::Menu`. Strictly excludes Party Room remote controllers so a
+/// remote guest cannot pause a match they cannot unpause.
+fn local_menu_just_pressed(players: &InputSettings, input: &InputHandler) -> bool {
+    if input.is_key_just_pressed(KeyCode::Escape) || MenuInput::read_local_start_pressed(input) {
+        return true;
     }
-
-    /// Pause with Escape and release it, so the menu is open and browsing.
-    fn open_paused(pause: &mut PauseMenu, settings: &InputSettings, input: &mut InputHandler) {
-        frame(input, &[InputEvent::KeyPressed(KeyCode::Escape)]);
-        pause.update(settings, input, WIN);
-        frame(input, &[InputEvent::KeyReleased(KeyCode::Escape)]);
-        pause.update(settings, input, WIN);
-        assert!(pause.is_active(), "setup: the menu is open");
-    }
-
-    #[test]
-    fn menu_edge_pauses_and_the_same_button_resumes_from_keyboard_or_any_pad() {
-        // Escape (GameAction::Menu) is an EDGE: a held key never flaps the
-        // state, and the button that paused is the one that resumes.
-        let (mut pause, settings, mut input) = setup();
-        frame(&mut input, &[InputEvent::KeyPressed(KeyCode::Escape)]);
-        assert_eq!(pause.update(&settings, &input, WIN), PauseAction::Idle);
-        assert!(pause.is_active());
-
-        frame(&mut input, &[]);
-        assert_eq!(pause.update(&settings, &input, WIN), PauseAction::Idle);
-        assert!(pause.is_active(), "a held Escape is not a second edge");
-
-        frame(&mut input, &[InputEvent::KeyReleased(KeyCode::Escape)]);
-        pause.update(&settings, &input, WIN);
-        frame(&mut input, &[InputEvent::KeyPressed(KeyCode::Escape)]);
-        assert_eq!(pause.update(&settings, &input, WIN), PauseAction::Resumed);
-        assert!(!pause.is_active());
-
-        // Player 2's pad Start pauses, player 1's pad Start resumes: pause
-        // belongs to every player.
-        frame(&mut input, &[InputEvent::KeyReleased(KeyCode::Escape)]);
-        pause.update(&settings, &input, WIN);
-        frame(&mut input, &[InputEvent::GamepadButtonPressed(1, GamepadButton::Start)]);
-        assert_eq!(pause.update(&settings, &input, WIN), PauseAction::Idle);
-        assert!(pause.is_active());
-        frame(&mut input, &[InputEvent::GamepadButtonReleased(1, GamepadButton::Start)]);
-        pause.update(&settings, &input, WIN);
-        frame(&mut input, &[InputEvent::GamepadButtonPressed(0, GamepadButton::Start)]);
-        assert_eq!(pause.update(&settings, &input, WIN), PauseAction::Resumed);
-
-        // The pad's back button (B) resumes too, whatever is highlighted.
-        frame(&mut input, &[
-            InputEvent::GamepadButtonReleased(0, GamepadButton::Start),
-            InputEvent::KeyPressed(KeyCode::Escape),
-        ]);
-        pause.update(&settings, &input, WIN);
-        frame(&mut input, &[
-            InputEvent::KeyReleased(KeyCode::Escape),
-            InputEvent::GamepadButtonPressed(0, GamepadButton::B),
-        ]);
-        assert_eq!(pause.update(&settings, &input, WIN), PauseAction::Resumed);
-    }
-
-    #[test]
-    fn confirm_executes_the_highlighted_row_wraps_and_reopens_at_resume() {
-        for (downs, expected) in [
-            (0, PauseAction::Resumed),
-            (1, PauseAction::Restart),
-            (2, PauseAction::QuitToTitle),
-            (3, PauseAction::ExitGame),
-        ] {
-            let (mut pause, settings, mut input) = setup();
-            open_paused(&mut pause, &settings, &mut input);
-
-            for _ in 0..downs {
-                frame(&mut input, &[InputEvent::KeyPressed(KeyCode::KeyS)]);
-                assert_eq!(pause.update(&settings, &input, WIN), PauseAction::Idle);
-                frame(&mut input, &[InputEvent::KeyReleased(KeyCode::KeyS)]);
-                pause.update(&settings, &input, WIN);
-            }
-
-            frame(&mut input, &[InputEvent::KeyPressed(KeyCode::Space)]);
-            assert_eq!(pause.update(&settings, &input, WIN), expected, "{downs} downs");
-            assert!(!pause.is_active(), "every confirm unpauses");
-        }
-
-        // Up from the top wraps to the last row (Exit Game) ...
-        let (mut pause, settings, mut input) = setup();
-        open_paused(&mut pause, &settings, &mut input);
-        frame(&mut input, &[InputEvent::KeyPressed(KeyCode::KeyW)]);
-        pause.update(&settings, &input, WIN);
-        frame(&mut input, &[
-            InputEvent::KeyReleased(KeyCode::KeyW),
-            InputEvent::KeyPressed(KeyCode::Space),
-        ]);
-        assert_eq!(pause.update(&settings, &input, WIN), PauseAction::ExitGame);
-
-        // ... and reopening starts back at Resume, never on a stale row.
-        frame(&mut input, &[
-            InputEvent::KeyReleased(KeyCode::Space),
-            InputEvent::KeyPressed(KeyCode::Escape),
-        ]);
-        pause.update(&settings, &input, WIN);
-        frame(&mut input, &[
-            InputEvent::KeyReleased(KeyCode::Escape),
-            InputEvent::KeyPressed(KeyCode::Space),
-        ]);
-        assert_eq!(pause.update(&settings, &input, WIN), PauseAction::Resumed);
-    }
-
-    #[test]
-    fn click_on_a_row_executes_it_hover_moves_the_highlight_and_stray_clicks_do_nothing() {
-        let (mut pause, settings, mut input) = setup();
-        open_paused(&mut pause, &settings, &mut input);
-
-        // Prime the mouse position: MouseState suppresses the first-ever
-        // move's delta (anti-startup-warp), and hover requires movement.
-        frame(&mut input, &[InputEvent::MouseMoved(0.0, 0.0)]);
-        pause.update(&settings, &input, WIN);
-
-        // Hover over "Quit to Title" (row 2) moves the highlight ...
-        let panel = PauseMenu::panel("", WIN);
-        let row2 = panel.row_rect(2);
-        frame(&mut input, &[InputEvent::MouseMoved(
-            row2.x + row2.width / 2.0,
-            row2.y + row2.height / 2.0,
-        )]);
-        assert_eq!(pause.update(&settings, &input, WIN), PauseAction::Idle);
-
-        // ... so a keyboard confirm executes the hovered row.
-        frame(&mut input, &[InputEvent::KeyPressed(KeyCode::Space)]);
-        assert_eq!(pause.update(&settings, &input, WIN), PauseAction::QuitToTitle);
-
-        // Reopen; a click outside the window leaves the game paused ...
-        frame(&mut input, &[
-            InputEvent::KeyReleased(KeyCode::Space),
-            InputEvent::KeyPressed(KeyCode::Escape),
-        ]);
-        pause.update(&settings, &input, WIN);
-        frame(&mut input, &[
-            InputEvent::KeyReleased(KeyCode::Escape),
-            InputEvent::MouseMoved(10.0, 10.0),
-            InputEvent::MouseButtonPressed(MouseButton::Left),
-        ]);
-        assert_eq!(pause.update(&settings, &input, WIN), PauseAction::Idle);
-        assert!(pause.is_active(), "stray clicks don't unpause");
-
-        // ... and a click on "Restart" (row 1) executes it with no
-        // keyboard navigation at all.
-        let row1 = panel.row_rect(1);
-        frame(&mut input, &[
-            InputEvent::MouseButtonReleased(MouseButton::Left),
-            InputEvent::MouseMoved(row1.x + 4.0, row1.y + row1.height / 2.0),
-            InputEvent::MouseButtonPressed(MouseButton::Left),
-        ]);
-        assert_eq!(pause.update(&settings, &input, WIN), PauseAction::Restart);
-        assert!(!pause.is_active());
-    }
-
-    #[test]
-    fn time_scale_is_zero_only_while_paused() {
-        let (mut pause, settings, mut input) = setup();
-        assert_eq!(pause.time_scale(), 1.0);
-
-        frame(&mut input, &[InputEvent::KeyPressed(KeyCode::Escape)]);
-        pause.update(&settings, &input, WIN);
-        assert_eq!(pause.time_scale(), 0.0);
-
-        frame(&mut input, &[InputEvent::KeyReleased(KeyCode::Escape)]);
-        pause.update(&settings, &input, WIN);
-        frame(&mut input, &[InputEvent::KeyPressed(KeyCode::Escape)]);
-        pause.update(&settings, &input, WIN);
-        assert_eq!(pause.time_scale(), 1.0);
-    }
-
-    #[test]
-    fn draw_labeled_renders_the_supplied_title_items_and_hint_in_selection_order() {
-        // Pong's pirate locale builds a PauseMenuLabels per frame; a wired-
-        // wrong label set would ship silently without this.
-        let labels = PauseMenuLabels {
-            title: "PAUSA",
-            items: ["Continuar", "Reiniciar", "Al título", "Salir"],
-            hint: "ESC continúa",
+    (0..players.player_count()).any(|slot_index| {
+        let Some(bindings) = players.player(input::PlayerId(slot_index as u8)) else {
+            return false;
         };
-        let style = MenuStyle::from_theme(&ChaosTheme::for_mode(ChaosMode::Normal));
-        let mut ui = UIContext::new();
-        ui.begin_frame(&InputHandler::new(), WIN);
-
-        PauseMenu::new().draw_labeled(&mut ui, WIN, &style, &labels);
-        ui.end_frame();
-
-        let drawn: Vec<String> = ui
-            .draw_list()
-            .commands()
-            .iter()
-            .filter_map(|command| match command {
-                ui::DrawCommand::TextPlaceholder { text, .. } => Some(text.clone()),
-                ui::DrawCommand::Text { data, .. } => Some(data.text.clone()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            drawn,
-            ["PAUSA", "▶ Continuar", "Reiniciar", "Al título", "Salir", "ESC continúa"],
-            "title, the four items in selection order (the highlighted one behind the ▶ cursor), then the hint"
-        );
-    }
+        let pad = bindings.pad();
+        bindings.bindings(GameAction::Menu).iter().any(|&source| match source {
+            input::PlayerSource::Keyboard(key) => input.is_key_just_pressed(key),
+            input::PlayerSource::Mouse(button) => input.is_mouse_button_just_pressed(button),
+            input::PlayerSource::PadButton(button) => pad.is_some_and(|pad_id| {
+                input
+                    .gamepads()
+                    .get_gamepad(pad_id)
+                    .is_some_and(|gamepad| gamepad.is_button_just_pressed(button))
+            }),
+            input::PlayerSource::PadAxis(axis, direction) => pad.is_some_and(|pad_id| {
+                input
+                    .gamepads()
+                    .get_gamepad(pad_id)
+                    .is_some_and(|gamepad| {
+                        gamepad.axis_just_activated(axis, direction, input::AXIS_ACTIVATION_THRESHOLD)
+                    })
+            }),
+        })
+    })
 }
+
+#[cfg(test)]
+#[path = "pause_tests.rs"]
+mod tests;

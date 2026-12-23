@@ -170,12 +170,12 @@ impl<G: Game> EditorGame<G> {
             KeyRoute::PlayControl(play_action) => {
                 let stopped = play_action == PlayControlAction::Stop;
                 if self.handle_play_action(play_action, ctx.world) && stopped {
-                    self.inner.on_play_stopped(ctx);
+                    self.call_inner(ctx, |inner, context| inner.on_play_stopped(context));
                 }
             }
             KeyRoute::ForwardToGame => {
                 let focus_before = ctx.ui.focused_widget();
-                self.inner.on_key_pressed(key, ctx);
+                self.call_inner(ctx, |inner, context| inner.on_key_pressed(key, context));
                 if ctx.ui.focused_widget() != focus_before { self.inner_owns_text_focus = ctx.ui.focused_widget().is_some(); }
             }
             KeyRoute::Editor { action, shift } => self.dispatch_editor_action(action, shift, ctx),

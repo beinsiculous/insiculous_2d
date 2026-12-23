@@ -82,6 +82,7 @@ pub(super) fn open_save_documents(config: &GameConfig) -> SaveDocuments {
         studio,
         game_override,
         config_default_vsync: config.vsync,
+        config_default_locale: config.locale.clone(),
         allow_window_settings: config.allow_window_settings,
         allow_bloom: config.allow_bloom,
         has_studio_slot: config.studio_settings_path.is_some(),

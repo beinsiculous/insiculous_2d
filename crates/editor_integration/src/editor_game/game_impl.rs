@@ -194,7 +194,7 @@ impl<G: Game> Game for EditorGame<G> {
                 song.break_merge();
             }
         }
-        self.inner.on_key_released(key, ctx);
+        self.call_inner(ctx, |inner, context| inner.on_key_released(key, context));
     }
 
     fn on_resize(&mut self, width: u32, height: u32) {

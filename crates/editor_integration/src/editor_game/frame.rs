@@ -73,7 +73,7 @@ impl<G: Game> EditorGame<G> {
         }
         if let Some(action) = play_action {
             if self.handle_play_action(action, ctx.world) {
-                self.inner.on_play_stopped(ctx);
+                self.call_inner(ctx, |inner, context| inner.on_play_stopped(context));
             }
         }
     }
@@ -203,10 +203,10 @@ impl<G: Game> EditorGame<G> {
         if mask_mouse {
             let masked_input = ctx.input.without_mouse_buttons();
             let saved_ui_mouse = ctx.ui.mask_mouse_input();
-            ctx.with_input(&masked_input, |inner_ctx| self.inner.update(inner_ctx));
+            ctx.with_input(&masked_input, |inner_ctx| self.call_inner(inner_ctx, |inner, context| inner.update(context)));
             ctx.ui.restore_mouse_input(saved_ui_mouse);
         } else {
-            self.inner.update(ctx);
+            self.call_inner(ctx, |inner, context| inner.update(context));
         }
         let focus_after_inner = ctx.ui.focused_widget();
         if focus_after_inner.is_none() {
@@ -346,7 +346,7 @@ impl<G: Game> EditorGame<G> {
         }
         self.render_scene_confirm_dialog(ctx);
         if self.render_stop_confirm_dialog(ctx) {
-            self.inner.on_play_stopped(ctx);
+            self.call_inner(ctx, |inner, context| inner.on_play_stopped(context));
         }
 
         self.editor.drag_drop.begin_frame(

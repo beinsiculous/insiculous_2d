@@ -5,13 +5,16 @@
 //!
 //! Controls: WASD to move player, SPACE (or pad A) to jump, R to reset,
 //!           M to toggle music, +/- to adjust volume, H to toggle UI,
-//!           L to cycle language (English/Pirate), ESC to exit
+//!           L to cycle language (English/Pirate), ESC to pause (Settings, Exit)
 //!           Walk right past the gap — the camera follows! Collect the coins!
 //!
 //! Scene file: examples/assets/scenes/hello_world.scene.ron
 
 #[path = "hello_world/platformer.rs"]
 mod platformer;
+#[cfg(test)]
+#[path = "hello_world/tests.rs"]
+mod tests;
 
 use engine_core::prelude::*;
 

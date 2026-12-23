@@ -36,6 +36,10 @@ pub use crate::{
     menu_panel::{MenuMouse, MenuPanel, MenuStyle},
     title_art::{draw_title_art, title_layout, TitleArt, TitleLayout, TitleMenu},
     pause::{PauseAction, PauseMenu, PauseMenuLabels},
+    settings_menu::{
+        ActionLabel, CustomSettingKind, CustomSettingOption, CustomSettingSpec, SettingsDescriptor,
+        SettingsLayout, SettingsMenu, SettingsMenuUpdate, SettingsTab,
+    },
     user_settings::{
         CombinedSaveStatus, EffectiveSettings, GameSettingValue, GameSettingsOverride, LoadStatus,
         ScreenShakeLevel, SettingsManager, StudioSettings,

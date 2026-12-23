@@ -66,6 +66,26 @@ fn player_group(state: &PlayerState) -> PlayerGroup {
     }
 }
 
+fn hello_world_settings_descriptor() -> SettingsDescriptor {
+    SettingsDescriptor::new()
+        .with_player_count(1)
+        .with_action(ActionLabel::new(
+            GameAction::MoveLeft,
+            "settings.action.move_left",
+            "Move Left",
+        ))
+        .with_action(ActionLabel::new(
+            GameAction::MoveRight,
+            "settings.action.move_right",
+            "Move Right",
+        ))
+        .with_action(ActionLabel::new(
+            GameAction::Action1,
+            "settings.action.jump",
+            "Jump",
+        ))
+}
+
 /// Shared platformer game demonstration, used by both the standalone
 /// `hello_world` executable and the `editor_demo`.
 pub struct PlatformerGame {
@@ -73,7 +93,7 @@ pub struct PlatformerGame {
     behaviors: BehaviorRunner,
     scene_instance: Option<SceneInstance>,
     actions: InputMapping<DemoAction>,
-    volume: f32,
+    pause: PauseMenu,
     show_ui: bool,
     font_loaded: bool,
 }
@@ -91,7 +111,7 @@ impl PlatformerGame {
             behaviors: BehaviorRunner::new(),
             scene_instance: None,
             actions: demo_actions(),
-            volume: 1.0,
+            pause: PauseMenu::with_settings(hello_world_settings_descriptor()).without_match_rows(),
             show_ui: true,
             font_loaded: false,
         }
@@ -277,6 +297,22 @@ impl PlatformerGame {
         }
     }
 
+    /// Whether a demo shortcut was pressed on a key no player has bound to gameplay: a player
+    /// who rebinds Jump to R must jump, not jump and respawn.
+    fn shortcut_pressed(&self, action: DemoAction, ctx: &GameContext) -> bool {
+        let claimed_by_gameplay = self.actions.bindings(action).iter().any(|shortcut| {
+            (0..ctx.players.player_count()).any(|index| {
+                ctx.players.player(PlayerId(index as u8)).is_some_and(|bindings| {
+                    bindings
+                        .all_bindings()
+                        .flat_map(|(_, sources)| sources)
+                        .any(|&source| bindings.resolve(source).as_ref() == Some(shortcut))
+                })
+            })
+        });
+        !claimed_by_gameplay && self.actions.just_activated(action, ctx.input)
+    }
+
     fn handle_debug_actions(&mut self, ctx: &mut GameContext) {
         if ctx.players.just_activated(PlayerId::P1, GameAction::Action1, ctx.input)
             || ctx.players.just_activated(PlayerId::P2, GameAction::Action1, ctx.input)
@@ -286,39 +322,42 @@ impl PlatformerGame {
             }
         }
 
-        if self.actions.just_activated(DemoAction::ToggleMusic, ctx.input) {
+        if self.shortcut_pressed(DemoAction::ToggleMusic, ctx) {
             self.toggle_music(ctx);
         }
 
-        if self.actions.just_activated(DemoAction::CycleLocale, ctx.input) {
+        if self.shortcut_pressed(DemoAction::CycleLocale, ctx) {
             ctx.strings.cycle_locale();
+            ctx.settings
+                .set_preferred_locale(Some(ctx.strings.current_locale().to_string()));
             log::info!("Locale: {}", ctx.strings.current_display_name());
         }
 
-        if self.actions.just_activated(DemoAction::VolumeUp, ctx.input) {
-            let new_volume = (ctx.audio.master_volume() + 0.1).min(1.0);
-            ctx.audio.set_master_volume(new_volume);
+        if self.shortcut_pressed(DemoAction::VolumeUp, ctx) {
+            let new_volume = (ctx.settings.effective().master_volume + 0.1).min(1.0);
+            ctx.settings.set_master_volume(new_volume);
             log::info!("Volume: {:.0}%", new_volume * 100.0);
         }
-        if self.actions.just_activated(DemoAction::VolumeDown, ctx.input) {
-            let new_volume = (ctx.audio.master_volume() - 0.1).max(0.0);
-            ctx.audio.set_master_volume(new_volume);
+        if self.shortcut_pressed(DemoAction::VolumeDown, ctx) {
+            let new_volume = (ctx.settings.effective().master_volume - 0.1).max(0.0);
+            ctx.settings.set_master_volume(new_volume);
             log::info!("Volume: {:.0}%", new_volume * 100.0);
         }
 
-        if self.actions.just_activated(DemoAction::ResetPlayer, ctx.input) {
+        if self.shortcut_pressed(DemoAction::ResetPlayer, ctx) {
             self.reset_player(ctx);
         }
 
-        if self.actions.just_activated(DemoAction::ToggleUi, ctx.input) {
+        if self.shortcut_pressed(DemoAction::ToggleUi, ctx) {
             self.show_ui = !self.show_ui;
         }
     }
 
     fn step_world(&mut self, ctx: &mut GameContext) {
-        self.behaviors.update(
+        self.behaviors.update_with_players(
             ctx.world,
             ctx.input,
+            ctx.players,
             ctx.delta_time,
             self.physics.as_mut(),
         );
@@ -398,13 +437,13 @@ impl PlatformerGame {
         };
         ctx.ui.label(&state_text, Vec2::new(20.0, 70.0));
 
+        let current_volume = ctx.settings.effective().master_volume;
         let volume_label = ctx.strings.tr("panel.volume").to_string();
         ctx.ui.label(&volume_label, Vec2::new(20.0, 95.0));
         let slider_rect = UIRect::new(20.0, 110.0, 190.0, 20.0);
-        let new_volume = ctx.ui.slider("volume_slider", self.volume, slider_rect);
-        if new_volume != self.volume {
-            self.volume = new_volume;
-            ctx.audio.set_master_volume(self.volume);
+        let new_volume = ctx.ui.slider("volume_slider", current_volume, slider_rect);
+        if (new_volume - current_volume).abs() > f32::EPSILON {
+            ctx.settings.set_master_volume(new_volume);
         }
 
         let music_btn_rect = UIRect::new(20.0, 140.0, 90.0, 30.0);
@@ -424,7 +463,7 @@ impl PlatformerGame {
         let bar_label = ctx.strings.tr("panel.volume_bar").to_string();
         ctx.ui.label(&bar_label, Vec2::new(20.0, 185.0));
         let progress_rect = UIRect::new(20.0, 200.0, 190.0, 15.0);
-        ctx.ui.progress_bar(self.volume, progress_rect);
+        ctx.ui.progress_bar(ctx.settings.effective().master_volume, progress_rect);
 
         let help = ctx.strings.tr("panel.toggle_ui").to_string();
         ctx.ui.label(&help, Vec2::new(20.0, 225.0));
@@ -452,6 +491,28 @@ impl Game for PlatformerGame {
     }
 
     fn update(&mut self, ctx: &mut GameContext) {
+        let pause_action = self.pause.update_with_settings(ctx);
+        ctx.time_scale = self.pause.time_scale();
+        match pause_action {
+            PauseAction::ExitGame => {
+                ctx.request_exit();
+                return;
+            }
+            PauseAction::Resumed | PauseAction::Restart | PauseAction::QuitToTitle => {
+                // The click that closed the menu must not also press the panel beneath it.
+                let saved_mouse = ctx.ui.mask_mouse_input();
+                self.draw_panel(ctx);
+                ctx.ui.restore_mouse_input(saved_mouse);
+                return;
+            }
+            PauseAction::Idle => {}
+        }
+        if self.pause.is_active() {
+            let style = MenuStyle::from_theme(&ChaosTheme::for_mode(ctx.chaos_mode));
+            self.pause.draw_with_settings(ctx, &style);
+            self.draw_panel(ctx);
+            return;
+        }
         self.handle_debug_actions(ctx);
         self.step_world(ctx);
         self.collect_pickups(ctx);
