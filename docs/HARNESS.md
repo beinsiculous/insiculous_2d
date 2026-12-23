@@ -163,6 +163,45 @@ the previous contents only if the saved file is unchanged. A successful
 restore removes that record. Reset clears them all. Records stay out of
 snapshots, handoffs and provider messages.
 
+## Local Git review
+
+Use **Ctrl+G** (Command+G on macOS) with no attachment or pending work.
+Check the repository and source root. **F6** authorizes local inspection.
+Use trusted repositories and one writer. Git reads local configuration.
+The assistant receives no Git status, diff or commit message.
+
+Use Up and Down to select a changed file. The two status columns describe
+the index and working tree. **Enter** opens its staged and unstaged changes,
+including full untracked text. **F3** advances pages, **F4** goes back,
+**Enter** opens the current source. **F1** returns from source to the diff or from the diff to the list.
+Esc returns to chat. **F5** refreshes status. Only supported source files
+inside the project appear. Private names, hidden paths and build outputs
+are excluded. An incomplete diff cannot be approved.
+
+At the end of review choose **F2 Stage**, then **F6** to stage the entire
+file. **F5** refreshes the list. **F3 Unstage** on the last diff page and
+**F6** return an unchanged F8 entry to its prior index state, leaving the
+working file alone even after another edit. Review both versions first.
+Use **F4 Release all** from the list then **F6** to forget ownership without changing Git. Independent staging is protected. An index, branch or
+repository change can release F8 ownership. Reset and application exit
+also forget ownership. These actions leave Git staging intact.
+
+The file list offers **F2 Commit** for up to eight files staged by this
+assistant’s F8 session. Unstage unwanted entries before proceeding.
+Enter a single-line subject, press Enter, review every page with **F3**,
+then **F6** creates the local commit. Other staged changes stay staged.
+Wait for the result. After an interruption, inspect the branch and index
+before retrying. Never remove a lock without checking for its owner.
+
+Writes require an ordinary Unix worktree with an existing local branch
+and regular, unfiltered text files. Unsupported conversions, mode changes,
+renames, deletions, conflicts and in-progress operations may block writes.
+Use the repository workflow for active hooks, signing, independent review
+and working-set wiki gates. F8 declines commits it cannot validate.
+There is no push or remote operation.
+
+## Local verification
+
 **Ctrl+T** (Command+T on macOS) previews workspace tests. **F2** opens
 Development commands. Use Up and Down to choose, then Enter to preview.
 

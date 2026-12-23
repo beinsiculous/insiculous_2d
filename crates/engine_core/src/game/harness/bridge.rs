@@ -90,6 +90,7 @@ pub(super) struct Chat {
     pub reading: Option<usize>,
     pub code: Option<usize>,
     pub undo: Vec<super::proposal::Undo>,
+    pub git_selection: super::changes::Selection,
     pub verification: Option<Box<super::retained::Retained>>,
     pub retained: Option<Box<super::retained::Retained>>,
     pub library: Option<super::library::Library>,

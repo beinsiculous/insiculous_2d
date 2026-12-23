@@ -116,6 +116,7 @@ pub(super) struct Viewer {
     preview: Option<Preview>,
     return_scroll: usize,
     pub tests: Option<Box<super::test_runner::Tests>>,
+    pub changes: Option<Box<super::changes::Changes>>,
     pub explorer: Option<Box<super::explorer::Explorer>>,
 }
 
@@ -183,6 +184,7 @@ impl Chat {
             .tests
             .take()
             .map(|tests| Library::Tests(*tests))
+            .or_else(|| viewer.changes.take().map(Library::Changes))
             .or_else(|| viewer.explorer.take().map(Library::Project));
         scroll
     }
@@ -225,6 +227,7 @@ impl Chat {
         tests: Option<Box<super::test_runner::Tests>>,
     ) {
         let mut viewer = Viewer {
+            changes: None,
             explorer: None,
             tests,
             root,
@@ -253,6 +256,7 @@ impl Viewer {
     ) -> Self {
         let cursor = target.line - 1;
         Self {
+            changes: None,
             explorer: Some(explorer),
             root: None,
             targets: vec![target],

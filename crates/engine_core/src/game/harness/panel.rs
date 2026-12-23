@@ -82,6 +82,16 @@ impl Layout {
                 return;
             }
             self.text(ui, &library.instructions());
+            if matches!(library,super::library::Library::Changes(changes) if changes.typing()) {
+                self.text(
+                    ui,
+                    &format!(
+                        "> {} ({} bytes)",
+                        chat.git_selection.subject.escape_default(),
+                        chat.git_selection.subject.len()
+                    ),
+                );
+            }
             if matches!(library, super::library::Library::Manifest(_))
                 && !chat.claude
                 && !chat.has_state()
@@ -557,9 +567,9 @@ impl Harness {
                 }
             } else if !self.chat.undo.is_empty() {
                 if cfg!(target_os = "macos") {
-                    "Cmd+U undo edit    Cmd+T tests    F9 reset"
+                    "Cmd+U undo edit    Cmd+G Git    F9 reset"
                 } else {
-                    "Ctrl+U undo edit    Ctrl+T tests    F9 reset"
+                    "Ctrl+U undo edit    Ctrl+G Git    F9 reset"
                 }
             } else if self.tools.enabled() && self.chat.claude {
                 "F4 scene tools    Text only    F9 reset"

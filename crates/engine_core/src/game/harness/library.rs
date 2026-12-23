@@ -6,6 +6,7 @@ use super::{
 use std::sync::mpsc::Receiver;
 
 pub(super) enum Library {
+    Changes(Box<super::changes::Changes>),
     Manifest(String),
     Project(Box<super::explorer::Explorer>),
     Tests(super::test_runner::Tests),
@@ -32,6 +33,7 @@ impl Library {
 
     pub fn instructions(&self) -> String {
         match self {
+            Self::Changes(changes) => changes.display.clone(),
             Self::Manifest(text) => text.clone(),
             Self::Project(browser) => browser.header(),
             Self::Tests(tests) => tests.instructions(),
@@ -81,6 +83,7 @@ impl Library {
 
     pub fn controls(&self) -> &'static [&'static str] {
         match self {
+            Self::Changes(changes) => changes.controls(),
             Self::Manifest(_) => &["F1 Next preview", "F2 Remove shown"],
             Self::Project(_) => &[],
             Self::Tests(tests) if tests.confirming() || tests.operation.choosing => {
@@ -109,6 +112,9 @@ impl Library {
     }
 
     pub fn confirming(&self) -> bool {
+        if let Self::Changes(changes) = self {
+            return !changes.busy();
+        }
         if let Self::Project(browser) = self {
             return browser.confirming();
         }
@@ -129,6 +135,9 @@ impl Library {
     }
 
     pub fn busy(&self) -> bool {
+        if let Self::Changes(changes) = self {
+            return changes.busy();
+        }
         if let Self::Project(browser) = self {
             return browser.busy();
         }
@@ -162,6 +171,9 @@ impl Chat {
         }
     }
     pub fn saving_source(&self) -> bool {
+        if let Some(Library::Changes(changes)) = &self.library {
+            return changes.writing();
+        }
         matches!(&self.library,Some(Library::Review(review)) if review.saving())
     }
     pub fn matches(&self) -> Vec<(usize, String)> {
@@ -346,6 +358,9 @@ impl Chat {
     }
 
     pub fn poll_library(&mut self) -> bool {
+        if let Some(Library::Changes(changes)) = &mut self.library {
+            return changes.poll(&mut self.git_selection);
+        }
         if matches!(self.library, Some(Library::Project(_))) {
             return self.poll_project();
         }

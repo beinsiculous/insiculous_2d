@@ -20,6 +20,45 @@ impl Harness {
         if self.chat.saving_source() {
             return true;
         }
+        if let Some(Library::Changes(changes)) = &self.chat.library {
+            let action = match key {
+                PhysicalKey::Code(Escape | F8) if !repeat => 0,
+                PhysicalKey::Code(ArrowUp) => 8,
+                PhysicalKey::Code(ArrowDown) => 9,
+                PhysicalKey::Code(Enter | NumpadEnter) if !repeat => 10,
+                PhysicalKey::Code(F1) if !repeat => 1,
+                PhysicalKey::Code(F2) if !repeat => 2,
+                PhysicalKey::Code(F3) if !repeat => 3,
+                PhysicalKey::Code(F4) if !repeat => 4,
+                PhysicalKey::Code(F5) if !repeat => 5,
+                PhysicalKey::Code(F6) if !repeat => 6,
+                _ if changes.typing() => {
+                    let subject = &mut self.chat.git_selection.subject;
+                    if key == PhysicalKey::Code(Backspace) {
+                        subject.pop();
+                    } else if accepts_query_text(self.modifiers) && subject.len() <= 120 {
+                        subject.extend(
+                            text.unwrap_or_default()
+                                .chars()
+                                .filter(|c| !c.is_control())
+                                .take(121 - subject.len()),
+                        );
+                    }
+                    self.layout = Layout::default();
+                    return true;
+                }
+                _ => return true,
+            };
+            if action == 0 || self.layout.confirm_visible && self.modifiers.is_empty() {
+                self.chat.change_action(action);
+                if key == PhysicalKey::Code(F8) {
+                    self.open = false;
+                }
+                self.layout = Layout::default();
+                self.scroll = 0;
+            }
+            return true;
+        }
         if key == PhysicalKey::Code(F4)
             && !repeat
             && self.modifiers.is_empty()
@@ -117,7 +156,9 @@ impl Harness {
             }
         } else if let Some(Library::Source(viewer)) = &mut self.chat.library {
             let changed = match key {
-                PhysicalKey::Code(Escape | F8) if !repeat => {
+                PhysicalKey::Code(Escape | F8 | F1)
+                    if !repeat && (key != PhysicalKey::Code(F1) || viewer.changes.is_some()) =>
+                {
                     self.scroll = self.chat.close_source();
                     self.chat.validate_tests(&mut self.sessions.other);
                     self.layout = Layout::default();
@@ -267,6 +308,11 @@ impl Harness {
                 PhysicalKey::Code(KeyI) if self.modifiers == clipboard::COMMAND => {
                     if !repeat {
                         self.chat.manifest(self.draft.text.len());
+                    }
+                }
+                PhysicalKey::Code(KeyG) if self.modifiers == clipboard::COMMAND => {
+                    if !repeat {
+                        self.chat.changes(self.sessions.test_path());
                     }
                 }
                 PhysicalKey::Code(KeyP) if self.modifiers == clipboard::COMMAND => {

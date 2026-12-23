@@ -35,7 +35,7 @@ audio = { path = "../audio" }
 ui = { path = "../ui" }
 rhai = { version = "1.26", default-features = false, features = ["std", "f32_float"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }
 
 # pollster only blocks at the native outer edge (render_manager init);

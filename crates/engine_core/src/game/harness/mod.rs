@@ -2,26 +2,28 @@
 
 mod attachment;
 mod bridge;
-mod context;
+mod changes;
 mod chat_keys;
 mod checked_file;
 mod clipboard;
 mod composer;
+mod context;
 mod diagnostics;
 mod explorer;
 mod library;
 mod library_keys;
 mod markdown;
+mod operations;
 mod panel;
 mod project_files;
 mod proposal;
 mod replies;
+mod repository;
 mod retained;
 mod scene;
 mod sessions;
 mod snapshot;
 mod source;
-mod operations;
 mod test_runner;
 
 use bridge::{Chat, MAX_MESSAGE_BYTES as PROMPT_BYTES};

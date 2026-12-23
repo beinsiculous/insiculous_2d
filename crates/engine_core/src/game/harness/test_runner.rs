@@ -318,7 +318,7 @@ mod tests {
 }
 
 #[cfg(windows)]
-mod windows_job {
+pub(super) mod windows_job {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
     use std::{io, process::Child, ptr};
 
@@ -358,7 +358,7 @@ mod windows_job {
 
     // Assign the blocked launcher before it receives its start byte. Holding
     // the job until it exits also covers grandchildren that outlive Cargo.
-    pub(super) fn contain(child: &Child) -> io::Result<OwnedHandle> {
+    pub(in super::super) fn contain(child: &Child) -> io::Result<OwnedHandle> {
         const EXTENDED_LIMIT_INFORMATION: u32 = 9;
         const KILL_ON_JOB_CLOSE: u32 = 0x2000;
         let limits = ExtendedLimits {
