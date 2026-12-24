@@ -127,3 +127,31 @@ fn import_takes_a_new_file_an_older_project_left_as_any_other_file_whatever_it_h
         "a truncated .new is no song's file, so it neither refuses the archive nor is left out"
     );
 }
+
+#[test]
+fn a_midi_song_under_its_long_extension_travels_whole_and_is_checked_as_a_mid_song_is() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let manifest = two_scene_project(temp_dir.path());
+    let scene = r#"SceneData(name: "main", entities: [])"#;
+    let live = [
+        ("assets/music/theme.midi".to_string(), MIDI.to_vec()),
+        ("assets/music/theme.midi.ron".to_string(), SIDECAR.to_vec()),
+    ];
+    let zip_bytes = export_snapshot(temp_dir.path(), &manifest, "assets/scenes/main.scene.ron", scene, &live).unwrap();
+    let (_, files) = import_project(&zip_bytes, "v1").unwrap();
+    for (path, bytes) in &live {
+        assert_eq!(&files.iter().find(|file| file.path == *path).unwrap().bytes, bytes, "{path}");
+    }
+
+    let manifest = valid_manifest_ron("songs");
+    let refusal = |song_files: &[(&str, &[u8])]| {
+        let entries: Vec<_> = [("project.ron", manifest.as_bytes())].into_iter().chain(song_files.iter().copied()).collect();
+        match import_project(&create_test_zip(&entries), "v1") {
+            Err(ArchiveError::InvalidSong(reason)) => reason,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    };
+    assert!(refusal(&[("assets/music/theme.midi.ron", SIDECAR)]).contains("theme.midi is not in the archive"));
+    assert!(refusal(&[("assets/music/theme.MIDI", b"RIFF")]).contains("MThd"));
+    refusal(&[("assets/music/theme.midi", MIDI), ("assets/music/theme.midi.ron", b"SongFile(version: 9)")]);
+}

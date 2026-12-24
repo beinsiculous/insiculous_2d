@@ -50,7 +50,7 @@ pub enum ArchiveError {
     /// A `.rhai` script failed the syntax or header check.
     InvalidScript { entry: String, reason: String },
     /// A song's final file is not what it says: a sidecar that does not parse or has no
-    /// `.mid` beside it, a `.mid` that is not MIDI.
+    /// MIDI file beside it, a `.mid` or `.midi` that is not MIDI.
     InvalidSong(String),
     /// Input/output error while reading or writing archive bytes.
     Io(String),
