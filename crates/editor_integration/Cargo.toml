@@ -33,7 +33,7 @@ arboard = { workspace = true }
 # ShellExecuteW: `cmd /C start`, `explorer.exe` and `rundll32` each mangle some path.
 # The tree already builds this crate through winit.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 # Already a workspace dependency everywhere else; needed here only so tests
