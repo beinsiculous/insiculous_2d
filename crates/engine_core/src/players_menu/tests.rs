@@ -409,3 +409,56 @@ fn turning_a_tall_preview_fits_the_final_pose_and_keeps_the_selected_frame() {
         assert_eq!(*texture_region, sheet.grid.uv_rect(9));
     }
 }
+
+#[test]
+fn preview_origins_snap_to_physical_pixels_only_with_room_to_spare() {
+    use glam::Vec2;
+    use ui::{DrawCommand, ImageRotation, Rect, UIContext};
+
+    let mut sheet = SpriteSheet::placeholder();
+    sheet.clips.push((
+        "jump".into(),
+        ecs::sprite_components::AnimationClip::new([0], 10.),
+    ));
+    let mut gear = sheet.clone();
+    gear.texture.id = 42;
+    for density in [1., 1.25, 1.5, 2.] {
+        for width in [96., 105.] {
+            let mut ui = UIContext::new();
+            ui.set_pixels_per_point(density);
+            let preview = Preview {
+                seat: Seat::One,
+                look: &Outfit::new("jam", None),
+                pose: POSE,
+                seconds: 0.,
+                frame_offset: 0,
+                bounds: Rect::new(3.5, 7.5, width, 75.),
+            };
+            for layer in [&sheet, &gear] {
+                preview.draw_rotated(
+                    &mut ui,
+                    layer,
+                    "jump",
+                    Vec2::new(64., 96.),
+                    ImageRotation::Left,
+                );
+            }
+            let [DrawCommand::Image { bounds, .. }, DrawCommand::Image {
+                bounds: overlay, ..
+            }] = ui.draw_list().commands()
+            else {
+                panic!("a horizontal pose and its overlay");
+            };
+            assert_eq!(bounds, overlay);
+            assert_eq!(bounds.size(), Vec2::new(96., 64.) * density);
+            assert_eq!(bounds.y, bounds.y.round());
+            if width > 96. {
+                assert_eq!(bounds.x, bounds.x.round());
+            } else {
+                assert_eq!(bounds.x, preview.bounds.x * density);
+            }
+            let offset = bounds.center() - preview.bounds.center() * density;
+            assert!(offset.abs().max_element() <= 0.5);
+        }
+    }
+}

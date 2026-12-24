@@ -124,7 +124,9 @@ pub fn wear(sprite: &mut ecs::sprite_components::Sprite, sheet: &SpriteSheet) {
     sprite.texture_handle = sheet.texture.id;
 }
 
-/// One preview sample. Composite actors can draw multiple cells into the same viewport.
+/// One preview sample. For composite actors, use the same cell dimensions and
+/// rotation for every layer. Pad smaller parts with transparency so the layers
+/// scale together and snap to the same physical pixels.
 pub struct Preview<'a> {
     /// The human role being edited.
     pub seat: Seat,
@@ -175,8 +177,16 @@ impl Preview<'_> {
         let cell_pixels = rotation.oriented_size(cell_pixels);
         let fit = (self.bounds.width / cell_pixels.x).min(self.bounds.height / cell_pixels.y);
         let scale = if fit >= 1.0 { fit.floor() } else { fit };
+        // A half-pixel origin can put the pixel centers on texel boundaries.
+        // Keep the nearest full pixel that still fits the preview.
+        let size = cell_pixels * scale;
+        let target = Rect::centered(self.bounds.center(), size);
+        let density = ui.pixels_per_point();
+        let origin = target.position() * density;
+        let margin = ((self.bounds.size() - size) * 0.5).max(Vec2::ZERO);
+        let adjustment = ((origin.round() - origin) / density).clamp(-margin, margin);
         ui.image_region_rotated(
-            Rect::centered(self.bounds.center(), cell_pixels * scale),
+            target.translate(adjustment),
             sheet.texture.id,
             Color::new(1., 1., 1., 1.),
             sheet.grid.uv_rect(cell),

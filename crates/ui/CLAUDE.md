@@ -10,6 +10,12 @@ measurement rounds physical dimensions up before dividing, and wheel deltas stay
 A scale may change mid-frame without moving earlier hit regions; a tooltip remembers the scale
 of its offer. Theme metrics remain points. Widget internals draw through the same boundary.
 
+Use `UIContext::image_region_rotated` for an atlas image turned in quarter turns.
+Pass its **final** bounds in points and its original texture region. Both the clip
+test and the renderer use the turned footprint. The `rotation` field on
+`DrawCommand::Image` is required for direct construction. The existing image
+helpers select `ImageRotation::Upright`.
+
 ## Pattern
 ```rust
 ui.begin_frame(&input, window_size);
