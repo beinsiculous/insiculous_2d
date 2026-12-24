@@ -64,6 +64,10 @@ impl<G: Game> GameRunner<G> {
             std::mem::replace(self.render_manager.camera_mut(), shown)
         });
         self.submit_frame();
+        #[cfg(target_arch = "wasm32")]
+        if let Some(presentation) = self.touch.presentation() {
+            crate::web::announce_picture(presentation.picture());
+        }
         if let Some(camera) = game_camera {
             *self.render_manager.camera_mut() = camera;
         }
