@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 use std::path::Path;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use wgpu::{Device, Queue, Sampler, TextureFormat, Extent3d};
 use thiserror::Error;
 use image::GenericImageView;
@@ -123,10 +123,10 @@ struct GpuUpload {
 pub struct TextureManager {
     gpu: Option<GpuUpload>,
     textures: HashMap<TextureHandle, TextureResource>,
-    /// Every handle issued and not yet removed. The existence queries read
-    /// this rather than `textures`, so a headless manager — which holds no
-    /// resource — answers `has_texture` and `texture_count` as a device does.
-    live: HashSet<TextureHandle>,
+    /// The width and height of every handle issued and not yet removed. The existence and
+    /// size queries read this rather than `textures`, so a headless manager — which holds
+    /// no resource — answers them as a device does.
+    live: HashMap<TextureHandle, (u32, u32)>,
     next_handle: u32,
     max_texture_dimension: u32,
 }
@@ -139,7 +139,7 @@ impl TextureManager {
         Self {
             gpu: Some(GpuUpload { device, queue }),
             textures: HashMap::new(),
-            live: HashSet::new(),
+            live: HashMap::new(),
             next_handle: TextureHandle::WHITE.id + 1, // 0 is reserved for the white texture
             max_texture_dimension,
         }
@@ -148,7 +148,8 @@ impl TextureManager {
     /// A texture manager with no GPU: every load decodes and validates its
     /// image and issues a handle, and no texture is created, so
     /// [`get_texture`](Self::get_texture) is `None` while
-    /// [`has_texture`](Self::has_texture), [`texture_handles`](Self::texture_handles)
+    /// [`has_texture`](Self::has_texture), [`texture_size`](Self::texture_size),
+    /// [`texture_handles`](Self::texture_handles)
     /// and [`texture_count`](Self::texture_count) answer as on a device.
     ///
     /// The size limit is wgpu's default (8192), not an adapter's. A real
@@ -160,7 +161,7 @@ impl TextureManager {
         Self {
             gpu: None,
             textures: HashMap::new(),
-            live: HashSet::new(),
+            live: HashMap::new(),
             next_handle: TextureHandle::WHITE.id + 1,
             max_texture_dimension: wgpu::Limits::default().max_texture_dimension_2d,
         }
@@ -239,7 +240,7 @@ impl TextureManager {
             let texture = Self::create_texture_from_rgba(gpu, width, height, data, format, sampler);
             self.textures.insert(handle, texture);
         }
-        self.live.insert(handle);
+        self.live.insert(handle, (width, height));
         Ok(handle)
     }
 
@@ -271,9 +272,8 @@ impl TextureManager {
         data: &[u8],
     ) -> Result<bool, TextureError> {
         self.validate_rgba(width, height, data)?;
-        if !self.live.contains(&handle) {
-            return Err(TextureError::NotLoaded(handle.id));
-        }
+        let size = self.live.get_mut(&handle).ok_or(TextureError::NotLoaded(handle.id))?;
+        *size = (width, height);
         let Some(gpu) = &self.gpu else { return Ok(false) };
         let resource = self.textures.get_mut(&handle).ok_or(TextureError::NotLoaded(handle.id))?;
         if (width, height) == (resource.width, resource.height) {
@@ -361,17 +361,22 @@ impl TextureManager {
     /// Remove a texture
     pub fn remove_texture(&mut self, handle: TextureHandle) -> bool {
         self.textures.remove(&handle);
-        self.live.remove(&handle)
+        self.live.remove(&handle).is_some()
     }
 
     /// Check if a texture exists
     pub fn has_texture(&self, handle: TextureHandle) -> bool {
-        self.live.contains(&handle)
+        self.live.contains_key(&handle)
+    }
+
+    /// The width and height in pixels of a loaded texture, on a device or without one.
+    pub fn texture_size(&self, handle: TextureHandle) -> Option<(u32, u32)> {
+        self.live.get(&handle).copied()
     }
 
     /// Get all texture handles
     pub fn texture_handles(&self) -> Vec<TextureHandle> {
-        self.live.iter().copied().collect()
+        self.live.keys().copied().collect()
     }
 
     /// Get texture count

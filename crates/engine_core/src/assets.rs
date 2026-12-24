@@ -406,6 +406,11 @@ impl AssetManager {
         self.texture_manager.get_texture(handle)
     }
 
+    /// The width and height in pixels of a loaded texture, on a device or without one.
+    pub fn texture_size(&self, handle: TextureHandle) -> Option<(u32, u32)> {
+        self.texture_manager.texture_size(handle)
+    }
+
     /// Check if a texture exists
     pub fn has_texture(&self, handle: TextureHandle) -> bool {
         self.texture_manager.has_texture(handle)

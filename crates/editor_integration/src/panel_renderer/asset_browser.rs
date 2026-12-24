@@ -200,8 +200,8 @@ fn load_pending_thumbnails(
             match loaded {
                 Ok((handle, grid)) => {
                     entry.texture_handle = Some(handle.id);
-                    entry.image_size = assets.get_texture(handle)
-                        .map(|texture| (texture.width / grid.cols, texture.height / grid.rows));
+                    entry.image_size = assets.texture_size(handle)
+                        .map(|(width, height)| (width / grid.cols, height / grid.rows));
                 },
                 Err(error) => {
                     entry.load_failed = true;
