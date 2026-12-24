@@ -179,7 +179,7 @@ impl UIContext {
                 state.edit.set_text_select_all(&text);
                 state.edit_buffer_untouched = false;
                 let edit = state.edit.clone();
-                self.draw_text_input_editing_invalid(bounds, &edit, false, font);
+                self.draw_text_input_editing_invalid(id, bounds, &edit, false, font);
                 return FloatInputResult {
                     value: nudged,
                     changed: (nudged - value).abs() > f32::EPSILON,

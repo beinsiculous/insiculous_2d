@@ -44,6 +44,11 @@ impl<G: Game> Game for EditorGame<G> {
         self.edit_snapshot(world, before, edit)
     }
 
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    fn chat_bottom_inset(&self) -> f32 {
+        editor::STATUS_BAR_HEIGHT * self.resolved_ui_scale
+    }
+
     fn prefers_logical_window_size(&self) -> bool {
         true
     }

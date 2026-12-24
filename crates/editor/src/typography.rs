@@ -22,8 +22,8 @@ impl Default for FontSizes {
     fn default() -> Self {
         Self {
             small: 12.0,
-            body: 14.0,
-            heading: 16.0,
+            body: 13.0,
+            heading: 15.0,
         }
     }
 }

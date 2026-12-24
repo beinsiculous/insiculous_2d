@@ -42,7 +42,7 @@ pub(crate) fn render_drag_ghost(editor: &mut EditorContext, ctx: &mut GameContex
             let ghost = ui::Rect::new(mouse.x - text_width / 2.0, mouse.y - 12.0, text_width, 24.0);
             ctx.ui.begin_overlay_in(ui::UiLayer::DragGhost, ghost);
             ctx.ui.rect_rounded(ghost, editor.theme.surface_3, 4.0);
-            ctx.ui.rect_border(ghost, editor.theme.accent_blue, 1.0, 4.0);
+            ctx.ui.rect_border(ghost, editor.theme.accent_cyan, 1.0, 4.0);
             ctx.ui.label_in_bounds_styled(
                 file_name,
                 ghost,

@@ -246,7 +246,9 @@ pub(crate) fn remove_button(
 ) -> bool {
     let button_size = 18.0;
     let button_x = crate::row_layout::remove_button_x(x, width, button_size);
-    let button_bounds = ui::Rect::new(button_x, header_y, button_size, button_size);
+    // The same margin on the button's three sides, so it sits centred at the end of the row.
+    let margin = (crate::layout::ROW_HEIGHT - button_size) / 2.0;
+    let button_bounds = ui::Rect::new(button_x - margin, header_y + margin, button_size, button_size);
     let button_id = crate::FieldId::slot(component_index, crate::field_style::WidgetSlot::Remove);
     ui.button(button_id, "X", button_bounds)
 }

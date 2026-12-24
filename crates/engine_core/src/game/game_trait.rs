@@ -48,6 +48,13 @@ pub trait Game: Sized + 'static {
         false
     }
 
+    /// How much of the window's bottom the developer chat leaves uncovered, in physical
+    /// pixels. The editor keeps its status bar readable under an open chat.
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    fn chat_bottom_inset(&self) -> f32 {
+        0.0
+    }
+
     /// Keep the native window in display points even when sprites use pixel snapping.
     /// The editor opts in so its chrome keeps the same usable size across displays.
     fn prefers_logical_window_size(&self) -> bool {

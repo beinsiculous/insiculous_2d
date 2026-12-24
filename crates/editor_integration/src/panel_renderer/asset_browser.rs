@@ -34,14 +34,14 @@ use tile::{tile_interaction, TilePresses};
 /// Thumbnail tile edge in pixels.
 const TILE_SIZE: f32 = 72.0;
 /// Vertical space under each tile for the filename label.
-const TILE_LABEL_HEIGHT: f32 = 16.0;
+const TILE_LABEL_HEIGHT: f32 = 32.0;
 /// Gap between tiles: wider than [`editor::layout::GAP`], because pictures
 /// need air around them to read as separate tiles rather than one sheet.
 const TILE_GAP: f32 = 10.0;
 /// Height of the panel's own header row: not the dock's
 /// [`editor::layout::HEADER_HEIGHT`], because this row holds buttons and
 /// counts rather than a title.
-const HEADER_HEIGHT: f32 = 42.0;
+const HEADER_HEIGHT: f32 = 30.0;
 /// Cap on texture loads per frame so a big folder doesn't hitch one frame.
 const MAX_THUMBNAIL_LOADS_PER_FRAME: usize = 4;
 
@@ -123,35 +123,42 @@ pub(super) fn render_asset_browser(
     let is_playing = editor.is_playing();
     let mouse_pos = ctx.ui.mouse_pos();
     let mut presses = TilePresses::default();
+    let grid = common::Rect::new(bounds.x, grid_origin.y, bounds.width, viewport_height.max(0.0));
 
+    // A row scrolled halfway out neither draws over the header's buttons nor takes their clicks.
+    ctx.ui.push_clip_rect(grid);
     for (index, visible) in tiles.iter().enumerate() {
         let slot = tile_rect(index, columns, grid_origin, scroll);
         if slot.y + TILE_SIZE + TILE_LABEL_HEIGHT < grid_origin.y || slot.y > bounds.bottom() { continue; }
+        let hit = tile::hit_rect(slot, grid);
         let selected = editor.asset_browser.selected.as_ref() == Some(&visible.id);
         let entry = editor.asset_browser.entries.iter().find(|entry| entry.relative_path == visible.id.path);
         if visible.id.kind == TileKind::Folder {
             tile::render_folder(ctx.ui, &editor.theme, visible, slot, selected);
             if !is_playing {
-                let interaction = tile::folder_interaction(ctx.ui, &editor.theme, visible, slot);
+                let interaction = tile::folder_interaction(ctx.ui, &editor.theme, visible, hit);
                 presses.record(&visible.id, &interaction);
             }
         } else if let Some(entry) = entry {
             tile::render_tile(ctx.ui, &editor.theme, entry, slot, selected);
             if !is_playing {
-                let interaction = tile_interaction(ctx.ui, &mut editor.drag_drop, &editor.theme, entry, &visible.id, slot, mouse_pos);
+                let interaction = tile_interaction(ctx.ui, &mut editor.drag_drop, &editor.theme, entry, &visible.id, hit, mouse_pos);
                 presses.record(&visible.id, &interaction);
             }
         }
     }
 
+    ctx.ui.pop_clip_rect();
+
     if let Some(selected) = &presses.clicked { select_tile(editor, selected); }
     tile::open_from_presses(editor, &presses, mouse_pos);
-    let grid = common::Rect::new(bounds.x, grid_origin.y, bounds.width, viewport_height);
     if !is_playing && grid.contains(mouse_pos) && ctx.ui.mouse_right_just_pressed()
         && !ctx.ui.is_input_blocked_at(mouse_pos) && !presses.has_right_press() {
         header::open_new_menu(editor, mouse_pos, false);
     }
-    keyboard::mark_selected_tile(editor, ctx.ui, |index| tile_rect(index, columns, grid_origin, scroll));
+    // The ring stands a little outside its tile, so its clip starts at the header's edge.
+    let below_header = common::Rect::new(bounds.x, bounds.y + HEADER_HEIGHT, bounds.width, (bounds.height - HEADER_HEIGHT).max(0.0));
+    keyboard::mark_selected_tile(editor, ctx.ui, below_header, |index| tile_rect(index, columns, grid_origin, scroll));
 
     if assign_clicked {
         assign_selected_texture(editor, ctx.world, ctx.assets, command_history);
@@ -159,7 +166,7 @@ pub(super) fn render_asset_browser(
 }
 
 /// Select a tile and put its full relative path on the status bar — the
-/// label under the tile is ellipsized, so the path is only readable in full
+/// label under the tile is the name alone, so the path is only readable in full
 /// on the click that selects it and on the tile's tooltip. An error on the
 /// bar stays: selecting a tile is not clearing a failed save.
 fn select_tile(editor: &mut EditorContext, tile: &TileId) {

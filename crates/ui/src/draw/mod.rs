@@ -72,6 +72,29 @@ const UI_BASE_DEPTH: f32 = 900.0;
 /// with the next.
 const LAYER_BAND: f32 = 15.0;
 
+/// The alpha from which a fill hides the text under it instead of dimming it.
+const OPAQUE_ALPHA: f32 = 0.9;
+
+/// The part `first` and `second` share, its width or height zero where they share none.
+/// Edges are taken from the inputs unchanged where one holds the other, so a rectangle
+/// covered whole comes back equal to itself.
+fn overlap(first: Rect, second: Rect) -> Rect {
+    let span = |start_of_first: f32, size_of_first: f32, start_of_second: f32, size_of_second: f32| {
+        let (end_of_first, end_of_second) = (start_of_first + size_of_first, start_of_second + size_of_second);
+        if start_of_second >= start_of_first && end_of_second <= end_of_first {
+            (start_of_second, size_of_second)
+        } else if start_of_first >= start_of_second && end_of_first <= end_of_second {
+            (start_of_first, size_of_first)
+        } else {
+            let start = start_of_first.max(start_of_second);
+            (start, (end_of_first.min(end_of_second) - start).max(0.0))
+        }
+    };
+    let (x, width) = span(first.x, first.width, second.x, second.width);
+    let (y, height) = span(first.y, first.height, second.y, second.height);
+    Rect::new(x, y, width, height)
+}
+
 /// A draw list that collects all UI draw commands for a frame.
 #[derive(Debug, Clone, Default)]
 pub struct DrawList {
@@ -162,6 +185,47 @@ impl DrawList {
             0 => self.commands.push(cmd),
             i => self.elevated[i - 1].push(cmd),
         }
+    }
+
+    /// How many commands `layer` holds: the index its next command takes until the flush.
+    pub(crate) fn layer_len(&self, layer: UiLayer) -> usize {
+        self.target(layer).len()
+    }
+
+    /// Whether a filled rectangle drawn over `layer`'s first `drawn` commands covers part of
+    /// `bounds` and not all of it. Read before the flush. Each is judged as its clip leaves
+    /// it, and see-through fills are passed over: a scrim dims what it covers. So is a drag
+    /// ghost, or text under the pointer's path would blink.
+    pub(crate) fn is_cut_from_above(&self, layer: UiLayer, drawn: usize, bounds: Rect) -> bool {
+        UiLayer::ALL.into_iter().filter(|above| *above >= layer && *above != UiLayer::DragGhost).any(|above| {
+            let first = if above == layer { drawn } else { 0 };
+            let mut clips: Vec<Rect> = Vec::new();
+            self.target(above).iter().enumerate().any(|(index, command)| {
+                match command {
+                    DrawCommand::PushClipRect { bounds } => {
+                        clips.push(clips.last().map_or(*bounds, |outer| overlap(*outer, *bounds)));
+                    }
+                    DrawCommand::PopClipRect => {
+                        clips.pop();
+                    }
+                    DrawCommand::Rect { bounds: fill, color, .. } if index >= first && color.a >= OPAQUE_ALPHA => {
+                        let shown = overlap(clips.last().map_or(*fill, |clip| overlap(*clip, *fill)), bounds);
+                        return shown.width > 0.0 && shown.height > 0.0 && shown != bounds;
+                    }
+                    _ => {}
+                }
+                false
+            })
+        })
+    }
+
+    /// Take back commands recorded into `layer`, before the flush. The range must hold no
+    /// clip command, or the pair it belongs to is torn.
+    pub(crate) fn remove(&mut self, layer: UiLayer, commands: std::ops::Range<usize>) {
+        match layer.index() {
+            0 => self.commands.drain(commands),
+            index => self.elevated[index - 1].drain(commands),
+        };
     }
 
     /// Clear all draw commands and layer scopes.

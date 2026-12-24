@@ -19,7 +19,7 @@ use crate::{
     DockArea, EditorTool, Gizmo, GizmoMode, MenuBar, PanelId, Selection, Toolbar,
 };
 
-mod default_layout;
+pub(crate) mod default_layout;
 use default_layout::default_dock_area;
 
 /// What the editor chrome shows of the open song: its name (the file's, or "Untitled

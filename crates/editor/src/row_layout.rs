@@ -13,12 +13,15 @@ pub use ui::ellipsize;
 use crate::field_style::EditableFieldStyle;
 use crate::layout::GAP;
 
-
 /// Minimum width an input box may shrink to on a narrow panel. Below this
 /// an input is unusable, so degenerate panel widths accept a bounded
 /// overdraw of at most this many pixels per input instead (panel content is
 /// culled at the dock edge until real scissoring lands).
 const MIN_INPUT_WIDTH: f32 = 24.0;
+
+/// The most of a row its label column takes: on a narrow panel the labels give way
+/// (ellipsized, their tooltip whole) before the controls do.
+const MAX_LABEL_SHARE: f32 = 0.4;
 
 /// Resolved layout for one positioned field row.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -50,7 +53,7 @@ impl RowLayout {
 pub fn field_row(pos: Vec2, origin_x: f32, width: f32, style: &EditableFieldStyle) -> RowLayout {
     RowLayout {
         pos,
-        control_x: pos.x + style.label_width,
+        control_x: pos.x + style.label_width.min(width * MAX_LABEL_SHARE),
         right: origin_x + width,
     }
 }
@@ -59,6 +62,23 @@ pub fn field_row(pos: Vec2, origin_x: f32, width: f32, style: &EditableFieldStyl
 /// edge instead of floating at a fixed offset from the label column.
 pub fn remove_button_x(origin_x: f32, width: f32, button_size: f32) -> f32 {
     (origin_x + width - button_size).max(origin_x)
+}
+
+/// A path as a slot too narrow for it shows it: the file's name alone, and only a name wider
+/// than the slot is cut, from its front, so two files of one folder never read alike.
+pub fn ellipsize_path(path: &str, max_width: f32, measure: impl Fn(&str) -> f32) -> String {
+    if measure(path) <= max_width {
+        return path.to_string();
+    }
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if measure(name) <= max_width {
+        return name.to_string();
+    }
+    name.char_indices()
+        .skip(1)
+        .map(|(start, _)| format!("…{}", &name[start..]))
+        .find(|shortened| measure(shortened) <= max_width)
+        .unwrap_or_else(|| "…".to_string())
 }
 
 /// One badge+input slot inside a paired row (Vec2 X/Y, color channel column).
@@ -122,16 +142,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_field_row_keeps_the_label_column_and_moves_only_the_right_edge() {
-        // A narrower panel never shifts the controls left of the label
-        // column; only the right edge tracks the width, and an input still
-        // gets MIN_INPUT_WIDTH when the row is too cramped to fit it.
+    fn test_field_row_keeps_the_label_column_until_it_would_crowd_out_the_controls() {
+        // The label column holds its width while the row has room, gives way at its
+        // share of a narrow one, and an input still gets MIN_INPUT_WIDTH when the row
+        // is too cramped to fit it.
         let style = EditableFieldStyle::default();
         let pos = Vec2::new(26.0, 40.0);
         let row = field_row(pos, 10.0, 300.0, &style);
         assert_eq!((row.pos, row.control_x, row.right), (pos, 26.0 + style.label_width, 310.0));
         let narrow = field_row(pos, 10.0, 150.0, &style);
-        assert_eq!((narrow.control_x, narrow.right), (row.control_x, 160.0));
+        assert_eq!((narrow.control_x, narrow.right), (26.0 + 150.0 * MAX_LABEL_SHARE, 160.0));
+        assert!(narrow.available() > 150.0 - 16.0 - style.label_width, "the room the labels gave went to the control");
 
         let cramped = RowLayout { pos: Vec2::ZERO, control_x: 100.0, right: 110.0 };
         assert_eq!(cramped.clamp_width(100.0), MIN_INPUT_WIDTH, "10px of room still draws a usable input");
@@ -175,10 +196,21 @@ mod tests {
     }
 
     #[test]
+    fn test_a_shortened_path_keeps_its_file_name() {
+        let measure = |text: &str| text.chars().count() as f32;
+        let shown = |path| ellipsize_path(path, 14.0, measure);
+        assert_eq!(shown("sprites/heroes/hero_idle.png"), "hero_idle.png");
+        assert_eq!(shown("sprites/heroes/hero_walk.png"), "hero_walk.png");
+        assert_eq!(shown("sprites/heroes/hero_walk_left.png"), "…walk_left.png");
+        assert_eq!(shown("short.png"), "short.png");
+        assert_eq!(ellipsize_path("sprites", 0.5, measure), "…");
+    }
+
+    #[test]
     fn test_color_block_reserves_room_for_both_channel_rows() {
         let style = EditableFieldStyle::default();
         let height = color_block_height(&style);
-        assert_eq!(height, 42.0, "two 16px rows + 2px top + 4px inner + 4px bottom");
+        assert_eq!(height, 50.0, "two 20px rows + 2px top + 4px inner + 4px bottom");
         assert!(2.0 + style.color_input_height * 2.0 + 4.0 <= height, "the content fits inside the block");
     }
 

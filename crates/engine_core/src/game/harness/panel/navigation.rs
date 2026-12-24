@@ -4,7 +4,7 @@ use super::super::{
     directory::{Directory, Tool},
     snapshot::Scope,
 };
-use super::{wrap, Harness, Layout};
+use super::{wrap, Harness, Layout, SIZE};
 use glam::Vec2;
 use ui::{Rect, UIContext};
 use winit::keyboard::{KeyCode, PhysicalKey};
@@ -220,39 +220,42 @@ impl Harness {
         let theme = ui.theme().clone();
         let ink = theme.text.color;
         let accent = theme.text_input.focus_ring;
+        let muted = theme.text.muted_color;
+        let hint_size = theme.text.small_font_size;
         let Some(menu) = &self.navigator.menu else {
             if self.available_tools() && width >= 286. {
-                let rect = Rect::new(x + width - 153., 9., 153., 33.);
-                ui.rect_border(rect, accent, 1., 4.);
+                let rect = Rect::new(x + width - 136., 14., 136., 26.);
+                ui.rect_rounded(rect, theme.button.background, theme.button.corner_radius);
+                ui.rect_border(rect, theme.button.border, 1., theme.button.corner_radius);
                 let label = if cfg!(target_os = "macos") {
                     "Open tools   Cmd+K"
                 } else {
                     "Open tools   Ctrl+K"
                 };
-                ui.label_styled(label, Vec2::new(x + width - 141., 31.), ink, 14.);
+                ui.label_in_bounds_styled(label, rect, ui::TextAlign::Center, theme.button.text_color, hint_size, 0.);
                 self.navigator.button = Some(rect);
             }
             return false;
         };
-        ui.label_styled("Development tools", Vec2::new(x, 32.), ink, 21.);
-        ui.label_styled("Esc back", Vec2::new(x + width - 68., 31.), ink, 14.);
+        ui.label_styled("Development tools", Vec2::new(x, 32.), ink, theme.text.heading_font_size);
+        ui.label_styled("Esc back", Vec2::new(x + width - 68., 31.), muted, hint_size);
         if width < 280. || height < 290. {
             ui.label_styled(
                 "Enlarge window or Esc to return",
                 Vec2::new(x, 69.),
-                ink,
-                14.,
+                muted,
+                hint_size,
             );
             return true;
         }
-        ui.label_styled(&menu.heading(&self.chat), Vec2::new(x, 60.), ink, 14.);
+        ui.label_styled(&menu.heading(&self.chat), Vec2::new(x, 60.), muted, hint_size);
         let root = menu.source();
         let mut tail = &root[root
             .char_indices()
             .rev()
             .nth(120)
             .map_or(0, |(index, _)| index)..];
-        while ui.measure_text_styled(tail, 14.).x > width - 80. && !tail.is_empty() {
+        while ui.measure_text_styled(tail, hint_size).x > width - 80. && !tail.is_empty() {
             let mut characters = tail.chars();
             characters.next();
             tail = characters.as_str();
@@ -261,8 +264,8 @@ impl Harness {
         ui.label_styled(
             &format!("Source  {prefix}{tail}"),
             Vec2::new(x, 82.),
-            ink,
-            14.,
+            muted,
+            hint_size,
         );
         let mut top = 96.;
         for index in menu.rows(((height - 238.) / 31.) as usize) {
@@ -279,9 +282,9 @@ impl Harness {
                 &format!("{marker}   {name}"),
                 Vec2::new(x + 5., top + 21.),
                 ink,
-                15.,
+                SIZE,
             );
-            ui.label_styled(shortcut, Vec2::new(x + width - 78., top + 21.), ink, 14.);
+            ui.label_styled(shortcut, Vec2::new(x + width - 78., top + 21.), muted, hint_size);
             self.navigator.hits.push((rect, index));
             top += 31.;
         }
@@ -291,14 +294,14 @@ impl Harness {
         let lines = wrap(ui, description, width);
         let complete = lines.len() <= 4;
         for line in lines.iter().take(4) {
-            ui.label_styled(line, Vec2::new(x, top + 20.), ink, 15.);
+            ui.label_styled(line, Vec2::new(x, top + 20.), ink, SIZE);
             top += 20.;
         }
         ui.label_styled(
             &format!("{} / {}    Up, Down", menu.index + 1, menu.entries.len()),
             Vec2::new(x, height - 23.),
-            ink,
-            14.,
+            muted,
+            hint_size,
         );
         if complete && reason.is_none() {
             let rect = Rect::new(x + width - 128., height - 47., 128., 34.);
@@ -307,7 +310,7 @@ impl Harness {
                 "Open   Enter",
                 Vec2::new(x + width - 109., height - 24.),
                 ink,
-                15.,
+                SIZE,
             );
             self.navigator.button = Some(rect);
         }
@@ -352,5 +355,30 @@ mod tests {
         panel.activate_tool();
         assert!(panel.chat.library.is_some());
         assert_eq!((panel.chat.reading, panel.chat.code), (Some(0), Some(1)));
+    }
+    /// `ready` lets Enter open the tool once its description was shown whole, so a line
+    /// wrapped at one size and drawn at another would claim more than the reader saw.
+    #[test]
+    fn a_tools_description_fits_the_panel_under_the_default_theme() {
+        let mut panel = Harness::default();
+        panel.bind_project("assets");
+        panel.open = true;
+        panel.open_directory();
+        let mut ui = UIContext::new();
+        ui.load_font(include_bytes!("../../../../../editor/assets/fonts/DejaVuSans.ttf")).expect("the shipped face");
+        let width = 508.;
+        let count = panel.navigator.menu.as_ref().expect("the directory is open").entries.len();
+        for index in 0..count {
+            panel.navigator.menu.as_mut().expect("the directory is open").index = index;
+            ui.begin_frame(&input::InputHandler::new(), Vec2::new(1280., 800.));
+            assert!(panel.draw_directory(&mut ui, 0., width, 800.));
+            ui.end_frame();
+            for command in ui.draw_list().commands() {
+                if let ui::DrawCommand::Text { data, .. } = command {
+                    let right = data.position.x + ui.measure_text_styled(&data.text, data.font_size).x;
+                    assert!(right <= width + 1., "{:?} ends at {right}", data.text);
+                }
+            }
+        }
     }
 }

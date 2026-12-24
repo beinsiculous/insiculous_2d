@@ -412,11 +412,13 @@ impl PlatformerGame {
             return;
         }
 
-        let panel_rect = UIRect::new(10.0, 10.0, 220.0, 250.0);
+        // In the editor the scene view is only part of the window.
+        let corner = ctx.game_ui_bounds().position();
+        let panel_rect = UIRect::from_pos_size(corner + Vec2::new(10.0, 10.0), Vec2::new(220.0, 250.0));
         ctx.ui.panel(panel_rect);
 
         let title = ctx.strings.tr("panel.title").to_string();
-        ctx.ui.label(&title, Vec2::new(20.0, 25.0));
+        ctx.ui.label(&title, corner + Vec2::new(20.0, 25.0));
 
         let score = ctx.world.resource::<GameState>().map(|state| state.score).unwrap_or(0);
         let coins = ctx.world.resource::<GameState>().map(|state| state.coins_collected).unwrap_or(0);
@@ -424,7 +426,7 @@ impl PlatformerGame {
             "{}: {} ({} {})",
             ctx.strings.tr("panel.score"), score, coins, ctx.strings.tr("panel.coins"),
         );
-        ctx.ui.label(&score_text, Vec2::new(20.0, 50.0));
+        ctx.ui.label(&score_text, corner + Vec2::new(20.0, 50.0));
 
         let state_label = ctx.strings.tr("panel.state").to_string();
         let state_text = if let Some(player) = self.player_entity() {
@@ -436,18 +438,18 @@ impl PlatformerGame {
         } else {
             format!("{}: No player", state_label)
         };
-        ctx.ui.label(&state_text, Vec2::new(20.0, 70.0));
+        ctx.ui.label(&state_text, corner + Vec2::new(20.0, 70.0));
 
         let current_volume = ctx.settings.effective().master_volume;
         let volume_label = ctx.strings.tr("panel.volume").to_string();
-        ctx.ui.label(&volume_label, Vec2::new(20.0, 95.0));
-        let slider_rect = UIRect::new(20.0, 110.0, 190.0, 20.0);
+        ctx.ui.label(&volume_label, corner + Vec2::new(20.0, 95.0));
+        let slider_rect = UIRect::from_pos_size(corner + Vec2::new(20.0, 110.0), Vec2::new(190.0, 20.0));
         let new_volume = ctx.ui.slider("volume_slider", current_volume, slider_rect);
         if (new_volume - current_volume).abs() > f32::EPSILON {
             ctx.settings.set_master_volume(new_volume);
         }
 
-        let music_btn_rect = UIRect::new(20.0, 140.0, 90.0, 30.0);
+        let music_btn_rect = UIRect::from_pos_size(corner + Vec2::new(20.0, 140.0), Vec2::new(90.0, 30.0));
         let music_label = ctx.strings
             .tr(if ctx.audio.is_music_playing() { "panel.music_pause" } else { "panel.music_play" })
             .to_string();
@@ -455,24 +457,24 @@ impl PlatformerGame {
             self.toggle_music(ctx);
         }
 
-        let reset_btn_rect = UIRect::new(120.0, 140.0, 90.0, 30.0);
+        let reset_btn_rect = UIRect::from_pos_size(corner + Vec2::new(120.0, 140.0), Vec2::new(90.0, 30.0));
         let reset_label = ctx.strings.tr("panel.reset").to_string();
         if ctx.ui.button("reset_btn", &reset_label, reset_btn_rect) {
             self.reset_player(ctx);
         }
 
         let bar_label = ctx.strings.tr("panel.volume_bar").to_string();
-        ctx.ui.label(&bar_label, Vec2::new(20.0, 185.0));
-        let progress_rect = UIRect::new(20.0, 200.0, 190.0, 15.0);
+        ctx.ui.label(&bar_label, corner + Vec2::new(20.0, 185.0));
+        let progress_rect = UIRect::from_pos_size(corner + Vec2::new(20.0, 200.0), Vec2::new(190.0, 15.0));
         ctx.ui.progress_bar(ctx.settings.effective().master_volume, progress_rect);
 
         let help = ctx.strings.tr("panel.toggle_ui").to_string();
-        ctx.ui.label(&help, Vec2::new(20.0, 225.0));
+        ctx.ui.label(&help, corner + Vec2::new(20.0, 236.0));
 
         let font_status = ctx.strings
             .tr(if self.font_loaded { "panel.font_on" } else { "panel.font_off" })
             .to_string();
-        ctx.ui.label(&font_status, Vec2::new(140.0, 225.0));
+        ctx.ui.label(&font_status, corner + Vec2::new(140.0, 236.0));
     }
 }
 

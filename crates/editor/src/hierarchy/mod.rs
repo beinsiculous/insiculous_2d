@@ -10,10 +10,12 @@ use std::collections::HashSet;
 use ecs::{EntityId, Name, Scripts, World, WorldHierarchyExt};
 
 use crate::drag_drop::{DragDropState, DragPayload};
+use crate::icons::{draw_chevron, Icon};
 pub use script_open::{open_from_script_rows, ScriptRowButton, ScriptRowPress, ScriptRowPresses};
 use crate::layout::{LINE_HEIGHT, PADDING};
 use crate::theme::EditorTheme;
 use crate::Selection;
+use type_icon::{draw_type_icon, entity_icon, TYPE_ICON_COLUMN};
 use ui::Color;
 
 /// Row height for each entity: a tree packs more rows into the same panel
@@ -372,7 +374,8 @@ impl HierarchyPanel {
         }
 
         let label = script_display_label(script);
-        draw_row_label(ctx.ui, ctx.theme, &label, common::Rect::new(x, y, (bounds.right() - x).max(0.0), ROW_HEIGHT));
+        let name_x = draw_type_icon(ctx.ui, ctx.theme, Icon::Script, x + ARROW_WIDTH, y);
+        draw_row_label(ctx.ui, ctx.theme, &label, common::Rect::new(name_x, y, (bounds.right() - name_x).max(0.0), ROW_HEIGHT));
     }
 
     fn render_row(
@@ -403,7 +406,7 @@ impl HierarchyPanel {
         let is_hovered = ctx.ui.is_pointer_over(row_rect);
         let dragging_script = matches!(ctx.drag_drop.dragging_payload(), Some(DragPayload::Script { .. }));
         if dragging_script && is_hovered {
-            ctx.ui.rect_border(row_rect, ctx.theme.accent_blue, 1.5, 0.0);
+            ctx.ui.rect_border(row_rect, ctx.theme.accent_cyan, 1.5, 0.0);
         }
 
         if let Some((payload, _pos)) = ctx.drag_drop.take_drop_in(row_rect) {
@@ -436,11 +439,12 @@ impl HierarchyPanel {
                 }
             }
 
-            let arrow = if is_expanded { "▼" } else { "▶" };
-            draw_row_label(ctx.ui, ctx.theme, arrow, common::Rect::new(x, y, ARROW_WIDTH, ROW_HEIGHT));
+            let arrow = common::Rect::new(x, y, ARROW_WIDTH, ROW_HEIGHT);
+            draw_chevron(ctx.ui, arrow, !is_expanded, ctx.theme.text_secondary);
         }
 
-        let name_x = x + if has_children { ARROW_WIDTH } else { 0.0 };
+        // Every row keeps the arrow's column, so siblings with and without children line up.
+        let name_x = x + ARROW_WIDTH + TYPE_ICON_COLUMN;
         let geometry = RowGeometry {
             x,
             name_x,
@@ -513,6 +517,7 @@ impl HierarchyPanel {
             ctx.ui.rect(row.row_rect, ctx.theme.hover_fill);
         }
 
+        draw_type_icon(ctx.ui, ctx.theme, entity_icon(ctx.world, entity), row.x + ARROW_WIDTH, row.row_rect.y);
         let name = crate::entity_names::entity_display_name(ctx.world, entity);
         let name_rect = common::Rect::new(row.name_x, row.row_rect.y, (bounds.right() - row.name_x).max(0.0), ROW_HEIGHT);
         draw_row_label(ctx.ui, ctx.theme, &name, name_rect);
@@ -570,6 +575,7 @@ fn script_display_label(script: &ecs::ScriptRef) -> String {
 }
 
 mod rename;
+mod type_icon;
 mod script_open;
 
 #[cfg(test)]

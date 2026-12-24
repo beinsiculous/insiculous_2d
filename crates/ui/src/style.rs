@@ -210,8 +210,14 @@ impl Default for TooltipStyle {
 pub struct TextStyle {
     /// Text color
     pub color: Color,
+    /// Color of hints and captions beside the text they explain
+    pub muted_color: Color,
     /// Font size in pixels
     pub font_size: f32,
+    /// Font size of hints and captions
+    pub small_font_size: f32,
+    /// Font size of titles
+    pub heading_font_size: f32,
     /// Line height multiplier
     pub line_height: f32,
 }
@@ -220,7 +226,10 @@ impl Default for TextStyle {
     fn default() -> Self {
         Self {
             color: Color::WHITE,
+            muted_color: Color::LIGHT_GRAY,
             font_size: 16.0,
+            small_font_size: 13.0,
+            heading_font_size: 20.0,
             line_height: 1.2,
         }
     }

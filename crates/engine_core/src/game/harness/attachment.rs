@@ -285,6 +285,7 @@ impl<G: Game> GameRunner<G> {
             }
         }
         panel.tool_frame(&mut self.game, &mut self.scene.world);
+        panel.composer.bottom_inset = self.game.chat_bottom_inset();
         panel.draw(&mut self.ui);
     }
 }

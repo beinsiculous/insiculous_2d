@@ -222,7 +222,7 @@ pub fn render_group(
     let mut picked = None;
     for (index, toggle) in ViewToggle::ALL.into_iter().enumerate() {
         let id = format!("view_toggle_{}", toggle.name());
-        let look = if toggles.is_on(toggle) { ButtonLook::On } else { ButtonLook::Plain };
+        let look = if toggles.is_on(toggle) { ButtonLook::Raised } else { ButtonLook::Plain };
         if segment_button(ui, theme, &id, toggle.icon(), toggle_bounds(index), look, &toggle.tooltip()) {
             picked = Some(ViewGroupAction::Toggle(toggle));
         }

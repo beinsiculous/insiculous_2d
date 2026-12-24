@@ -58,19 +58,12 @@ pub(super) fn render_inspector(
     let entity_id = match selected {
         Some(id) => id,
         None => {
-            let empty_rect = common::Rect::new(
-                content_x,
-                bounds.y + padding,
-                (bounds.width - 2.0 * padding).max(0.0),
-                line_height,
-            );
-            ui.label_in_bounds_styled(
+            editor::draw_empty_state(
+                ui,
+                &editor.theme,
+                bounds,
                 "No selection",
-                empty_rect,
-                ui::TextAlign::Left,
-                editor.theme.text_muted,
-                editor.theme.fonts.body,
-                0.0,
+                "Click an entity in the scene or in the Hierarchy to edit its components.",
             );
             return;
         }
@@ -129,7 +122,7 @@ pub(super) fn render_inspector(
             0.0,
         ),
     }
-    y += heading_size;
+    y += heading_size + editor::layout::GAP;
     let detail_size = editor.theme.fonts.small;
     ui.label_in_bounds_styled(
         &detail,

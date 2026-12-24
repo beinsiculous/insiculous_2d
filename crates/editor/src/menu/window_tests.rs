@@ -48,7 +48,7 @@ fn a_file_dropdown_draws_above_the_narrow_overlay_and_its_row_alone_receives_the
     let mut ui = UIContext::new();
     let mut input = input::InputHandler::new();
     context.menu_bar.open_menu = Some(0);
-    context.menu_bar.layout_titles(390.0);
+    context.menu_bar.layout_titles(&ui::UIContext::new(), 390.0);
     let mut underlying_clicked = false;
     let row = Rect::new(20.0, 104.0, 100.0, 20.0);
     let mut draw = |ui: &mut UIContext| {

@@ -16,6 +16,7 @@ use ui::{Rect, UIContext};
 pub use crate::composite_rows::{edit_color, edit_vec2};
 pub use crate::field_style::{EditResult, EditableFieldStyle, FieldEdit, FieldId, WidgetSlot};
 use crate::inspector::InspectorStyle;
+pub use crate::inspector_toggles::{ColorRowFrame, InspectorToggles};
 use crate::row_layout::{color_block_height, field_row, scrub_step, RowLayout};
 
 /// One inspector render pass: the UI context, the two styles and the
@@ -85,33 +86,6 @@ pub struct EditableInspector<'a> {
     /// The colour the popup edited to, for that row to write out.
     color_editor_pending: Option<Vec4>,
     toggles: InspectorToggles,
-}
-
-/// One colour row as it drew this frame: which field of its component it
-/// is, where its swatch landed, and the colour it showed. The colour editor
-/// is drawn by a pass of its own, before the panels, so this is how it
-/// learns where to hang and what to show.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ColorRowFrame {
-    pub field_index: usize,
-    pub anchor: Rect,
-    pub value: Vec4,
-}
-
-/// What this component's header, disclosure and swatch asked for this
-/// frame. The registry block drains it into the inspector's view state,
-/// which the editor functions themselves know nothing about.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
-pub struct InspectorToggles {
-    /// The header row was clicked: collapse an open section, open a
-    /// collapsed one.
-    pub header: bool,
-    /// The Advanced disclosure row was clicked.
-    pub advanced: bool,
-    /// A colour row's swatch was clicked: open the editor on it.
-    pub open_color_editor: Option<ColorRowFrame>,
-    /// The colour row the editor is already open on drew this frame.
-    pub color_row_seen: Option<ColorRowFrame>,
 }
 
 impl<'a> EditableInspector<'a> {
@@ -199,12 +173,18 @@ impl<'a> EditableInspector<'a> {
     /// the label and its value, advancing by the height the editable form
     /// would have taken so the panel measures the same either way.
     fn quiet_row(&mut self, label: &str, value: &str, height: f32) {
-        if self.collapsed {
-            return;
+        if !self.collapsed {
+            crate::read_only_rows::value_row(self.ui, label, value, self.row(), self.style);
+            self.advance(height);
         }
-        let layout = self.row();
-        crate::read_only_rows::value_row(self.ui, label, value, layout, self.style);
-        self.advance(height);
+    }
+
+    /// [`Self::quiet_row`] for an asset's path.
+    fn quiet_path_row(&mut self, label: &str, path: &str) {
+        if !self.collapsed {
+            crate::read_only_rows::path_row(self.ui, label, path, self.row(), self.style);
+            self.advance(self.style.row_height);
+        }
     }
 
     /// A disclosure for the fields most entities never touch. The row
@@ -250,6 +230,8 @@ impl<'a> EditableInspector<'a> {
         }
         let marker = if self.collapsed { CLOSED_MARKER } else { OPEN_MARKER };
         let header_y = self.current_y;
+        let header_row = Rect::new(self.x, header_y, self.width, self.style.row_height);
+        self.ui.rect_rounded(header_row, self.style.header_fill, 2.0);
         self.current_y = component_header(
             self.ui,
             &format!("{marker} {type_name}"),
@@ -339,7 +321,7 @@ impl<'a> EditableInspector<'a> {
                 .texture_display
                 .clone()
                 .unwrap_or_else(|| format!("#{}", sprite.texture_handle));
-            self.quiet_row(label, &shown, self.style.row_height);
+            self.quiet_path_row(label, &shown);
             return EditResult::Unchanged;
         }
         let (_, layout) = self.next_field();
@@ -361,7 +343,7 @@ impl<'a> EditableInspector<'a> {
     /// sound dropped from the asset browser.
     pub fn sound(&mut self, label: &str, path: &str, drag_drop: &mut crate::DragDropState) -> EditResult<String> {
         if self.is_quiet() {
-            self.quiet_row(label, path, self.style.row_height);
+            self.quiet_path_row(label, path);
             return EditResult::Unchanged;
         }
         let (_, layout) = self.next_field();

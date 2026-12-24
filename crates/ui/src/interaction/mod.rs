@@ -102,6 +102,9 @@ pub struct WidgetPersistentState {
     pub seen_this_frame: bool,
     /// Text-editing state (buffer, cursor, selection) for input widgets
     pub edit: TextEditState,
+    /// How far a focused field's text is scrolled left, in points, so its caret stays in
+    /// view when the text is longer than the field.
+    pub(crate) edit_scroll: f32,
     /// In-flight drag-scrub gesture on a numeric input, if any
     pub scrub: Option<ScrubState>,
     /// Whether the edit buffer still holds the value seeded on focus without

@@ -2,7 +2,7 @@
 
 use glam::Vec2;
 use ui::{Rect, UIContext, WidgetState};
-use crate::{theme::EditorTheme, menu::{Menu, MenuBar, MenuItem}};
+use crate::{icons::draw_chevron, theme::EditorTheme, menu::{Menu, MenuBar, MenuItem}};
 use super::{DockArea, DockPosition, PanelId, TabGroup, DRAG_DWELL_FRAMES, HEADER_HEIGHT};
 
 const CHEVRON_SIZE: f32 = 16.0;
@@ -11,15 +11,16 @@ pub(super) const MIN_TAB_WIDTH: f32 = 48.0;
 /// The widest a tab grows: sized by its title, never to fill the strip, or the content
 /// under a two-tab strip reads as belonging to whichever tab it happens to sit below.
 pub(super) const MAX_TAB_WIDTH: f32 = 4.0 * MIN_TAB_WIDTH;
-const TAB_LABEL_INSET: f32 = 6.0;
+const TAB_LABEL_INSET: f32 = crate::layout::PADDING;
+const ACTIVE_TAB_RULE_HEIGHT: f32 = 2.0;
 const HEADER_SEPARATOR_HEIGHT: f32 = 1.0;
 
-fn draw_header_title(ui: &mut UIContext, theme: &EditorTheme, title: &str, bounds: Rect, inset: f32) {
+fn draw_header_title(ui: &mut UIContext, theme: &EditorTheme, title: &str, bounds: Rect, inset: f32, color: ui::Color) {
     let text_bounds = Rect { height: bounds.height - HEADER_SEPARATOR_HEIGHT, ..bounds };
     let available_width = (bounds.width - 2.0 * inset).max(0.0);
     let label = crate::ellipsize(title, available_width, |text| ui.measure_text_styled(text, theme.fonts.body).x);
     ui.push_clip_rect(text_bounds);
-    ui.label_in_bounds_styled(&label, text_bounds, ui::TextAlign::Left, theme.text_primary, theme.fonts.body, inset);
+    ui.label_in_bounds_styled(&label, text_bounds, ui::TextAlign::Left, color, theme.fonts.body, inset);
     ui.pop_clip_rect();
 }
 
@@ -61,22 +62,6 @@ pub(crate) fn resized_size(
     raw.clamp(min_size, max.max(min_size))
 }
 
-/// Draw the collapse chevron with line primitives (no font-coverage risk):
-/// ▾ when expanded (click to collapse), ▸ when collapsed (click to expand).
-fn draw_chevron(ui: &mut UIContext, bounds: Rect, collapsed: bool, theme: &EditorTheme) {
-    let center = bounds.center();
-    let color = theme.accent_cyan;
-    if collapsed {
-        // Pointing right
-        ui.line(Vec2::new(center.x - 2.0, center.y - 4.0), Vec2::new(center.x + 2.0, center.y), color, 2.0);
-        ui.line(Vec2::new(center.x + 2.0, center.y), Vec2::new(center.x - 2.0, center.y + 4.0), color, 2.0);
-    } else {
-        // Pointing down
-        ui.line(Vec2::new(center.x - 4.0, center.y - 2.0), Vec2::new(center.x, center.y + 2.0), color, 2.0);
-        ui.line(Vec2::new(center.x, center.y + 2.0), Vec2::new(center.x + 4.0, center.y - 2.0), color, 2.0);
-    }
-}
-
 /// The one collapse button, reserved independently of the group's tabs.
 pub(super) fn chevron_bounds(group: &TabGroup) -> Rect {
     let padding = (HEADER_HEIGHT - CHEVRON_SIZE) / 2.0;
@@ -113,7 +98,7 @@ impl DockArea {
             let result = ui.interact(format!("group_collapse_{}", group.panels[0].0).as_str(), chevron, true);
             if result.state == WidgetState::Hovered { ui.rect_rounded(chevron, theme.menu_open_highlight, 3.0); }
             let collapsed = !overlay && (group.collapsed || self.budget_collapsed.contains(&index));
-            draw_chevron(ui, chevron, collapsed, theme);
+            draw_chevron(ui, chevron, collapsed, theme.text_secondary);
             ui.tooltip(chevron, if collapsed { "Expand" } else { "Collapse" });
             // The collapsed strip has no tabs to right-press, so the strip itself opens the
             // active tab's menu; registered after the chevron, which keeps first claim.
@@ -123,8 +108,8 @@ impl DockArea {
         }
         if let Some(scene) = self.get_panel(PanelId::SCENE_VIEW) {
             let header = Rect::new(scene.bounds.x, scene.bounds.y, scene.bounds.width, HEADER_HEIGHT);
-            ui.rect(header, theme.surface_2);
-            draw_header_title(ui, theme, &scene.title, header, crate::layout::PADDING);
+            ui.rect(header, theme.chrome);
+            draw_header_title(ui, theme, &scene.title, header, crate::layout::PADDING, theme.text_primary);
         }
         if let Some(id) = clicked_tab { ui.clear_text_focus(); self.reveal(id); }
         self.finish_tab_press_frame(ui, theme);
@@ -173,12 +158,13 @@ impl DockArea {
     /// Forget the rest a drag had built up, so the next drag starts from nothing.
     pub fn end_drag(&mut self) { self.drag_dwell = None; }
 
-    /// A tab's width before any pressure: its measured title between the label insets,
+    /// A tab's width before any pressure: its measured title between the label insets, in
+    /// whole points so that taking the insets off again never leaves less than the title,
     /// never narrower than the minimum nor wider than four of them. A title the strips
     /// have not measured yet (a layout call before the first draw) counts as two minimums.
     fn natural_tab_width(&self, id: PanelId) -> f32 {
         let measured = self.title_widths.iter().find(|(tab, _)| *tab == id)
-            .map_or(2.0 * MIN_TAB_WIDTH, |(_, width)| *width + 2.0 * TAB_LABEL_INSET);
+            .map_or(2.0 * MIN_TAB_WIDTH, |(_, width)| width.ceil() + 2.0 * TAB_LABEL_INSET);
         measured.clamp(MIN_TAB_WIDTH, MAX_TAB_WIDTH)
     }
 
@@ -231,22 +217,28 @@ impl DockArea {
     fn render_tabs(&mut self, ui: &mut UIContext, theme: &EditorTheme, index: usize) -> Option<PanelId> {
         self.measure_titles(ui, theme, index);
         let (tabs, overflow) = self.tab_layout(index);
+        let strip = Rect { height: HEADER_HEIGHT, ..self.groups[index].bounds };
+        ui.rect(strip, theme.chrome);
         let mut clicked = None;
         for (id, bounds) in tabs {
             let Some(panel) = self.get_panel(id) else { continue; };
             let active = self.groups[index].active == id;
             let result = ui.interact(format!("dock_tab_{}", id.0).as_str(), bounds, true);
             let background = if result.state == WidgetState::Hovered { theme.menu_open_highlight }
-                else if active { theme.surface_2 } else { theme.surface_1 };
+                else if active { theme.surface_1 } else { theme.chrome };
             ui.rect(bounds, background);
-            // The active tab joins the content; inactive tabs retain the bottom separator.
-            if !active {
+            // The active tab wears the body's tone and joins the content under a rule along
+            // its top; the others stay in the strip's tone over the bottom separator.
+            if active {
+                ui.rect(Rect::new(bounds.x, bounds.y, bounds.width, ACTIVE_TAB_RULE_HEIGHT), theme.text_muted);
+            } else {
                 ui.rect(
                     Rect::new(bounds.x, bounds.bottom() - HEADER_SEPARATOR_HEIGHT, bounds.width, HEADER_SEPARATOR_HEIGHT),
                     theme.border_subtle,
                 );
             }
-            draw_header_title(ui, theme, &panel.title, bounds, TAB_LABEL_INSET);
+            let title_color = if active { theme.text_primary } else { theme.text_secondary };
+            draw_header_title(ui, theme, &panel.title, bounds, TAB_LABEL_INSET, title_color);
             ui.tooltip(bounds, if panel.hint.is_empty() { &panel.title } else { panel.hint });
             if self.focused_tab == Some(id) { ui.rect_border(bounds, theme.focus_ring, 2.0, 2.0); }
             if ui.mouse_right_just_pressed() && matches!(result.state, WidgetState::Hovered | WidgetState::Active) {
@@ -297,7 +289,7 @@ impl DockArea {
         let bounds = group.bounds;
         let id = group.active;
         ui.begin_overlay_in(ui::UiLayer::PanelChrome, bounds);
-        ui.panel_styled(bounds, theme.surface_2, theme.border_subtle, 1.0);
+        ui.panel_styled(bounds, theme.chrome, theme.border_subtle, 1.0);
         let result = ui.interact(format!("group_narrow_{}", group.panels[0].0).as_str(), bounds, true);
         if let Some(panel) = self.get_panel(id) {
             if let Some(initial) = panel.title.chars().next() {
@@ -307,7 +299,7 @@ impl DockArea {
         }
         let padding = (bounds.width - CHEVRON_SIZE) / 2.0;
         let chevron = Rect::new(bounds.x + padding, bounds.bottom() - padding - CHEVRON_SIZE, CHEVRON_SIZE, CHEVRON_SIZE);
-        draw_chevron(ui, chevron, true, theme);
+        draw_chevron(ui, chevron, true, theme.text_secondary);
         if self.focused_tab.is_some_and(|tab| group.panels.contains(&tab)) { ui.rect_border(bounds, theme.focus_ring, 2.0, 2.0); }
         if ui.mouse_right_just_pressed() && matches!(result.state, WidgetState::Hovered | WidgetState::Active) {
             self.focused_tab = Some(id);
@@ -325,7 +317,7 @@ impl DockArea {
             let bounds = self.resize_handle_bounds(group);
             let result = ui.interact(format!("resize_group_{}", group.panels[0].0).as_str(), bounds, true);
             if result.state == WidgetState::Hovered || result.dragging {
-                ui.rect(bounds, theme.accent_cyan);
+                ui.rect(bounds, theme.control_border);
                 ui.request_cursor(if Self::is_side(group.position) { ui::CursorIcon::ColResize } else { ui::CursorIcon::RowResize });
             }
             if result.dragging {

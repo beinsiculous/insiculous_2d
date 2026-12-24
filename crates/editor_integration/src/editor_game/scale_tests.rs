@@ -388,9 +388,11 @@ fn the_inner_hud_and_bottom_right_scene_button_stay_physical_at_editor_scale() {
     harness.step(STEP, &[]);
     assert_eq!(harness.game().inner.seen_scale, 1.0);
     assert_eq!(harness.game().inner.seen_window, WINDOW);
-    for label in ["Inner HUD", "Tail button"] {
+    // A scene button is drawn at the theme's own body size, unscaled like the inner HUD's.
+    let body_size = harness.game().editor.theme.fonts.body;
+    for (label, font_size) in [("Inner HUD", 14.0), ("Tail button", body_size)] {
         assert!(harness.ui_commands().iter().any(|command| matches!(command,
-            DrawCommand::Text { data, .. } if data.text == label && data.font_size == 14.0)));
+            DrawCommand::Text { data, .. } if data.text == label && data.font_size == font_size)));
     }
     let clip = harness.game().editor.scene_view_bounds().unwrap();
     let physical_clip = Rect::new(clip.x * 1.5, clip.y * 1.5, clip.width * 1.5, clip.height * 1.5);

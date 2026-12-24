@@ -60,7 +60,7 @@ impl Layout {
         enabled: bool,
     ) {
         let theme = ui.theme().clone();
-        let accent = theme.text_input.focus_ring;
+        let accent = theme.text.muted_color;
         let top = position.y - SIZE;
         if self.markup.headings.contains(&index) {
             ui.rect(

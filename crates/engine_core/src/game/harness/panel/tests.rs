@@ -88,3 +88,22 @@ fn locating_a_wrapped_diagnostic_preserves_earlier_rows_for_page_up() {
     assert!(layout.lines[scroll + 5].starts_with("> "));
     assert!(layout.lines[..scroll].concat().contains("1  earlier π"));
 }
+
+#[test]
+fn an_open_chat_leaves_the_games_bottom_strip_uncovered_at_every_scale() {
+    for scale in [1.0, 1.5] {
+        let mut ui = UIContext::new();
+        ui.set_pixels_per_point(scale);
+        ui.begin_frame(&input::InputHandler::new(), Vec2::new(1280.0, 800.0));
+        let mut panel = Harness { open: true, ..Default::default() };
+        panel.composer.bottom_inset = 22.0 * scale;
+        panel.draw(&mut ui);
+        ui.end_frame();
+        let clip = ui.draw_list().commands().iter().find_map(|command| match command {
+            ui::DrawCommand::PushClipRect { bounds } => Some(*bounds),
+            _ => None,
+        });
+        let bottom = clip.expect("the chat draws in its own clip").bottom();
+        assert!((bottom - (800.0 - 22.0 * scale)).abs() < 0.01, "at {scale} the chat ends at {bottom}");
+    }
+}

@@ -6,6 +6,7 @@ mod edit_field;
 mod text;
 mod text_input;
 mod tooltip;
+mod whole_label;
 mod widgets;
 
 pub use cursor::CursorIcon;
@@ -13,6 +14,8 @@ pub use text_input::{FloatFieldOpts, FloatInputResult};
 
 #[cfg(test)]
 mod scrub_tests;
+#[cfg(test)]
+mod long_value_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -43,6 +46,7 @@ use crate::{
 };
 
 use tooltip::TooltipState;
+use whole_label::WholeLabel;
 
 /// The main UI context for immediate-mode UI rendering.
 ///
@@ -86,6 +90,8 @@ pub struct UIContext {
     tooltip_state: TooltipState,
     /// The pointer shape this frame's widgets asked for
     requested_cursor: CursorIcon,
+    /// Labels to take back at the frame's end if an overlay cut them
+    whole_labels: Vec<WholeLabel>,
 }
 
 impl Default for UIContext {
@@ -103,6 +109,7 @@ impl UIContext {
             edit_commits: Vec::new(),
             tooltip_state: TooltipState::default(),
             requested_cursor: CursorIcon::Default,
+            whole_labels: Vec::new(),
             theme: Theme::default(),
             pixels_per_point: 1.0,
             window_size: Vec2::new(800.0, 600.0),
@@ -141,6 +148,7 @@ impl UIContext {
     pub fn begin_frame(&mut self, input: &InputHandler, window_size: Vec2) {
         self.interaction.begin_frame(input);
         self.draw_list.clear();
+        self.whole_labels.clear();
         self.edit_commits.clear();
         self.window_size = window_size;
         // A pointer shape is what this frame's widgets see under the pointer,
@@ -153,6 +161,7 @@ impl UIContext {
     pub fn begin_frame_dt(&mut self, input: &InputHandler, window_size: Vec2, dt: f32) {
         self.interaction.begin_frame_dt(input, dt);
         self.draw_list.clear();
+        self.whole_labels.clear();
         self.edit_commits.clear();
         self.window_size = window_size;
         self.requested_cursor = CursorIcon::Default;
@@ -164,6 +173,7 @@ impl UIContext {
         // frame, not at the call, so it lands on its own layer whatever the
         // ordering of the frame's begin/end overlay scopes was.
         self.end_frame_tooltip();
+        self.drop_cut_labels();
         // Elevated layers (popups, modals, drag ghosts) flush after the
         // content stream so they physically escape any panel clip pairs.
         self.draw_list.flush_layers();

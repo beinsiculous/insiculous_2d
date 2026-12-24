@@ -9,6 +9,7 @@ use crate::theme::EditorTheme;
 
 mod actions;
 mod dropdown;
+pub(crate) use dropdown::{draw_check, menu_row, MARK_COLUMN};
 mod keyboard;
 mod scale;
 mod window;
@@ -347,7 +348,7 @@ impl MenuBar {
     ///
     /// Returns the label of the clicked menu item, if any.
     pub fn render(&mut self, ui: &mut UIContext, window_width: f32, theme: &EditorTheme) -> Option<String> {
-        self.layout_titles(window_width);
+        self.layout_titles(ui, window_width);
         let toggled = self.render_title_bar(ui, theme);
         self.apply_toggle(toggled);
         self.render_open_dropdown(ui, theme)
@@ -355,14 +356,13 @@ impl MenuBar {
 
     /// Phase 1 — compute the bar bounds and each menu title's bounds.
     /// Pure geometry: no drawing, no state transitions.
-    fn layout_titles(&mut self, window_width: f32) {
+    fn layout_titles(&mut self, ui: &UIContext, window_width: f32) {
         let height = self.height();
         self.bounds = Rect::new(0.0, 0.0, window_width, height);
 
         let mut x = self.item_padding;
         for menu in &mut self.menus {
-            // Wider than the text for better readability
-            let title_width = menu.title.len() as f32 * 10.0 + self.item_padding * 3.0;
+            let title_width = ui.measure_text(&menu.title).x + 2.0 * crate::layout::PADDING;
             menu.bounds = Rect::new(x, 0.0, title_width, height);
             x += title_width + self.item_spacing;
         }
@@ -371,7 +371,7 @@ impl MenuBar {
     /// Phase 2 — draw the bar background and title buttons.
     /// Returns the index of a title that was clicked this frame, if any.
     fn render_title_bar(&mut self, ui: &mut UIContext, theme: &EditorTheme) -> Option<usize> {
-        ui.rect(self.bounds, theme.surface_2);
+        ui.rect(self.bounds, theme.chrome);
 
         let mut toggled = None;
         for (index, menu) in self.menus.iter().enumerate() {
@@ -380,9 +380,10 @@ impl MenuBar {
             }
 
             let id = format!("menu_{}", menu.title);
-            if ui.button(id.as_str(), &menu.title, menu.bounds) {
+            if dropdown::menu_row(ui, theme, id.as_str(), menu.bounds, true) {
                 toggled = Some(index);
             }
+            ui.label_in_bounds_styled(&menu.title, menu.bounds, ui::TextAlign::Center, theme.text_primary, theme.fonts.body, 0.0);
         }
         toggled
     }

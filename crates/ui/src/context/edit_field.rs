@@ -145,6 +145,7 @@ impl UIContext {
             let text = seed_on_focus();
             let state = self.interaction.get_state(id);
             state.edit.set_text_select_all(&text);
+            state.edit_scroll = 0.0;
             state.edit_buffer_untouched = true;
             return;
         }
@@ -157,7 +158,8 @@ impl UIContext {
         let font_size = self.theme.text_input.font_size;
         let text = self.interaction.get_state(id).edit.text.clone();
         let widths = self.prefix_widths(&text, font_size, params.font);
-        let local_x = mouse_x - (params.bounds.x + padding);
+        let scroll = self.interaction.get_state(id).edit_scroll;
+        let local_x = mouse_x - (params.bounds.x + padding) + scroll;
         self.interaction.get_state(id).edit.cursor_from_click(&widths, local_x);
     }
 
@@ -210,7 +212,7 @@ impl UIContext {
 
             let edit = self.interaction.get_state(id).edit.clone();
             let invalid = !is_valid(&edit.text);
-            self.draw_text_input_editing_invalid(params.bounds, &edit, invalid, params.font);
+            self.draw_text_input_editing_invalid(id, params.bounds, &edit, invalid, params.font);
             return EditFieldEvent::Editing {
                 text: edit.text,
                 invalid,
@@ -238,11 +240,12 @@ impl UIContext {
     }
 
     /// Draw a focused text input: box, selection band, text, and caret,
-    /// clipped to the bounds so long edits don't overflow. `invalid` adds a
+    /// clipped to the bounds and scrolled so the caret is always in view. `invalid` adds a
     /// red border while focused. Every measurement uses `font`, the face
     /// the text is drawn in.
     pub(crate) fn draw_text_input_editing_invalid(
         &mut self,
+        id: WidgetId,
         bounds: Rect,
         edit: &TextEditState,
         invalid: bool,
@@ -268,7 +271,12 @@ impl UIContext {
         self.push_clip_rect(bounds);
 
         let widths = self.prefix_widths(&edit.text, style.font_size, font);
-        let text_origin_x = bounds.x + style.padding;
+        let caret_offset = widths[edit.cursor.min(widths.len() - 1)];
+        let text_width = widths.last().copied().unwrap_or(0.0);
+        let room = (bounds.width - 2.0 * style.padding - CARET_WIDTH).max(0.0);
+        let state = self.interaction.get_state(id);
+        state.edit_scroll = scroll_to_caret(state.edit_scroll, caret_offset, text_width, room);
+        let text_origin_x = bounds.x + style.padding - state.edit_scroll;
         // Vertical band for selection/caret: centered, sized from the font
         let band_height = (style.font_size * 1.2).min(bounds.height - 2.0);
         let band_y = bounds.y + (bounds.height - band_height) / 2.0;
@@ -283,13 +291,14 @@ impl UIContext {
             );
         }
 
-        let text_pos = self.text_pos_in_bounds_with_font(
+        let mut text_pos = self.text_pos_in_bounds_with_font(
             &edit.text, bounds, TextAlign::Left, style.font_size, style.padding, font,
         );
+        text_pos.x = text_origin_x;
         self.draw_text_with_font(font, &edit.text, text_pos, style.text_color, style.font_size);
 
         // Caret at the cursor position
-        let caret_x = text_origin_x + widths[edit.cursor.min(widths.len() - 1)];
+        let caret_x = text_origin_x + caret_offset;
         self.rect(
             Rect::new(caret_x, band_y, CARET_WIDTH, band_height),
             style.cursor_color,
@@ -298,7 +307,8 @@ impl UIContext {
         self.pop_clip_rect();
     }
 
-    /// Draw a text input box (shared by unfocused and committed states).
+    /// Draw a text input box (shared by unfocused and committed states). A value wider
+    /// than the box ends in an ellipsis inside it, and its tooltip carries the whole.
     pub(crate) fn draw_text_input_box(&mut self, bounds: Rect, text: &str, highlighted: bool, font: Option<FontHandle>) {
         let style = self.theme.text_input;
         let background = if highlighted { style.background_focused } else { style.background };
@@ -307,9 +317,23 @@ impl UIContext {
         self.rect_rounded(bounds, background, style.corner_radius);
         self.rect_border(bounds, border, style.border_width, style.corner_radius);
 
+        let room = (bounds.width - 2.0 * style.padding).max(0.0);
+        let shown = crate::ellipsize(text, room, |candidate| {
+            self.measure_text_with_font(candidate, style.font_size, font).x
+        });
         let text_pos = self.text_pos_in_bounds_with_font(
-            text, bounds, TextAlign::Left, style.font_size, style.padding, font,
+            &shown, bounds, TextAlign::Left, style.font_size, style.padding, font,
         );
-        self.draw_text_with_font(font, text, text_pos, style.text_color, style.font_size);
+        self.draw_text_with_font(font, &shown, text_pos, style.text_color, style.font_size);
+        if shown != text {
+            self.tooltip(bounds, text);
+        }
     }
+}
+
+/// The scroll that keeps a caret `caret` points into the text inside a field with `room`
+/// points for it, moving `scroll` no further than it has to and never past the text's end.
+fn scroll_to_caret(scroll: f32, caret: f32, text_width: f32, room: f32) -> f32 {
+    let furthest = (text_width - room).max(0.0);
+    scroll.min(caret).max(caret - room).clamp(0.0, furthest)
 }

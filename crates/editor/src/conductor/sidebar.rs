@@ -117,6 +117,8 @@ pub fn render_sidebar(
         }
         match (section, context.song) {
             (SidebarSection::Song, _) => song_section(&mut walk, state, context),
+            // The other tabs have no Songs list to point at; side by side, Song's note is in view.
+            (_, None) if section_tabs.is_some() => walk.note("Open one in the Song tab, or File → Open Song..."),
             (_, None) => {}
             (SidebarSection::Parts, Some(song)) => blocks::parts(&mut walk, song, state.active_track),
             (SidebarSection::Instruments, Some(song)) => blocks::instruments(&mut walk, song),
@@ -149,7 +151,7 @@ fn render_section_tabs(
     tabs: Rect,
 ) -> Vec<ConductorAction> {
     let mut actions = Vec::new();
-    ui.rect(tabs, theme.surface_2);
+    ui.rect(tabs, theme.chrome);
     let width = tabs.width / SidebarSection::ALL.len() as f32;
     for (index, section) in SidebarSection::ALL.into_iter().enumerate() {
         let tab = Rect::new(tabs.x + index as f32 * width, tabs.y, width, tabs.height);
@@ -170,30 +172,27 @@ fn render_section_tabs(
 /// The song's name and state, the path field, its author and license, the Loop switch and
 /// the Songs list.
 fn song_section(walk: &mut SidebarWalk, state: &ConductorState, context: &SidebarContext) {
-    match context.song {
-        Some(song) => {
-            let name = context.song_path.unwrap_or("Untitled song");
-            let mark = if song.is_dirty() { " · unsaved" } else { " · saved" };
-            walk.heading(&format!("Song · {name}{mark}"));
-            let shown = context.song_path.unwrap_or(context.default_path);
-            if let Some(typed) = walk.field(path_field_id(), "Path", shown) {
-                if context.enter_pressed {
-                    walk.push(ConductorAction::SaveSongTo(typed));
-                }
-            }
-            walk.note("Enter saves here (Save Song As…); under music/ or ai/music/");
-            song_provenance_fields(walk, song);
-            sound_font_row(walk, song, state, context);
-            let looping = song.file().looping;
-            let label = if looping { "Song loops: on" } else { "Song loops: off" };
-            if walk.button(WidgetId::hashed("conductor_song_loop"), label, true) {
-                walk.push(ConductorAction::Edit(SongEdit::SetLoop { looping: !looping }));
+    if let Some(song) = context.song {
+        let name = context.song_path.unwrap_or("Untitled song");
+        let mark = if song.is_dirty() { " · unsaved" } else { " · saved" };
+        walk.heading(&format!("Song · {name}{mark}"));
+        let shown = context.song_path.unwrap_or(context.default_path);
+        if let Some(typed) = walk.field(path_field_id(), "Path", shown) {
+            if context.enter_pressed {
+                walk.push(ConductorAction::SaveSongTo(typed));
             }
         }
-        None => {
-            walk.heading("No song open");
-            walk.note("Open one below, or File → Open Song...");
+        walk.note("Enter saves here (Save Song As…); under music/ or ai/music/");
+        song_provenance_fields(walk, song);
+        sound_font_row(walk, song, state, context);
+        let looping = song.file().looping;
+        let label = if looping { "Song loops: on" } else { "Song loops: off" };
+        if walk.button(WidgetId::hashed("conductor_song_loop"), label, true) {
+            walk.push(ConductorAction::Edit(SongEdit::SetLoop { looping: !looping }));
         }
+    } else {
+        // The strip above says none is open; this row wraps where the strip cannot.
+        walk.note("Open one below, or File → Open Song...");
     }
     walk.heading("Songs");
     walk.mark_songs_list();
