@@ -1005,3 +1005,11 @@ plans keep their Junie references as records of what was true when written.
 - The F8 chat stops above the status bar, and the demo lays its HUD out inside `game_ui_bounds()` (`beinsiculous/insiculous_2d#325`).
 - Theme tests hold 4.5:1 for text and 3:1 for icons and control edges. Text-fit tests load the shipped faces at 1.0 and 1.5.
 - Reviews: Codex on the plan, Kimi on the diff, Codex on the diff with the after captures, repeated on each round of fixes; every finding fixed or rebutted in writing.
+
+
+2026-12-24 — Phones: touch in the browser, and the native foundations (beinsiculous/insiculous_2d#155, #156, #331):
+- Touches reach `input` with stable ids. `engine_core::touch` draws on-screen controls from a layout and button names the game declares, places them clear of the picture and the safe areas, and feeds the party room's action bits. A cancelled touch, a lost focus, a hidden tab or a moved picture releases everything held. Rows act on a completed tap, once.
+- All six games and `game-template` declare their controls, name the buttons in their prompts, and have a `src/touch_tests.rs`.
+- Native: suspend and resume with the surface made again, one audio suspension, safe-area insets, bundled assets, a save directory per app, Android Back as Cancel. `scripts/build_android.sh` builds Bratdog's debug APK, which boots and plays in an Android 14 emulator. The iOS project and workflow exist and have never run (#335).
+- Plan, decisions and the real-phone checklist: `coordination/mobile/`. Setup: `docs/MOBILE.md`. Left over: #332 to #336.
+- Reviews: Kimi on the plan twice, on the engine and on the games; Codex on the screens and on the page.

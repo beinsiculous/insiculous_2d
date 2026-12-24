@@ -44,6 +44,11 @@ tempfile = { version = "3", optional = true }
 arboard = { workspace = true, optional = true }
 pollster = { workspace = true }
 
+# The activity is the only entry point that needs no Java, and its features apply to this target alone.
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { workspace = true, features = ["android-native-activity"] }
+android_logger = { version = "0.15", default-features = false }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # wasm-bindgen CLI must match this crate version EXACTLY — keep the `=` pin
 # in sync with scripts/build_wasm.sh's version assert.
@@ -67,6 +72,7 @@ web-sys = { version = "0.3", features = [
     "Event",
     "EventTarget",
     "Location",
+    "MediaQueryList",
     "PageTransitionEvent",
     "UrlSearchParams",
     "VisibilityState",

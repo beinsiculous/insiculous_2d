@@ -27,12 +27,27 @@ impl AudioManager {
     /// Hold the song's clock and release every note; triggers are refused until
     /// [`AudioManager::resume_song`].
     pub fn pause_song(&mut self) {
+        if let Some(suspension) = &mut self.suspension {
+            suspension.song_plays_on = false;
+        }
         self.song_transport(ConductorCommand::Pause, TransportState::Paused);
     }
 
     /// Continue a paused song from where it was held.
     pub fn resume_song(&mut self) {
+        if let Some(suspension) = &mut self.suspension {
+            suspension.song_plays_on = true;
+            return;
+        }
         self.song_transport(ConductorCommand::Resume, TransportState::Playing);
+    }
+
+    /// The song's sink, once it plays on a device.
+    pub(in crate::manager) fn song_sink(&self) -> Option<&rodio::Player> {
+        match &self.songs.playback.as_ref()?.output {
+            SongOutput::Device(sink) => Some(sink),
+            _ => None,
+        }
     }
 
     /// Move the song to the start of beat `beat` (from zero), releasing every triggered

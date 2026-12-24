@@ -1,0 +1,61 @@
+# Every game's Xcode project, made by XcodeGen on a Mac (scripts/build_ios.sh). It fills in the
+# names in ${} from the game's mobile.env.
+#
+# The app has no Swift or Objective-C: its executable is the game's own Rust binary, which winit
+# starts UIKit from. So the target compiles nothing, and the script phase puts the binary where
+# Xcode expects the one it would have linked. Signing comes after it, on whatever is there.
+name: Game
+options:
+  bundleIdPrefix: com.beinsiculous
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  ENABLE_USER_SCRIPT_SANDBOXING: NO
+targets:
+  Game:
+    type: application
+    platform: iOS
+    sources:
+      # A folder, not a group: a group's files all land beside each other, and the engine reads
+      # assets by their paths.
+      - path: ${GAME_DIR}/assets
+        name: assets
+        type: folder
+        buildPhase: resources
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: ${APP_ID}
+      PRODUCT_NAME: ${APP_LIBRARY}
+      MARKETING_VERSION: "${APP_VERSION}"
+      CURRENT_PROJECT_VERSION: "${APP_BUILD}"
+      TARGETED_DEVICE_FAMILY: "1,2"
+      GENERATE_INFOPLIST_FILE: NO
+    info:
+      path: ${OUTPUT_DIR}/Info.plist
+      properties:
+        CFBundleDisplayName: ${APP_NAME}
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UIStatusBarHidden: true
+        UISupportedInterfaceOrientations: &orientations
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad: *orientations
+    postBuildScripts:
+      - name: The game's own executable
+        script: |
+          set -eu
+          case "$PLATFORM_NAME" in
+            iphonesimulator) target=aarch64-apple-ios-sim ;;
+            *) target=aarch64-apple-ios ;;
+          esac
+          export PATH="$HOME/.cargo/bin:$PATH"
+          # Xcode's SDK is for the phone; the build scripts cargo runs are for the Mac.
+          unset SDKROOT
+          export IPHONEOS_DEPLOYMENT_TARGET=15.0
+          cargo build --manifest-path "${GAME_DIR}/Cargo.toml" --release --bin "${APP_LIBRARY}" --target "$target"
+          cp "${GAME_DIR}/target/$target/release/${APP_LIBRARY}" "$TARGET_BUILD_DIR/$EXECUTABLE_PATH"
+        basedOnDependencyAnalysis: false

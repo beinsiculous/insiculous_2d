@@ -16,6 +16,7 @@ mod player;
 mod rebind;
 mod remote;
 mod source_label;
+mod touch;
 
 pub mod prelude;
 
@@ -31,3 +32,4 @@ pub use pad_layout::*;
 pub use player::*;
 pub use rebind::*;
 pub use remote::*;
+pub use touch::*;

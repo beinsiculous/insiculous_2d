@@ -134,6 +134,8 @@ in that music rather than a separate sound-effect layer.
    No store is involved, and the input and layout work is what the native
    builds reuse. The HiDPI window gap (#152) lands here. Games 7–20 wait for
    J1 so they are built with touch input rather than retrofitted.
+   *Built Dec 24 2026; #155, #156 and insiculous_web#66 stay open until the
+   phone checklist passes (`coordination/mobile/device-checklist.md`).*
 2. **J2 — Native builds.** iOS and Android builds of one or two games first
    (app lifecycle, safe areas, packaging, signing), then the rest. Open the
    store accounts as soon as one build exists: a new personal Google Play
@@ -142,6 +144,9 @@ in that music rather than a separate sound-effect layer.
    calendar time no amount of work shortens. The accounts and the release
    process are shared with Fort Knight's parked phone app (Operation Phoney
    Bologna).
+   *Foundations built Dec 24 2026 (#331) with Bratdog as the pilot: Android
+   boots in the emulator, iOS is unproven until its workflow runs. State and
+   what remains: `docs/MOBILE.md`.*
 3. **J3 — Free store releases.** The six games published free and then
    updated through the stores, to practise the whole loop.
 4. **J4 — Insiculous Arcade**, the first paid release: all non-original

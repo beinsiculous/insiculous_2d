@@ -23,7 +23,7 @@ impl Game for TitleScreen {
     }
 
     fn update(&mut self, ctx: &mut GameContext) {
-        let layout = title_layout("TITLE", ctx.window_size, self.art.as_ref(), &MENU);
+        let layout = title_layout("TITLE", ctx.window_size, self.art.as_ref(), &MENU, 1.0);
         draw_title_art(ctx.ui, ctx.window_size, &layout, self.art.as_ref());
     }
 }
@@ -73,7 +73,7 @@ fn title_art_loads_with_its_measured_bottom_and_draws_above_the_panel() {
     let art = harness.game().art.expect("the art loads");
     assert_eq!(art.content_bottom(), 234.0);
     assert!(draws_an_image(&harness), "the title draws its art");
-    let layout = title_layout("TITLE", glam::Vec2::new(800.0, 600.0), Some(&art), &MENU);
+    let layout = title_layout("TITLE", glam::Vec2::new(800.0, 600.0), Some(&art), &MENU, 1.0);
     assert_eq!(layout.panel.panel_rect().y, 252.0, "the panel 18 px under the last content row");
 }
 

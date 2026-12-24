@@ -142,12 +142,14 @@ pub fn run_game_with_editor_opts<G: Game>(
 /// The config a game runs with inside the editor: the window enlarged to the
 /// editor's usable minimum, the web surface following its box (the panels lay
 /// out in it), and none of the game's own startup identity — no startup cards,
-/// which would hold the editor behind them on every launch, and no window icon,
-/// the game's rather than the editor's.
+/// which would hold the editor behind them on every launch, no window icon,
+/// the game's rather than the editor's, and no on-screen controls, whose picture the
+/// panels do not lay out in.
 fn editor_config(config: GameConfig) -> GameConfig {
     let mut config = clamp_editor_window_size(config).with_surface_follows_web_box(true);
     config.startup_splashes.clear();
     config.window_icon = None;
+    config.touch_controls = None;
     config.studio_settings_path = None;
     config.game_settings_path = None;
     config.input_settings_path = None;
@@ -168,13 +170,15 @@ mod tests {
             .with_studio_settings_path("studio.json")
             .with_game_settings_path("game.json")
             .with_input_settings_path("input.json")
-            .with_former_input_settings_path("former_input.json");
+            .with_former_input_settings_path("former_input.json")
+            .with_touch_controls(engine_core::TouchControls::new(engine_core::TouchLayout::DpadAction));
         let config = editor_config(game_config);
         assert!(
             config.startup_splashes.is_empty(),
             "no card holds the editor"
         );
         assert_eq!(config.window_icon, None);
+        assert_eq!(config.touch_controls, None);
         assert!(config.surface_follows_web_box);
         assert_eq!(config.studio_settings_path, None);
         assert_eq!(config.game_settings_path, None);

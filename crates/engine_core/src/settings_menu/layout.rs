@@ -78,12 +78,13 @@ impl SettingsLayout {
 
         let base_title_h = if compact { 24.0 } else { 32.0 };
         let base_tab_h = if compact { 24.0 } else { 28.0 };
+        // Tall enough that the buttons inset in them are 24 points high.
         let base_banner_h = if has_banner {
-            if compact { 26.0 } else { 32.0 }
+            if compact { 30.0 } else { 32.0 }
         } else {
             0.0
         };
-        let base_footer_h = if compact { 26.0 } else { 32.0 };
+        let base_footer_h = if compact { 28.0 } else { 32.0 };
         let base_gap = if compact { 6.0 } else { 10.0 };
         let base_title_gap = base_gap * 0.6;
         let base_tab_gap = base_gap;
@@ -94,30 +95,23 @@ impl SettingsLayout {
 
         // Budget header, tabs, optional banner, scrollable body, and footer
         // together so interactive regions never overlap even in tiny viewports.
-        let desired_chrome = base_title_h
-            + base_title_gap
-            + base_tab_h
-            + base_tab_gap
-            + base_banner_h
-            + base_banner_gap
-            + base_footer_gap
-            + base_footer_h;
+        // The title and the gaps give way first: what is pressed keeps its size while it can.
+        let pressed_height = base_tab_h + base_banner_h + base_footer_h;
+        let spare_height = base_title_h + base_title_gap + base_tab_gap + base_banner_gap + base_footer_gap;
         let min_body_h = (inner_height * 0.28).min(base_row_h).max(inner_height.min(18.0));
-        let chrome_scale = if desired_chrome + min_body_h > inner_height {
-            ((inner_height - min_body_h).max(0.0) / desired_chrome.max(1.0)).clamp(0.2, 1.0)
-        } else {
-            1.0
-        };
+        let chrome_height = (inner_height - min_body_h).max(0.0);
+        let chrome_scale = ((chrome_height - pressed_height) / spare_height).clamp(0.2, 1.0);
+        let pressed_scale = ((chrome_height - spare_height * chrome_scale) / pressed_height).clamp(0.2, 1.0);
 
         let title_height = base_title_h * chrome_scale;
         let title_gap = base_title_gap * chrome_scale;
-        let tab_height = base_tab_h * chrome_scale;
+        let tab_height = base_tab_h * pressed_scale;
         let tab_gap = base_tab_gap * chrome_scale;
-        let banner_height = base_banner_h * chrome_scale;
+        let banner_height = base_banner_h * pressed_scale;
         let banner_gap = base_banner_gap * chrome_scale;
         let footer_gap = base_footer_gap * chrome_scale;
-        let footer_height = base_footer_h * chrome_scale;
-        let row_height = (base_row_h * chrome_scale.max(0.65)).max(16.0);
+        let footer_height = base_footer_h * pressed_scale;
+        let row_height = (base_row_h * pressed_scale.max(0.65)).max(16.0);
         let row_gap = (base_row_gap * chrome_scale).max(1.0);
 
         let mut cursor_y = panel.y + padding;
@@ -200,9 +194,9 @@ impl SettingsLayout {
             row_height,
             row_gap,
             title_font_size: (if compact { 15.0 } else { 20.0 } * chrome_scale.max(0.65)).max(9.0),
-            tab_font_size: (if compact { 11.0 } else { 14.0 } * chrome_scale.max(0.75)).max(8.0),
-            row_font_size: (if compact { 12.0 } else { 15.0 } * chrome_scale.max(0.75)).max(9.0),
-            footer_font_size: (if compact { 10.0 } else { 12.0 } * chrome_scale.max(0.75)).max(8.0),
+            tab_font_size: (if compact { 11.0 } else { 14.0 } * pressed_scale.max(0.75)).max(8.0),
+            row_font_size: (if compact { 12.0 } else { 15.0 } * pressed_scale.max(0.75)).max(9.0),
+            footer_font_size: (if compact { 10.0 } else { 12.0 } * pressed_scale.max(0.75)).max(8.0),
         }
     }
 

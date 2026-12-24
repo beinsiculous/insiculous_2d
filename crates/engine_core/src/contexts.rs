@@ -83,6 +83,9 @@ pub struct GameContext<'a> {
     pub delta_time: f32,
     /// Current window size in physical pixels
     pub window_size: Vec2,
+    /// The touch screen, for a game's menus and prompts: whether the on-screen controls are
+    /// up, what they are called, and how large a menu must be drawn.
+    pub touch: crate::touch::TouchView<'a>,
     /// Display pixels per logical point; native window scale or the browser's device ratio.
     pub display_scale: f32,
     /// Scale requested for engine-authored UI after this update. None preserves the caller's
@@ -253,6 +256,17 @@ impl GameContext<'_> {
         common::Rect::from_pos_size(clip.position() / scale, clip.size() / scale)
     }
 
+    /// Run `operation` with the UI's points enlarged to the size a menu must be on this
+    /// touch screen ([`TouchView::menu_scale`](crate::TouchView::menu_scale)), so chrome laid
+    /// out in points is as large to a finger here as anywhere.
+    pub(crate) fn at_menu_scale<R>(&mut self, operation: impl FnOnce(&mut Self) -> R) -> R {
+        let previous = self.ui.pixels_per_point();
+        self.ui.set_pixels_per_point(previous * self.touch.menu_scale());
+        let result = operation(self);
+        self.ui.set_pixels_per_point(previous);
+        result
+    }
+
     /// Publish the game UI bounds and clip the engine's post-update UI draws to them.
     /// Bounds are in the current UI points and are retained in physical pixels.
     /// Editor hosts set this before calling the inner game.
@@ -306,6 +320,7 @@ impl GameContext<'_> {
             ui: self.ui,
             delta_time: self.delta_time,
             window_size: self.window_size,
+            touch: self.touch,
             display_scale: self.display_scale,
             ui_scale_for_engine_tail: self.ui_scale_for_engine_tail,
             chaos_mode: self.chaos_mode,

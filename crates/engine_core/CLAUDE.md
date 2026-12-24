@@ -86,6 +86,14 @@ Cross-cutting glue biases toward `engine_core`: `ui` defines `DrawCommand` (rend
 ## Pitfalls and their guard tests
 | Pitfall | Guard Test |
 |---|---|
+| A tap must be one edge in one frame, on lifting: a press on landing also confirms the row the next screen draws there | `src/touch/tests.rs a_tap_opens_one_row_and_never_a_row_of_the_screen_it_opened` |
+| Every settings target is at least 24 CSS pixels on a phone, and a tap or the pad does whatever a drag does there | `src/settings_menu/touch_tests.rs every_target_is_big_enough_for_a_finger_on_a_phone`, `src/settings_menu/touch_tests.rs a_tap_sets_a_slider_and_the_pad_steps_it_so_no_drag_is_needed` |
+| A finger that lands on the frame the controls go away is kept, not dropped with the old arrangement | `src/touch/tests.rs a_finger_that_lands_as_the_controls_go_away_is_not_lost` |
+| A finger that sets off across drags a slider and never scrolls the page under it | `src/touch/tests.rs a_finger_that_sets_off_across_never_scrolls` |
+| Every interruption of a finger lets go of what it held: a cancelled touch, lost focus, a hidden tab, the application put away, a turned phone | `src/touch/tests.rs a_cancelled_touch_lost_focus_and_a_turned_phone_each_let_go` |
+| On-screen controls never cover the picture and are never under 24 points, whatever the surface and its insets | `src/touch/placement_tests.rs on_any_screen_controls_are_big_enough_apart_and_clear_of_the_picture` |
+| No frame runs while a native application is put away: its surface may be gone, and `resumed` comes a second time with the window already created | `src/touch/tests.rs a_match_put_away_falls_silent_and_comes_back_paused` |
+| An Android package's assets are copied out once per build, under a name taken from their contents and only when whole: a copy cut short is never read | `src/native/asset_bundle.rs a_copy_cut_short_is_made_again` |
 | A song asked for at `init` on the web may have no files yet: `GameMusic` waits and asks once they land, and a file given up on ends the wait | `tests/game_music.rs a_song_whose_files_are_still_arriving_waits_and_starts_when_they_land`, `a_song_whose_files_never_land_fails_once_and_is_not_asked_for_every_frame` |
 | A stalled download never fails by itself: every fetch needs a deadline, and an abort so it does not run on behind its retry | `src/fetch_retry.rs test_a_stalled_body_is_given_its_length_at_one_megabit_a_second` |
 | Never unify the native and wasm frame drivers: an occluded or minimized native window stops receiving redraws | — none |
