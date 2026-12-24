@@ -914,6 +914,7 @@ dependencies = [
  "common",
  "console_error_panic_hook",
  "console_log",
+ "criterion",
  "ecs",
  "engine_core",
  "flate2",

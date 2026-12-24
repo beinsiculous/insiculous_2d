@@ -164,3 +164,15 @@ stored pre-creation).
 - Game loop: `main/main.cpp` — `iteration()` method
 - Scene loading: `scene/resources/packed_scene.cpp`
 - Asset management: `core/io/resource_loader.cpp`
+
+## Benchmarks
+
+`cargo bench -p engine_core --bench script_phase` times one script phase over 200 named entities;
+a frame runs two. It is never part of `cargo test`: compare it by hand, on one machine.
+
+| script phase | 2026-12-23, Intel i9-14900HX, Linux |
+|---|---|
+| view build, no scripts | 103 µs |
+| view build and dispatch of 30 Rhai instances (three names read, one command each) | 264 µs |
+
+So the dispatch is about 160 µs, 5 µs an instance, and the view about 0.5 µs an entity.

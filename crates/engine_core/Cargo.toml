@@ -75,6 +75,11 @@ console_log = "1.0"
 console_error_panic_hook = "0.1"
 
 [dev-dependencies]
+criterion = "0.8"
 tempfile = "3"
 # The crate's own `tests/` see `test_support` through this self-dependency.
 engine_core = { path = ".", features = ["test-support"] }
+
+[[bench]]
+name = "script_phase"
+harness = false
