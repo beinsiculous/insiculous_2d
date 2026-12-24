@@ -102,7 +102,7 @@ impl Camera {
         let half_width = self.viewport_size.x * 0.5;
         let half_height = self.viewport_size.y * 0.5;
 
-        Mat4::orthographic_rh(
+        glam::camera::rh::proj::directx::orthographic(
             -half_width,
             half_width,
             -half_height,
