@@ -272,7 +272,7 @@ fn tag_grammar_and_zero_duration_rules_are_enforced() {
         (100u16, TagSpec { from_frame: 0, to_frame: 2, direction: 0, repeat: 0, name: "idle" }, "'idle'"),
         (0u16, TagSpec { from_frame: 0, to_frame: 0, direction: 0, repeat: 0, name: "idle" }, "duration 0 ms"),
         (100u16, TagSpec { from_frame: 0, to_frame: 0, direction: 0, repeat: 0, name: "IdleLoop" }, "snake_case"),
-        (100u16, TagSpec { from_frame: 0, to_frame: 0, direction: 2, repeat: 0, name: "idle" }, "direction"),
+        (100u16, TagSpec { from_frame: 0, to_frame: 0, direction: 4, repeat: 0, name: "idle" }, "direction"),
         (100u16, TagSpec { from_frame: 0, to_frame: 0, direction: 0, repeat: 2, name: "idle" }, "repeat"),
     ];
     for (duration_ms, tag_spec, needle) in cases {
@@ -281,6 +281,48 @@ fn tag_grammar_and_zero_duration_rules_are_enforced() {
         let error = decode_aseprite("bad_tag.aseprite", &invalid.build(), 4096).expect_err("bad tag");
         assert!(error.to_string().contains(needle), "{error}");
     }
+}
+
+/// One tag over frames of `durations`, decoded: its cells, its rate and whether it loops.
+fn clip_of(durations: &[u16], direction: u8, repeat: u16) -> Result<(Vec<u32>, f32, bool), AsepriteError> {
+    let mut builder = AsepriteBuilder::new(2, 2, 32);
+    let tag = TagSpec { from_frame: 0, to_frame: durations.len() as u16 - 1, direction, repeat, name: "move" };
+    for (index, &duration) in durations.iter().enumerate() {
+        let first = || vec![layer_chunk(&LayerSpec::default()), tags_chunk(std::slice::from_ref(&tag))];
+        builder.add_frame(duration, if index == 0 { first() } else { Vec::new() });
+    }
+    let sheet = decode_aseprite("move.aseprite", &builder.build(), 4096)?;
+    let (_, clip) = &sheet.clips[0];
+    Ok((clip.frame_indices.clone(), clip.fps, clip.looping))
+}
+
+#[test]
+fn a_tag_that_runs_backward_or_turns_becomes_the_frames_it_shows() {
+    let even = [100, 100, 100];
+    let cases = [
+        (1, 0, vec![2, 1, 0], true),
+        (2, 0, vec![0, 1, 2, 1], true),
+        (3, 0, vec![2, 1, 0, 1], true),
+        // Aseprite plays a ping-pong tag with a repeat of 1 in one direction only.
+        (2, 1, vec![0, 1, 2], false),
+        (3, 1, vec![2, 1, 0], false),
+    ];
+    for (direction, repeat, frames, looping) in cases {
+        let clip = clip_of(&even, direction, repeat).expect("the tag decodes");
+        assert_eq!(clip, (frames, 10.0, looping), "direction {direction}, repeat {repeat}");
+    }
+    assert_eq!(clip_of(&[100, 100], 2, 0).expect("two frames").0, [0, 1], "two frames have no middle to repeat");
+}
+
+#[test]
+fn frames_held_for_different_times_repeat_at_the_longest_step_they_share() {
+    assert_eq!(clip_of(&[100, 200], 0, 0).expect("100 and 200"), (vec![0, 1, 1], 10.0, true));
+    assert_eq!(clip_of(&[60, 40, 40], 2, 0).expect("a turn"), (vec![0, 0, 0, 1, 1, 2, 2, 1, 1], 50.0, true));
+
+    let error = clip_of(&[100, 33], 0, 0).expect_err("133 cells").to_string();
+    assert!(error.contains("'move'") && error.contains("1 ms step") && error.contains("133"), "{error}");
+    let error = clip_of(&[100, 0], 0, 0).expect_err("a frame no one sees").to_string();
+    assert!(error.contains("frame 1 has duration 0 ms"), "{error}");
 }
 
 #[test]

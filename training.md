@@ -422,6 +422,21 @@ Playback rules worth knowing:
   cell is an error naming the file and the clip. `load_sprite_sheet` validates
   **before** loading the texture, so a bad sheet leaves no handle behind.
 
+**What a master's tags become.** A clip is a list of cells at one rate, so the engine and
+`export_sheet.py` write out the tags that are not one already, the same way:
+
+| tag | cells of frames `a b c` |
+|---|---|
+| Reverse | `c b a` |
+| Ping-pong, looping | `a b c b`: neither end shows twice |
+| Ping-pong Reverse, looping | `c b a b` |
+| either ping-pong with a repeat of 1 | one way only, as Aseprite plays it |
+| frames held for different times | each repeated at the longest step they share: 100 ms and 200 ms become `a b b` at 10 fps |
+
+A tag of mixed durations may become at most 128 cells; past that the load names the tag and its
+step, since durations such as 100 ms and 33 ms share only 1 ms. A repeat other than 0 or 1 is
+refused.
+
 **Measured sheets (`SheetSpec`).** A game that draws pixel art at one art pixel per
 window pixel names each sheet once as a `SheetSpec` constant — the synced path, the
 cell size, and the opaque bounds of its reference frame, all measured from the PNG.
