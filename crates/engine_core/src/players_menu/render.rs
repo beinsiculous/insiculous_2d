@@ -1,5 +1,5 @@
 //! One layout for pointer hits and the visible, focus-following list.
-use super::{access::View, PlayersMenu, Preview, Row, Screen};
+use super::{access::View, names::Label, PlayersMenu, Preview, Row, Screen};
 use crate::contexts::GameContext;
 use ui::{Color, Rect, TextAlign, UIContext, UiLayer};
 
@@ -57,13 +57,9 @@ impl Layout {
     }
 }
 
-fn label(ui: &mut UIContext, text: &str, bounds: Rect, color: Color, size: f32) {
+fn label(ui: &mut UIContext, text: &str, bounds: Rect, color: Color, size: f32, kind: Label) {
     let available = (bounds.width - 10.).max(0.);
-    let measured = ui.measure_text_styled(text, size).x;
-    let size = (size * available / measured.max(1.)).clamp(13., size);
-    let text = ui::ellipsize(text, available, |candidate| {
-        ui.measure_text_styled(candidate, size).x
-    });
+    let (text, size) = super::names::fit_label(ui, text, available, size, kind);
     ui.label_in_bounds_styled(&text, bounds, TextAlign::Center, color, size, 0.);
 }
 
@@ -120,7 +116,12 @@ impl PlayersMenu {
         ui.push_clip_rect(panel);
         ui.panel_styled(panel, BACKGROUND, ACCENT, 2.);
         let header = Rect::new(panel.x + 8., panel.y + 4., panel.width - 16., 42.);
-        label(ui, &heading, header, INK, 21.);
+        let heading_kind = if naming {
+            Label::Ordinary
+        } else {
+            Label::Identity
+        };
+        label(ui, &heading, header, INK, 21., heading_kind);
         let preview = layout.preview;
         ui.rect_rounded(preview, CARD, 8.);
         let viewport = Rect::new(
@@ -154,6 +155,7 @@ impl PlayersMenu {
             ),
             MINT,
             16.,
+            Label::Ordinary,
         );
         let badge = if self.seat == crate::players::Seat::One {
             "P1"
@@ -166,6 +168,7 @@ impl PlayersMenu {
             Rect::new(preview.x, preview.y, preview.width, 32.),
             ACCENT,
             17.,
+            Label::Ordinary,
         );
         ui.push_clip_rect(layout.rows);
         for index in layout.visible() {
@@ -184,7 +187,12 @@ impl PlayersMenu {
             } else {
                 labels[index].clone()
             };
-            label(ui, &value, bounds, text, 17.);
+            let kind = if rows[index] == Row::Profile {
+                Label::Identity
+            } else {
+                Label::Ordinary
+            };
+            label(ui, &value, bounds, text, 17., kind);
         }
         ui.pop_clip_rect();
         if labels.len() > layout.count {
@@ -211,6 +219,7 @@ impl PlayersMenu {
             footer,
             if self.error.is_some() { ACCENT } else { INK },
             15.,
+            Label::Ordinary,
         );
         ui.pop_clip_rect();
         ui.end_overlay();

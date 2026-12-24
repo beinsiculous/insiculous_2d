@@ -4,6 +4,7 @@ pub(crate) mod access;
 mod catalog;
 mod controls;
 pub mod markers;
+pub mod names;
 mod render;
 mod tab;
 mod wardrobe;
