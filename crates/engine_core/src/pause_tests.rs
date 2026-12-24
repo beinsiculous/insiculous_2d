@@ -327,3 +327,56 @@ fn choosing_exit_stays_paused_and_a_menu_without_match_rows_reaches_it_after_set
     assert_eq!(harness.game().last_action, PauseAction::ExitGame);
     assert!(harness.game().pause.is_active());
 }
+
+#[test]
+fn the_settings_pause_window_fits_a_short_view_and_every_row_is_drawn_where_the_mouse_takes_it() {
+    for (width, height) in [(220, 120), (320, 160), (800, 600)] {
+        let config = GameConfig { width, height, ..GameConfig::new("Short pause") };
+        let mut harness = GameHarness::new(PauseSettingsHarnessGame::new(), config);
+        harness.step(1.0 / 60.0, &[InputEvent::KeyPressed(KeyCode::Escape)]);
+        harness.step(1.0 / 60.0, &[InputEvent::KeyReleased(KeyCode::Escape), InputEvent::MouseMoved(1.0, 1.0)]);
+
+        let bounds = Rect::new(0.0, 0.0, width as f32, height as f32);
+        let panel = PauseMenu::panel_in("PAUSED", bounds, 5);
+        let window = panel.panel_rect();
+        assert!(window.y >= 0.0 && window.bottom() <= bounds.height, "{width}x{height}: {window:?}");
+        let exit = panel.row_rect(4);
+        let drawn = harness.ui_commands().iter().find_map(|command| match command {
+            ui::DrawCommand::Text { data, .. } if data.text == "Exit Game" => Some(data.position),
+            ui::DrawCommand::TextPlaceholder { text, position, .. } if text == "Exit Game" => Some(*position),
+            _ => None,
+        });
+        let drawn = drawn.unwrap_or_else(|| panic!("{width}x{height}: Exit Game is drawn"));
+        assert!((exit.y..=exit.bottom()).contains(&drawn.y), "{width}x{height}: {drawn} in {exit:?}");
+
+        let pointer = exit.center();
+        harness.step(1.0 / 60.0, &[InputEvent::MouseMoved(pointer.x, pointer.y), InputEvent::MouseButtonPressed(MouseButton::Left)]);
+        assert_eq!(harness.game().last_action, PauseAction::ExitGame, "{width}x{height}");
+    }
+}
+
+#[test]
+fn the_plain_pause_window_fits_a_short_view_and_takes_no_mouse_in_one_with_no_room() {
+    let short = Vec2::new(320.0, 120.0);
+    let panel = PauseMenu::panel("PAUSED", short);
+    let window = panel.panel_rect();
+    assert!(window.y >= 0.0 && window.bottom() <= short.y, "{window:?}");
+    for row in 0..4 {
+        assert_eq!(panel.row_at(panel.row_rect(row).center()), Some(row as u8));
+    }
+
+    let style = MenuStyle::from_theme(&ChaosTheme::for_mode(ChaosMode::Normal));
+    for height in [0.0, 6.0] {
+        let view = Vec2::new(320.0, height);
+        let panel = PauseMenu::panel("PAUSED", view);
+        assert_eq!(panel.row_at(panel.row_rect(3).center()), None);
+        let mut ui = UIContext::new();
+        ui.begin_frame(&InputHandler::new(), view);
+        PauseMenu::new().draw_labeled(&mut ui, view, &style, &PauseMenuLabels::default());
+        ui.end_frame();
+        let has_text = ui.draw_list().commands().iter().any(|command| {
+            matches!(command, ui::DrawCommand::Text { .. } | ui::DrawCommand::TextPlaceholder { .. })
+        });
+        assert!(!has_text, "no row is drawn at no height");
+    }
+}

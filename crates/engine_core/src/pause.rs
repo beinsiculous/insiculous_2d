@@ -327,7 +327,7 @@ impl PauseMenu {
     /// The pause window's layout — shared by `update` (hit-testing) and
     /// `draw_labeled` (rendering) so clicks always land where rows draw.
     fn panel(title: &str, window_size: Vec2) -> MenuPanel {
-        MenuPanel::new(title, window_size / 2.0, PANEL_WIDTH, ITEMS.len())
+        MenuPanel::new(title, window_size / 2.0, PANEL_WIDTH, ITEMS.len()).fitted_to(window_size.y)
     }
 
     /// Pause window layout centered inside `bounds` (UI points), clamped for
@@ -336,7 +336,7 @@ impl PauseMenu {
     fn panel_in(title: &str, bounds: Rect, row_count: usize) -> MenuPanel {
         let width = PANEL_WIDTH.min((bounds.width - 16.0).max(160.0));
         let center = Vec2::new(bounds.x + bounds.width * 0.5, bounds.y + bounds.height * 0.5);
-        MenuPanel::new(title, center, width, row_count)
+        MenuPanel::new(title, center, width, row_count).fitted_to(bounds.height)
     }
 
     /// Draw the settings-enabled pause menu (or its embedded [`SettingsMenu`])
