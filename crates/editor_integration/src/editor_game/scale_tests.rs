@@ -359,13 +359,42 @@ struct HudGame {
     seen_scale: f32,
     seen_window: Vec2,
     seen_bounds: Rect,
+    projection: common::Camera,
 }
 impl Game for HudGame {
     fn update(&mut self, context: &mut GameContext) {
         self.seen_scale = context.ui.pixels_per_point();
         self.seen_window = context.window_size;
         self.seen_bounds = context.game_ui_bounds();
+        // A game can offer its standalone camera even under the editor.
+        context.set_game_ui_camera(common::Camera::new(Vec2::ZERO, context.window_size));
+        self.projection = context.game_ui_camera();
         context.ui.label_styled("Inner HUD", Vec2::new(400.0, 200.0), ui::Color::WHITE, 14.0);
+    }
+}
+
+#[test]
+fn world_labels_use_the_render_camera_even_in_a_panned_dock() {
+    let mut game = EditorGame::new(HudGame::default());
+    game.prefs_slot = editor_game().prefs_slot;
+    let mut harness = GameHarness::new(game, GameConfig { width: 1200, height: 800, ..Default::default() });
+    harness.step(STEP, &[]);
+    harness.context(|game, context| super::test_support::press_play(game, context.world));
+    for (percent, zoom, window) in [(100, 0.75, WINDOW), (150, 1.5, Vec2::new(1361., 873.))] {
+        harness.set_window_size(window);
+        harness.game_mut().ui_scale = UiScale::Percent(percent);
+        harness.game_mut().editor.set_camera_follow(false);
+        let viewport = &mut harness.game_mut().editor.viewport;
+        viewport.set_camera_position(Vec2::new(23., -44.));
+        viewport.set_camera_zoom(zoom);
+        harness.step(STEP, &[]);
+        let (rendered, _) = super::tests::render_with(harness.game_mut(), window);
+        let projection = &harness.game().inner.projection;
+        assert_eq!(projection, &rendered);
+        assert_eq!(projection.zoom, zoom * percent as f32 / 100.);
+        let point = Vec2::new(123., -90.);
+        let expected = harness.game().editor.world_to_screen(point) * (percent as f32 / 100.);
+        assert!(projection.world_to_screen(point).distance(expected) < 1.);
     }
 }
 

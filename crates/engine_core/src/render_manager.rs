@@ -335,10 +335,7 @@ impl RenderManager {
     /// main-camera entity are untouched, and games can still override
     /// `ctx.camera` in `render()` afterwards.
     pub fn sync_main_camera(&mut self, world: &World) {
-        if let Some((position, zoom)) = main_camera_pose(world) {
-            self.camera.position = position;
-            self.camera.zoom = zoom;
-        }
+        apply_main_camera(&mut self.camera, world);
     }
 
     /// Set the camera viewport size.
@@ -408,6 +405,13 @@ impl RenderManager {
 /// editor viewport while a play session runs.
 pub fn main_camera_position(world: &World) -> Option<Vec2> {
     main_camera_pose(world).map(|(position, _)| position)
+}
+
+pub(crate) fn apply_main_camera(camera: &mut Camera, world: &World) {
+    if let Some((position, zoom)) = main_camera_pose(world) {
+        camera.position = position;
+        camera.zoom = zoom;
+    }
 }
 
 /// Position AND zoom of the main-camera entity (the full pose the render

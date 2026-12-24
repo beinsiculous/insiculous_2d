@@ -17,6 +17,8 @@ macro_rules! build_context {
             ui: &mut $runner.ui,
             delta_time: $delta_time,
             window_size: $window_size,
+            render_camera: $runner.render_manager.camera(),
+            host_camera: None,
             display_scale: $runner.window_manager.display_scale(),
             ui_scale_for_engine_tail: None,
             chaos_mode: $runner.config.chaos_mode,

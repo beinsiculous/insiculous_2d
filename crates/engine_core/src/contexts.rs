@@ -85,6 +85,8 @@ pub struct GameContext<'a> {
     pub delta_time: f32,
     /// Current window size in physical pixels
     pub window_size: Vec2,
+    pub(crate) render_camera: &'a Camera,
+    pub(crate) host_camera: Option<Camera>,
     /// Display pixels per logical point; native window scale or the browser's device ratio.
     pub display_scale: f32,
     /// Scale requested for engine-authored UI after this update. None preserves the caller's
@@ -255,6 +257,36 @@ impl GameContext<'_> {
         common::Rect::from_pos_size(clip.position() / scale, clip.size() / scale)
     }
 
+    /// During `Game::update`, project world positions onto the HUD with
+    /// `world_to_screen`. Key callbacks must defer placement until update,
+    /// when the host has established the viewport and UI scale. This
+    /// camera returns UI points, including the editor's pan, zoom and dock
+    /// offset. Use `game_ui_bounds` separately to clip the resulting labels.
+    ///
+    /// Query once after moving the main camera. For a custom render camera,
+    /// call [`Self::set_game_ui_camera`] first.
+    pub fn game_ui_camera(&self) -> Camera {
+        let mut camera = self.host_camera.clone().unwrap_or_else(|| {
+            let mut camera = self.render_camera.clone();
+            camera.viewport_size = self.window_size;
+            crate::render_manager::apply_main_camera(&mut camera, self.world);
+            camera
+        });
+        let scale = self.ui.pixels_per_point();
+        // A minimized window can have a zero axis. Keep the projection finite
+        // without expanding the visible clip.
+        camera.viewport_size = camera.viewport_size.max(Vec2::ONE) / scale;
+        camera.zoom /= scale;
+        camera
+    }
+
+    /// Supply the physical camera for this update before projecting labels.
+    /// The first call wins so an outer host like the editor that replaces
+    /// the game's render camera also owns the HUD projection.
+    pub fn set_game_ui_camera(&mut self, camera: Camera) {
+        self.host_camera.get_or_insert(camera);
+    }
+
     /// Publish the game UI bounds and clip the engine's post-update UI draws to them.
     /// Bounds are in the current UI points and are retained in physical pixels.
     /// Editor hosts set this before calling the inner game.
@@ -310,6 +342,8 @@ impl GameContext<'_> {
             ui: self.ui,
             delta_time: self.delta_time,
             window_size: self.window_size,
+            render_camera: self.render_camera,
+            host_camera: self.host_camera.take(),
             display_scale: self.display_scale,
             ui_scale_for_engine_tail: self.ui_scale_for_engine_tail,
             chaos_mode: self.chaos_mode,
@@ -327,6 +361,7 @@ impl GameContext<'_> {
         self.ui_scale_for_engine_tail = scoped.ui_scale_for_engine_tail;
         self.chaos_mode = scoped.chaos_mode;
         self.time_scale = scoped.time_scale;
+        self.host_camera = scoped.host_camera;
         self.requests = scoped.requests;
         result
     }
@@ -345,6 +380,51 @@ impl GameContext<'_> {
 #[cfg(test)]
 mod tests {
     use super::FrameRequests;
+
+    #[test]
+    fn world_labels_project_to_ui_points_and_host_overrides_end_with_the_frame() {
+        use crate::{test_support::GameHarness, Game, GameConfig};
+        use super::{Camera, GameContext, Vec2};
+
+        struct Field;
+        impl Game for Field {
+            fn update(&mut self, _: &mut GameContext) {}
+        }
+
+        let mut run = GameHarness::new(Field, GameConfig::default());
+        let position = Vec2::new(7., -9.);
+        run.context(|_, ctx| {
+            let pilot = ctx.world.create_entity();
+            ctx.world.add_component(&pilot, common::Transform2D::new(position)).unwrap();
+            ctx.world.add_component(&pilot, Camera::default().with_zoom(2.).as_main_camera()).unwrap();
+            ctx.ui.set_pixels_per_point(2.);
+            let middle = ctx.window_size / 4.;
+            let projection = ctx.game_ui_camera();
+            assert_eq!(projection.zoom, 1.);
+            assert!(projection.world_to_screen(position).distance(middle) < 0.001);
+
+            ctx.set_game_ui_camera(Camera::new(Vec2::ZERO, ctx.window_size));
+            let input = ctx.input.without_mouse_buttons();
+            ctx.with_input(&input, |inner| {
+                let projection = inner.game_ui_camera();
+                assert_eq!(projection.zoom, 0.5);
+                let target = middle + Vec2::new(3.5, 4.5);
+                assert!(projection.world_to_screen(position).distance(target) < 0.001);
+            });
+            assert_eq!(ctx.game_ui_camera().position, Vec2::ZERO);
+        });
+        run.context(|_, ctx| assert_eq!(ctx.game_ui_camera().position, position));
+        for size in [Vec2::ZERO, Vec2::new(800., 0.), Vec2::new(800., 600.)] {
+            run.set_window_size(size);
+            run.step(1. / 60., &[]);
+            run.context(|_, ctx| {
+                assert_eq!(ctx.game_ui_bounds().size(), size / ctx.ui.pixels_per_point());
+                let projection = ctx.game_ui_camera();
+                assert!(projection.world_to_screen(position).is_finite());
+                assert_eq!(projection.viewport_size, size.max(Vec2::ONE) / ctx.ui.pixels_per_point());
+            });
+        }
+    }
 
     #[test]
     fn exit_request_latches_across_frames_and_the_latest_title_wins() {
