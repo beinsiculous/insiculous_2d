@@ -352,7 +352,7 @@ mod tests {
     }
 
     /// One frame of the grid's one tile, its presses acted on as the panel does.
-    fn tile_frame(editor: &mut EditorContext, ui: &mut ui::UIContext, input: &input::InputHandler) {
+    fn tile_frame(editor: &mut EditorContext, ui: &mut ui::UIContext, input: &input::InputHandler) -> TileInteraction {
         let pointer = input.mouse().position();
         let pointer = Vec2::new(pointer.x, pointer.y);
         ui.begin_frame_dt(input, Vec2::new(800.0, 600.0), 0.016);
@@ -363,6 +363,7 @@ mod tests {
         presses.record(&editor::TileId::file(&entry.relative_path), &tile);
         open_from_presses(editor, &presses, pointer);
         ui.end_frame();
+        tile
     }
 
     fn click(editor: &mut EditorContext, ui: &mut ui::UIContext, input: &mut input::InputHandler, button: MouseButton) {
@@ -373,6 +374,34 @@ mod tests {
         input.update();
         input.mouse_mut().handle_button_release(button);
         tile_frame(editor, ui, input);
+    }
+
+    #[test]
+    fn test_a_press_and_release_clicks_a_tile_and_a_press_that_moves_drags_it_and_never_clicks() {
+        for travel in [0.0, 20.0] {
+            let mut editor = editor_with_a_song_tile();
+            let (mut ui, mut input) = (ui::UIContext::new(), input::InputHandler::new());
+            input.mouse_mut().update_position(SLOT.center().x, SLOT.center().y);
+            input.mouse_mut().handle_button_press(MouseButton::Left);
+            let pressed = tile_frame(&mut editor, &mut ui, &input);
+            assert!(pressed.pressed && !pressed.clicked, "a press alone is no click");
+
+            // The pointer stays on the tile, so only the travel tells a drag from a click.
+            input.update();
+            input.mouse_mut().update_position(SLOT.center().x + travel, SLOT.center().y);
+            assert!(!tile_frame(&mut editor, &mut ui, &input).clicked);
+            let dragged = editor.drag_drop.dragging_payload().cloned();
+
+            input.update();
+            input.mouse_mut().handle_button_release(MouseButton::Left);
+            let released = tile_frame(&mut editor, &mut ui, &input);
+            if travel == 0.0 {
+                assert!(released.clicked && dragged.is_none());
+            } else {
+                assert!(!released.clicked, "a drag's release is not a click");
+                assert_eq!(dragged, Some(DragPayload::Song { path: "music/theme.mid".to_string() }));
+            }
+        }
     }
 
     #[test]
