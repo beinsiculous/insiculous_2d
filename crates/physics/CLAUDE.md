@@ -53,9 +53,9 @@ is never applied and hierarchy propagation will fight the physics writeback.
 Pinned by `test_parented_entity_with_rigid_body_is_treated_as_world_space`.
 
 ## File Map
-- `physics_world/` — Rapier2d wrapper: `PhysicsConfig` (unit conversion, validated scale), bodies, stepping, and collision extraction.
+- `physics_world/` — Rapier2d wrapper: `PhysicsConfig` (unit conversion, validated gravity and scale), bodies, stepping, and collision extraction.
 - `physics_system/` — ECS driver: fixed-timestep sub-stepping, ECS↔rapier sync, external-edit propagation, and deferred op queue.
-- `components.rs` — `RigidBody` and `Collider` components, and collision events.
+- `components.rs` — `RigidBody` and `Collider` components (`Collider::validate` is the one rule for what physics refuses to build), and collision events.
 - `shapes.rs` — `ColliderShape` (box, circle, the two axis-aligned capsules, a capsule between two points, and a compound of shapes), its constructors, flattening, and the editor's variant cycling with carried dimensions.
 - `presets.rs` — pre-configured physics body and collider archetypes.
 
@@ -72,6 +72,7 @@ Pinned by `test_parented_entity_with_rigid_body_is_treated_as_world_space`.
 | `PhysicsWorld::apply_impulse` silently no-ops on same-frame spawns without a synced body; `PhysicsSystem::set_velocity` defers safely | `src/physics_system/tests.rs test_reset_body_and_set_velocity_apply_in_call_order_live_or_deferred` |
 | External `Transform2D` edits teleport live bodies while preserving velocity | `tests/external_edits.rs test_external_transform_edit_teleports_live_body_and_keeps_its_velocity` |
 | External `Collider` edits rebuild Rapier colliders and removal drops them | `tests/external_edits.rs test_collider_edit_rebuilds_and_collider_removal_drops_the_rapier_collider` |
+| A collider with a size that is not above zero, a negative friction or restitution, or a number that is not finite is refused once with an error in the log and collides with nothing | `tests/external_edits.rs test_an_invalid_collider_is_refused_once_and_builds_when_corrected` |
 
 
 ## Key Patterns

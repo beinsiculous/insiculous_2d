@@ -211,6 +211,21 @@ impl ColliderShape {
         ColliderShape::Compound(leaves)
     }
 
+    /// Whether every size in this shape, its parts' included, is finite and above zero, and
+    /// every point finite. Only a capsule's half height may be zero, which makes it a ball.
+    pub(crate) fn has_valid_dimensions(&self) -> bool {
+        let is_valid = |size: f32| size.is_finite() && size > 0.0;
+        match self {
+            ColliderShape::Box { half_extents } => is_valid(half_extents.x) && is_valid(half_extents.y),
+            ColliderShape::Circle { radius } => is_valid(*radius),
+            ColliderShape::CapsuleY { half_height, radius } | ColliderShape::CapsuleX { half_height, radius } => {
+                (is_valid(*half_height) || *half_height == 0.0) && is_valid(*radius)
+            }
+            ColliderShape::Capsule { a, b, radius } => a.is_finite() && b.is_finite() && is_valid(*radius),
+            ColliderShape::Compound(parts) => parts.iter().all(ColliderShape::has_valid_dimensions),
+        }
+    }
+
     /// Whether this is a compound with no parts — a shape with nothing to
     /// collide with, which rapier cannot build and the engine refuses to
     /// stand in for.

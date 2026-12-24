@@ -218,6 +218,27 @@ impl Collider {
         Self::new(ColliderShape::circle(radius))
     }
 
+    /// Whether physics can build this collider, or why not: the shape has parts and
+    /// its sizes are above zero, and the friction and the restitution are not negative, all
+    /// of them finite. An invalid collider is refused with an error in the log and collides with nothing.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let shape = self.shape.flattened();
+        if shape.is_empty_compound() {
+            return Err("its compound shape has no parts");
+        }
+        if !shape.has_valid_dimensions() {
+            return Err("its shape has a size that is not above zero, or a number that is not finite");
+        }
+        if !self.offset.is_finite() {
+            return Err("its offset is not finite");
+        }
+        let is_valid = |coefficient: f32| coefficient.is_finite() && coefficient >= 0.0;
+        if !is_valid(self.friction) || !is_valid(self.restitution) {
+            return Err("its friction or restitution is negative or not finite");
+        }
+        Ok(())
+    }
+
     /// Set the offset
     pub fn with_offset(mut self, offset: Vec2) -> Self {
         self.offset = offset;

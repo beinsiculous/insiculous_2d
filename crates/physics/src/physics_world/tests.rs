@@ -131,6 +131,14 @@ fn test_invalid_pixels_per_meter_falls_back_to_the_default_and_bodies_still_fall
     );
 }
 
+#[test]
+fn test_a_non_finite_gravity_falls_back_to_the_default() {
+    let world = PhysicsWorld::new(PhysicsConfig::new(Vec2::new(0.0, f32::NAN)));
+    assert_eq!(world.config().gravity, PhysicsConfig::default().gravity);
+    let world = PhysicsWorld::new(PhysicsConfig::new(Vec2::ZERO));
+    assert_eq!(world.config().gravity, Vec2::ZERO, "no gravity is a valid gravity");
+}
+
 // === Collision event state machine ===
 
 #[test]

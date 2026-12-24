@@ -44,7 +44,8 @@ const SLEEP_THRESHOLD_METERS_PER_SECOND: f32 = 0.2;
 /// Configuration for the physics world
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PhysicsConfig {
-    /// Gravity vector in units per second squared
+    /// Gravity vector in units per second squared (must be finite; an invalid
+    /// one falls back to the default)
     pub gravity: Vec2,
     /// Number of solver iterations (maps to rapier's `num_solver_iterations`)
     pub solver_iterations: usize,
@@ -119,6 +120,16 @@ fn sanitize_pixels_per_meter(value: f32) -> f32 {
     }
 }
 
+/// Replace a non-finite gravity, which would make every position NaN, by the default.
+fn sanitize_gravity(value: Vec2) -> Vec2 {
+    if value.is_finite() {
+        return value;
+    }
+    let default_gravity = PhysicsConfig::default().gravity;
+    log::warn!("Invalid gravity ({value}); falling back to default ({default_gravity})");
+    default_gravity
+}
+
 /// Physics world that manages rapier2d simulation
 pub struct PhysicsWorld {
     /// Rapier rigid body set
@@ -173,6 +184,7 @@ impl PhysicsWorld {
         // Re-validate at entry: the config struct has public fields, so an
         // invalid scale can arrive without going through `with_scale`.
         config.pixels_per_meter = sanitize_pixels_per_meter(config.pixels_per_meter);
+        config.gravity = sanitize_gravity(config.gravity);
 
         let integration_parameters = IntegrationParameters {
             // Rapier requires at least one solver iteration.

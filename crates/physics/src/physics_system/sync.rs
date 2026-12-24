@@ -109,7 +109,7 @@ impl PhysicsSystem {
     /// Add / rebuild / remove the rapier collider to match the ECS component.
     ///
     /// The baseline records the component value rapier was last built from —
-    /// or, for a shape the builder refuses (an empty compound), the value it
+    /// or, for a collider the builder refuses ([`Collider::validate`]), the value it
     /// refused. A refusal attaches no collider, so `has_collider` stays
     /// false; without the recorded refusal the build would be retried, and
     /// the refusal logged, on every frame the entity lives.
@@ -120,7 +120,10 @@ impl PhysicsSystem {
             // build has a handle even if a low-level caller later removes it.
             let refused = recorded.is_some_and(|collider| collider.handle.is_none());
             let needs_add = !self.physics_world.has_collider(entity) && !refused;
-            let edited = recorded != Some(&collider);
+            // A NaN never equals itself, so a refused collider that is still invalid is
+            // told by its validity, or it would be refused again every frame.
+            let still_refused = refused && collider.validate().is_err();
+            let edited = recorded != Some(&collider) && !still_refused;
             if needs_add || edited {
                 let body_ref = if attach_to_body { world.get::<RigidBody>(entity) } else { None };
                 // add_collider removes any existing collider first (rebuild).

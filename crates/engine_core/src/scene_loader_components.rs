@@ -281,6 +281,9 @@ impl SceneLoader {
                 collider.is_sensor = *is_sensor;
                 collider.friction = *friction;
                 collider.restitution = *restitution;
+                collider
+                    .validate()
+                    .map_err(|problem| SceneLoadError::ComponentError(format!("component 'Collider': {problem}")))?;
 
                 Self::add_component_logged(world, entity_id, collider);
             }

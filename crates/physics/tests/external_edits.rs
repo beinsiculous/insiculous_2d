@@ -219,3 +219,40 @@ fn test_kinematic_shape_swap_between_a_compound_and_a_capsule_rebuilds_each_time
         position_of(&world, probe)
     );
 }
+
+#[test]
+fn test_an_invalid_collider_is_refused_once_and_builds_when_corrected() {
+    let mut world = World::new();
+    let mut system = no_gravity_system();
+    let negative_part = ColliderShape::compound(vec![ColliderShape::circle(4.0), ColliderShape::circle(-1.0)]);
+    let edited = |edit: fn(&mut Collider)| {
+        let mut collider = Collider::box_collider(16.0, 16.0);
+        edit(&mut collider);
+        collider
+    };
+    let invalid = [
+        Collider::box_collider(-16.0, 16.0),
+        Collider::circle_collider(f32::NAN),
+        Collider::circle_collider(0.0),
+        Collider::box_collider(16.0, 0.0),
+        Collider::new(negative_part),
+        edited(|collider| collider.offset.x = f32::INFINITY),
+        edited(|collider| collider.friction = -0.5),
+        edited(|collider| collider.restitution = f32::NAN),
+    ];
+    let entities = invalid.map(|collider| spawn_body(&mut world, Vec2::ZERO, floating_body(), collider));
+
+    for _ in 0..2 {
+        system.update(&mut world, DT);
+        assert_eq!(system.external_edits_pushed_last_update(), 0, "a refusal is not retried, a NaN's included");
+        for entity in entities {
+            assert!(!system.physics_world().has_collider(entity));
+        }
+    }
+
+    for entity in entities {
+        *world.get_mut::<Collider>(entity).expect("collider") = Collider::box_collider(16.0, 16.0);
+    }
+    system.update(&mut world, DT);
+    assert!(entities.iter().all(|entity| system.physics_world().has_collider(*entity)));
+}

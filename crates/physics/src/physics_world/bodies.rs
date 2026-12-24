@@ -70,23 +70,19 @@ impl PhysicsWorld {
         // Remove existing collider if any
         self.remove_collider(entity);
 
-        // A compound with nothing left after flattening is a defect, and the
-        // only honest answer is to collide with nothing: rapier panics on an
-        // empty compound, and a stand-in box would collide where nothing is
-        // drawn. The refusal is logged once — `PhysicsSystem` records it in
+        // An invalid collider is a defect, and the only honest answer is to
+        // collide with nothing: rapier panics on an empty compound, a NaN
+        // spreads to every body touched, and a stand-in box would collide
+        // where nothing is drawn. The refusal is logged once — `PhysicsSystem` records it in
         // the entity's baseline, so the sync does not retry it every frame.
-        let shape = collider.shape.flattened();
-        if shape.is_empty_compound() {
+        if let Err(reason) = collider.validate() {
             collider.handle = None;
-            log::error!(
-                "Refusing to build a collider for entity {:?}: its compound shape has no parts",
-                entity
-            );
+            log::error!("Refusing to build a collider for entity {:?}: {reason}", entity);
             return;
         }
 
         // Create rapier shape (converting from pixels to meters)
-        let shape: SharedShape = self.shared_shape_for(&shape);
+        let shape: SharedShape = self.shared_shape_for(&collider.shape.flattened());
 
         // Build collider
         let offset = self.pixels_to_meters(collider.offset);
