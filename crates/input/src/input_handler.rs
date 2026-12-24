@@ -97,6 +97,8 @@ pub enum InputEvent {
     },
     /// Remote controller disconnected or left its seat; drops held state immediately.
     RemotePlayerCleared(PlayerId),
+    /// The host's current guest assignments for P1 and P2, including idle guests.
+    RoomGuestsChanged([bool; 2]),
     /// Window lost focus. Clears every held key, mouse button, and gamepad
     /// hold without emitting `just_released` edges, and sets [`InputHandler::focus_lost`]
     /// for the current frame.
@@ -114,6 +116,8 @@ pub struct InputHandler {
     gamepads: GamepadManager,
     /// Remote player controller overlay (isolated from local devices and hardware pads)
     remote_players: RemotePlayerManager,
+    // An idle controller releases its buttons without surrendering the guest's seat.
+    room_guests: [bool; 2],
     /// Event queue for buffering input events
     event_queue: VecDeque<InputEvent>,
     /// The factor from the pixels the window reports the pointer in to the
@@ -133,6 +137,7 @@ impl Default for InputHandler {
             mouse: MouseState::default(),
             gamepads: GamepadManager::default(),
             remote_players: RemotePlayerManager::default(),
+            room_guests: [false; 2],
             event_queue: VecDeque::new(),
             pointer_scale: (1.0, 1.0),
             focus_lost: false,
@@ -318,6 +323,7 @@ impl InputHandler {
             InputEvent::RemotePlayerCleared(player) => {
                 self.remote_players.clear_player(player);
             }
+            InputEvent::RoomGuestsChanged(guests) => self.room_guests = guests,
             InputEvent::FocusLost => {
                 self.keyboard.clear_held();
                 self.mouse.clear_held();
@@ -469,6 +475,7 @@ impl InputHandler {
             mouse: self.mouse.without_buttons(),
             gamepads: self.gamepads.clone(),
             remote_players: self.remote_players.clone(),
+            room_guests: self.room_guests,
             event_queue: VecDeque::new(),
             pointer_scale: self.pointer_scale,
             focus_lost: self.focus_lost,
@@ -500,6 +507,14 @@ impl InputHandler {
     /// Get a reference to the gamepad manager
     pub fn gamepads(&self) -> &GamepadManager {
         &self.gamepads
+    }
+
+    /// Whether the host assigned this local profile slot to a room guest.
+    pub fn room_guest(&self, player: PlayerId) -> bool {
+        self.room_guests
+            .get(usize::from(player.0))
+            .copied()
+            .unwrap_or(false)
     }
 
     /// Get a reference to the remote player controller manager.

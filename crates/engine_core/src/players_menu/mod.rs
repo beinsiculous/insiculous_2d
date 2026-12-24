@@ -117,18 +117,18 @@ impl PlayersMenu {
         self.draft.is_some()
     }
 
-    fn local_seats(ctx: &GameContext, entry: Entry) -> [bool; 2] {
+    /// A room guest still owns their seat between input packets. Use this mask for
+    /// both the equipped actors and the Players editor. It never holds a button down.
+    pub fn local_seats(ctx: &GameContext, entry: Entry) -> [bool; 2] {
         let allowed = match entry {
             Entry::Title => [true; 2],
             Entry::Pause(seats) => seats,
         };
         [0, 1].map(|index| {
+            let player = PlayerId(index as u8);
             allowed[index]
-                && ctx
-                    .input
-                    .remote_players()
-                    .player(PlayerId(index as u8))
-                    .is_none()
+                && !ctx.input.room_guest(player)
+                && ctx.input.remote_players().player(player).is_none()
         })
     }
 

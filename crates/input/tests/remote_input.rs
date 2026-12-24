@@ -421,3 +421,39 @@ fn a_phone_aims_with_a_games_own_actions_apart_from_its_movement() {
     assert_eq!(hold(REMOTE_ACTION_MOVE_LEFT), ((0.0, 0.0), -1.0));
     assert_eq!(settings.aim(PlayerId::P1, aim, 0.4, &input), (0.0, 0.0));
 }
+
+#[test]
+fn guest_membership_belongs_to_one_game_and_keeps_shared_controls() {
+    let mut host = InputHandler::new();
+    let other = InputHandler::new();
+    step_frame(
+        &mut host,
+        &[
+            InputEvent::RoomGuestsChanged([false, true]),
+            InputEvent::FocusLost,
+        ],
+        1.0,
+    );
+    assert!(host.room_guest(PlayerId::P2));
+    assert!(host.without_mouse_buttons().room_guest(PlayerId::P2));
+    assert!(!host.room_guest(PlayerId::P1));
+    assert!(!host.room_guest(PlayerId(2)));
+    assert!(!other.room_guest(PlayerId::P2));
+    host.end_frame();
+    step_frame(
+        &mut host,
+        &[InputEvent::KeyPressed(KeyCode::ArrowLeft)],
+        0.016,
+    );
+    assert!(InputSettings::default_two_player().is_active(
+        PlayerId::P2,
+        GameAction::MoveLeft,
+        &host
+    ));
+    step_frame(
+        &mut host,
+        &[InputEvent::RoomGuestsChanged([false; 2])],
+        0.016,
+    );
+    assert!(!host.room_guest(PlayerId::P2));
+}

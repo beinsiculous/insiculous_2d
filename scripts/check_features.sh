@@ -18,4 +18,7 @@ cargo check -p engine_core --no-default-features --all-targets
 echo "==> cargo clippy -p engine_core --no-default-features --all-targets -- -D warnings"
 cargo clippy -p engine_core --no-default-features --all-targets -- -D warnings
 
+echo "==> testing the optional local player menu"
+cargo test -p engine_core --features player-menu --lib players_menu
+
 echo "features gate: clean"

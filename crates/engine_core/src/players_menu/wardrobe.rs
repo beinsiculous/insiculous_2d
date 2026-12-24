@@ -415,4 +415,44 @@ mod tests {
         assert!(*run.game().wardrobe.equipped(1));
         assert!(!*run.game().wardrobe.equipped(2));
     }
+
+    #[test]
+    fn a_quiet_guest_keeps_their_seat_until_the_room_releases_it() {
+        let mut run = start();
+        preview_cap(&mut run);
+        run.step(0.016, &[InputEvent::RoomGuestsChanged([false, true])]);
+        assert!(run.game().refresh);
+        assert!(run.game().consumed);
+        assert!(!run.game().wardrobe.is_open());
+        assert!(!*run.game().wardrobe.equipped(0));
+        assert!(!*run.game().wardrobe.equipped(1));
+        assert_eq!(run.game().wardrobe.label(1), None);
+
+        run.step(
+            0.016,
+            &[InputEvent::RemotePlayerUpdated {
+                player: PlayerId::P2,
+                action_mask: 1,
+                move_x: 0.,
+                move_y: 0.,
+            }],
+        );
+        for _ in 0..65 {
+            run.step(0.016, &[]);
+            assert!(!run.game().refresh);
+        }
+        run.context(|game, ctx| {
+            assert!(ctx.input.remote_players().player(PlayerId::P2).is_none());
+            assert!(game.wardrobe.open(ctx, Entry::Title));
+            assert_eq!(game.wardrobe.menu.local, [true, false]);
+        });
+        run.step(0.016, &[InputEvent::RoomGuestsChanged([true, true])]);
+        assert!(run.game().consumed);
+        assert!(!run.game().wardrobe.is_open());
+        run.context(|game, ctx| assert!(!game.wardrobe.open(ctx, Entry::Title)));
+        run.step(0.016, &[InputEvent::RoomGuestsChanged([false, false])]);
+        assert!(run.game().refresh);
+        assert_eq!(run.game().wardrobe.label(1).as_deref(), Some("Rye (1)"));
+        assert!(*run.game().wardrobe.equipped(1));
+    }
 }

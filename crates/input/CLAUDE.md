@@ -4,7 +4,10 @@ Event-based input system with a generic action-mapping layer and a
 player-aware settings layer (the universal mapping games consume).
 
 ## Key Types
-- `InputHandler` — raw device state: keyboard, mouse, gamepads + event queue
+- `InputHandler` — raw device state: keyboard, mouse, gamepads + event queue.
+  A host queues `InputEvent::RoomGuestsChanged([first, second])` at boot, on membership
+  changes and with both flags false at teardown. `room_guest(player)` survives input
+  timeouts and focus loss. It protects local profiles without changing the merged controls.
 - `InputSettings` (player.rs) — **the layer games use**: one `PlayerBindings`
   per local player (`PlayerId::P1/P2`), backed by `InputMapping<GameAction, PlayerSource>`,
   with device-relative sources (`PlayerSource::PadButton/PadAxis` resolve against the player's single
@@ -50,7 +53,7 @@ player-aware settings layer (the universal mapping games consume).
 - `InputMapping::new()` is **empty** — no implicit default bindings
 - `InputSettings::aim(player, [left, right, down, up], dead_zone, input)` reads a game's own four
   `GameAction::Custom` actions as a second stick, so aim is an ordinary binding. The stick and the
-  keys never add up: a stick resting off centre would turn what a key aims. Only this machine's devices reach it: a Party Room phone sends no custom action.
+  keys never add up: a stick resting off centre would turn what a key aims. Party Room phones can send custom actions 0 to 3.
 - `reset_player_to` / `reset_all_to` restore a game's own defaults. The
   first is recorded as `ReplacePlayer`, because recovery replays `ResetPlayer` from the engine's
   defaults. The second carries its defaults in `ResetAll`: replayed one player at a time, two
