@@ -72,11 +72,11 @@ encode lessons already learned here — following them is cheaper than re-learni
   the shape and offset around the body. A compound that is empty after
   flattening has nothing to collide with: the scene loader refuses it with a dedicated error and
   the builder attaches no collider rather than a default box.
-- **Live physics edits now apply (GPP-09):** editing `Transform2D` on a live physics
+- **Live physics edits apply:** editing `Transform2D` on a live physics
   entity teleports the body (velocity preserved) and editing `Collider` rebuilds its
   rapier collider — detected by value-compare against a last-pushed baseline.
-  Exception: `RigidBody` config edits (body_type, damping, gravity_scale) still
-  require the body to be recreated.
+  A `RigidBody` config edit (body_type, damping, gravity_scale, can_rotate, ccd)
+  reconfigures the body in place; writing its `velocity` on a live body does nothing.
 - **`Box<dyn Component>` + blanket `Any` impl:** call `.as_ref().as_any()` /
   `.as_mut().as_any_mut()` before downcasting. Bare `.as_any()` on the Box resolves to
   the Box's own TypeId and every downcast fails (bit us in `ecs/component.rs`).

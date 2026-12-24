@@ -20,8 +20,10 @@ PhysicsSystem
    ECS-side edits** (GPP-09, value-compare vs a last-pushed baseline):
    editing `Transform2D` teleports the live body (velocity preserved),
    editing `Collider` rebuilds its rapier collider, removing `Collider`
-   drops it. `set_velocity` / `reset_body` remain the
-   explicit APIs. `RigidBody` config edits still require body recreation.
+   drops it, and editing a `RigidBody`'s configuration (type, gravity scale,
+   damping, rotation lock, CCD) reconfigures the live body in place. Its
+   velocities are writeback fields and are never pushed: `set_velocity` / `reset_body` remain the
+   explicit APIs.
 4. Flush deferred resets/velocities (for entities spawned the same frame)
 5. Clear the collision event buffer, then run 0..=8 fixed-timestep sub-steps
    (each `step()` APPENDS its events)
@@ -63,7 +65,7 @@ Pinned by `test_parented_entity_with_rigid_body_is_treated_as_world_space`.
 | Pitfall | Guard Test |
 |---|---|
 | Colliders are absolute-pixel sized and ignore `Transform2D.scale`; scaled sprites will visually drift from colliders | `src/physics_system/tests.rs test_collider_size_is_absolute_pixels_and_ignores_transform_scale` |
-| Live physics edits: editing `Transform2D` teleports the body and editing `Collider` rebuilds its collider, but `RigidBody` config edits require recreating the body | `src/physics_system/tests.rs test_live_rigid_body_config_edit_needs_the_body_rebuilt` |
+| Live physics edits: editing `Transform2D` teleports the body and editing `Collider` rebuilds its collider and editing a `RigidBody`'s configuration applies in place, but writing its `velocity` does nothing (use `set_velocity`) | `src/physics_system/tests.rs test_a_live_rigid_body_config_edit_applies_in_place_and_keeps_pose_and_velocity` |
 | Physics entities must be root entities: parenting an entity that has a `RigidBody` is treated as world space and hierarchy propagation fights physics writeback | `src/physics_system/tests.rs test_parented_entity_with_rigid_body_is_treated_as_world_space` |
 | Draining collision events via `take_collision_events()` more than once in the same frame returns empty | `src/physics_system/tests.rs test_second_take_collision_events_in_a_frame_returns_empty` |
 | Destroying a body on contact-start cancels Rapier's impulse; if collision response matters, apply in game code | — none |

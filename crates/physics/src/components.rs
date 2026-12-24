@@ -153,6 +153,18 @@ impl RigidBody {
         self
     }
 
+    /// Whether `other` differs from this body at most in its velocities, which physics
+    /// writes back every frame, and its handle. The numbers are compared by their bits, so a
+    /// NaN equals itself and is pushed once instead of every frame.
+    pub(crate) fn has_same_config(&self, other: &RigidBody) -> bool {
+        self.body_type == other.body_type
+            && self.gravity_scale.to_bits() == other.gravity_scale.to_bits()
+            && self.linear_damping.to_bits() == other.linear_damping.to_bits()
+            && self.angular_damping.to_bits() == other.angular_damping.to_bits()
+            && self.can_rotate == other.can_rotate
+            && self.ccd_enabled == other.ccd_enabled
+    }
+
     // Note: there are intentionally no `apply_impulse`/`apply_force` methods
     // here. The `velocity` field is only read when the rapier body is first
     // created, so mutating it on a live body silently does nothing. Use

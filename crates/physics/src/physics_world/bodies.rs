@@ -22,42 +22,64 @@ impl PhysicsWorld {
         // Per-body-type builder setup; shared translation/rotation applied once below.
         let builder = match body.body_type {
             RigidBodyType::Dynamic => {
-                let mut builder = RigidBodyBuilder::dynamic()
-                    .linvel(velocity_meters)
-                    .angvel(body.angular_velocity)
-                    .gravity_scale(body.gravity_scale)
-                    .linear_damping(body.linear_damping)
-                    .angular_damping(body.angular_damping)
-                    .ccd_enabled(body.ccd_enabled)
-                    .can_sleep(self.config.allow_sleeping);
-                if !body.can_rotate {
-                    builder = builder.lock_rotations();
-                }
-                builder
+                RigidBodyBuilder::dynamic().linvel(velocity_meters).angvel(body.angular_velocity)
             }
             RigidBodyType::Static => RigidBodyBuilder::fixed(),
             // Note: no linvel/angvel here — rapier ignores velocities on
             // position-based kinematic bodies (move them via
             // `set_kinematic_target` instead).
-            RigidBodyType::Kinematic => {
-                RigidBodyBuilder::kinematic_position_based().ccd_enabled(body.ccd_enabled)
-            }
+            RigidBodyType::Kinematic => RigidBodyBuilder::kinematic_position_based(),
         };
-        let mut rigid_body = builder
+        let rigid_body = builder
             .translation(position_meters)
             .rotation(rotation)
             .build();
-        if body.body_type == RigidBodyType::Dynamic && self.config.allow_sleeping {
-            rigid_body.activation_mut().normalized_linear_threshold = SLEEP_THRESHOLD_METERS_PER_SECOND;
-        }
 
         let handle = self.rigid_body_set.insert(rigid_body);
         body.handle = Some(handle);
 
         self.entity_to_body.insert(entity, handle);
         self.body_to_entity.insert(handle, entity);
+        self.configure_rigid_body(entity, body);
 
         log::trace!("Added rigid body for entity {:?}", entity);
+    }
+
+    /// Give `entity`'s live body the type, gravity scale, damping, rotation lock and CCD of
+    /// `body`, in place: its pose, its colliders and their contacts stay, and so does its
+    /// velocity unless it becomes static; a body that may not rotate stops turning. `body`'s own velocities are not read.
+    pub(crate) fn configure_rigid_body(&mut self, entity: EntityId, body: &RigidBody) {
+        let Some(rigid_body) = self
+            .entity_to_body
+            .get(&entity)
+            .and_then(|handle| self.rigid_body_set.get_mut(*handle))
+        else {
+            return;
+        };
+        let is_dynamic = body.body_type == RigidBodyType::Dynamic;
+        let rapier_type = match body.body_type {
+            RigidBodyType::Dynamic => rapier2d::prelude::RigidBodyType::Dynamic,
+            RigidBodyType::Static => rapier2d::prelude::RigidBodyType::Fixed,
+            RigidBodyType::Kinematic => rapier2d::prelude::RigidBodyType::KinematicPositionBased,
+        };
+        rigid_body.set_body_type(rapier_type, true);
+        rigid_body.set_gravity_scale(body.gravity_scale, true);
+        rigid_body.set_linear_damping(body.linear_damping);
+        rigid_body.set_angular_damping(body.angular_damping);
+        // A kinematic body turns to its target whatever `can_rotate` says.
+        let is_locked = is_dynamic && !body.can_rotate;
+        rigid_body.lock_rotations(is_locked, true);
+        if is_locked {
+            // The lock holds off torques; a spin the body already has would go on.
+            rigid_body.set_angvel(0.0, true);
+        }
+        rigid_body.enable_ccd(body.ccd_enabled && body.body_type != RigidBodyType::Static);
+        if is_dynamic {
+            let mut activation = RigidBodyActivation::active();
+            activation.normalized_linear_threshold = SLEEP_THRESHOLD_METERS_PER_SECOND;
+            *rigid_body.activation_mut() =
+                if self.config.allow_sleeping { activation } else { RigidBodyActivation::cannot_sleep() };
+        }
     }
 
     /// Add a collider for an entity

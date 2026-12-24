@@ -5,8 +5,9 @@
 //! components every frame. In the other direction, `sync_entity_to_physics`
 //! adds missing bodies/colliders AND pushes **external ECS-side edits** into
 //! rapier: components are value-compared against the last-pushed
-//! baseline, so editing `Transform2D` teleports the live body and editing
-//! `Collider` rebuilds its rapier collider. The writeback refreshes the
+//! baseline, so editing `Transform2D` teleports the live body, editing a
+//! `RigidBody`'s configuration reconfigures it and editing `Collider` rebuilds
+//! its rapier collider. A `RigidBody`'s velocities are written back, never pushed. The writeback refreshes the
 //! baseline, so rapier-driven motion is never mistaken for an edit.
 
 use std::collections::HashSet;
@@ -45,7 +46,8 @@ impl PhysicsSystem {
     /// Adds missing bodies/colliders, and detects **external ECS-side edits**
     /// on live entities by value-comparing the components against the
     /// last-pushed baseline: a changed `Transform2D` teleports the
-    /// body (velocity preserved), a changed `Collider` rebuilds the rapier
+    /// body (velocity preserved), a changed `RigidBody` configuration is applied
+    /// to it in place, a changed `Collider` rebuilds the rapier
     /// collider, a removed `Collider` removes it. The physics writeback in
     /// `sync_physics_to_ecs` refreshes the baseline, so rapier-driven motion
     /// is never mistaken for an edit.
@@ -67,7 +69,7 @@ impl PhysicsSystem {
                 }
                 // Fresh baseline for the new body (collider recorded below).
                 self.baselines
-                    .insert(entity, PushedState { position, rotation, collider: None });
+                    .insert(entity, PushedState { position, rotation, body: Some(rigid_body), collider: None });
             } else {
                 match self.baselines.get_mut(&entity) {
                     Some(baseline) => {
@@ -80,12 +82,25 @@ impl PhysicsSystem {
                             baseline.rotation = rotation;
                             self.pushed_edits_last_update += 1;
                         }
+                        if !baseline.body.as_ref().is_some_and(|pushed| pushed.has_same_config(&rigid_body)) {
+                            self.physics_world.configure_rigid_body(entity, &rigid_body);
+                            // A static body's velocity is never written back, so the one it
+                            // had while moving would stay in the component.
+                            if rigid_body.body_type == RigidBodyType::Static {
+                                if let Some(stopped) = world.get_mut::<RigidBody>(entity) {
+                                    stopped.velocity = glam::Vec2::ZERO;
+                                    stopped.angular_velocity = 0.0;
+                                }
+                            }
+                            baseline.body = Some(rigid_body);
+                            self.pushed_edits_last_update += 1;
+                        }
                     }
                     // Body exists but was never baselined (defensive) —
                     // adopt the current state without pushing anything.
                     None => {
                         self.baselines
-                            .insert(entity, PushedState { position, rotation, collider: None });
+                            .insert(entity, PushedState { position, rotation, body: Some(rigid_body), collider: None });
                     }
                 }
             }
@@ -100,6 +115,7 @@ impl PhysicsSystem {
             self.baselines.entry(entity).or_insert(PushedState {
                 position: Vec2::ZERO,
                 rotation: 0.0,
+                body: None,
                 collider: None,
             });
             self.sync_collider(world, entity, false);

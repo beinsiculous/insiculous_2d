@@ -38,7 +38,7 @@ use glam::Vec2;
 
 use ecs::{EntityId, World};
 
-use crate::components::{Collider, CollisionData};
+use crate::components::{Collider, CollisionData, RigidBody};
 use crate::physics_world::{PhysicsConfig, PhysicsWorld};
 
 /// A body operation deferred because the entity wasn't synced into rapier
@@ -65,6 +65,8 @@ struct PushedState {
     position: Vec2,
     /// Body rotation as last pushed/read back (radians).
     rotation: f32,
+    /// Body component whose configuration rapier last took; `None` without a body.
+    body: Option<RigidBody>,
     /// Collider component as last dealt with — built into rapier, or refused
     /// for a shape rapier cannot take (an empty compound). `None` means the
     /// component value has never been processed, so the collider still has
@@ -133,7 +135,7 @@ impl PhysicsSystem {
     }
 
     /// How many edits to previously processed ECS components (Transform2D
-    /// teleports, collider rebuilds, collider removals) were pushed into rapier
+    /// teleports, `RigidBody` configuration, collider rebuilds and removals) were pushed into rapier
     /// during the most recent `update()`. Initial creation, restoring an
     /// unchanged collider, and frames where only rapier moved things report 0.
     pub fn external_edits_pushed_last_update(&self) -> usize {
