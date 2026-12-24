@@ -47,7 +47,7 @@ pollster = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # wasm-bindgen CLI must match this crate version EXACTLY — keep the `=` pin
 # in sync with scripts/build_wasm.sh's version assert.
-wasm-bindgen = "=0.2.126"
+wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
