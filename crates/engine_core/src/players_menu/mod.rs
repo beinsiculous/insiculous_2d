@@ -5,7 +5,9 @@ mod catalog;
 mod controls;
 mod render;
 mod tab;
+mod wardrobe;
 pub use tab::{route_page_tab, TabUse};
+pub use wardrobe::{Wardrobe, WardrobeUpdate};
 #[cfg(test)]
 mod tests;
 use crate::{
@@ -99,7 +101,8 @@ impl PlayersMenu {
         }
     }
 
-    /// Committed identities for the game HUD.
+    /// Committed local identities. Use [Self::hud_label] for a game HUD so
+    /// nicknames stay on the host when the picture is shared.
     pub fn players(&self) -> &Players {
         self.roster.players()
     }

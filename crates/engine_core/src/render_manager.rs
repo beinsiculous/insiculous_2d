@@ -263,6 +263,10 @@ impl RenderManager {
             ui_batches,
         ) {
             Ok(_) => {
+                #[cfg(all(feature = "player-menu", target_arch = "wasm32"))]
+                if renderer.presented_last_frame() {
+                    crate::players_menu::access::frame_presented();
+                }
                 self.note_render_success();
                 Ok(())
             }

@@ -9,6 +9,19 @@ extern "C" {
     fn close_players();
     fn clear_player_input();
     pub(crate) fn page_tab(enabled: bool);
+    fn watch_picture(listener: Option<js_sys::Function>);
+    pub(crate) fn frame_presented();
+    pub(crate) fn sharing_picture() -> bool;
+}
+
+/// Keep names on the host. Install with the video track disabled, before
+/// sending it to a guest. This synchronous setter grants permission to
+/// show a frame. The host combines it with consent and must stop its track
+/// if disabling it fails. Stop the track before clearing the listener.
+/// A hidden page waits for fresh public frames after becoming visible.
+#[wasm_bindgen]
+pub fn set_room_picture_listener(listener: Option<js_sys::Function>) {
+    watch_picture(listener);
 }
 
 #[derive(Default)]

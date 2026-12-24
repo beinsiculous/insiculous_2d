@@ -59,6 +59,7 @@ encode lessons already learned here — following them is cheaper than re-learni
 | Inspector writeback / undo merge | `apply_component_edit()` in `crates/editor/src/component_editors.rs` (called by the registry-generated `edit_all_components`); `SetComponentCommand<T>` (one generic, twelve `Set*Command` aliases, `GIZMO_FIELD_HINT` for drags) in `crates/editor/src/commands/set_commands.rs` |
 | Frame timing | `GameLoopManager` (`game_loop_manager.rs`) — there is no other frame timer |
 | Local arcade players | `crates/engine_core/src/players/` owns the per-game roster. The `player-menu` feature adds `players_menu::PlayersMenu`, preview and sheet checks. With that feature, standalone games call `players_menu::route_page_tab` after drawing widgets on every update path, including overlays. Pass `TabUse::Menu`, `Actions(&[...])` with exactly the active local input slots, or `Custom` for raw Tab controls. Settings and editing widgets retain Tab. Pause releases gameplay controls to the page. Native calls do nothing and editors handle traversal separately. |
+| Local names on a shared screen | Use `PlayersMenu::hud_label` for committed names and always draw seat numbers. A browser host starts the video track disabled and calls `set_room_picture_listener` with a synchronous callback that combines permission to show the picture with the host’s consent. While subscribed, HUD names stay hidden. Opening Players or hiding the page disables the picture until two successful presentations on separate visible frames. Stop the track on setter failure and before clearing the listener. This export requires `player-menu`. |
 | Editor colors | `crates/editor/src/theme.rs` `EditorTheme` tokens — never hardcode colors in panels |
 | Behavior | `crates/ecs/src/behavior.rs` — wire-frozen contract, `engine_core::scene_data::BehaviorData` is a type alias |
 
@@ -359,6 +360,7 @@ cargo run --bin editor --features editor -- ../games/pong  # Standalone editor o
 scripts/check_games.sh               # Check every game in its GAMES list (default + editor features, both wasm checks)
 scripts/check_games.sh --test        # Test every game in its GAMES list (default + editor features, both wasm checks)
 scripts/check_guide_tests.sh         # Every crate guide's pitfall-table citation names a test that exists
+node --test scripts/check_room_picture.mjs  # Part of the wasm gate
 scripts/check_features.sh            # engine_core compiles and is clippy-clean with --no-default-features
 # After editing Players controls.js run both checks by hand. They use the sibling
 # insiculous_web install or PLAYWRIGHT_FROM=/absolute/path/to/package.json with Playwright.

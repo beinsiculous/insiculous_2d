@@ -5,6 +5,69 @@ let syncing = false;
 const background = [];
 let canvas, focused;
 
+// The host starts with a disabled track. Keep nicknames off shared frames
+// even between controller packets and while the tab is in the background.
+let pictureListener, pendingPaint;
+let primed = false;
+let live = false;
+
+function notifyPicture(listener, allowed) {
+    try {
+        listener?.(allowed);
+        return true;
+    } catch {
+        console.warn('The room could not change picture visibility.');
+        return false;
+    }
+}
+
+function resetPicture() {
+    if (pendingPaint !== undefined) cancelAnimationFrame(pendingPaint);
+    pendingPaint = undefined;
+    primed = live = false;
+}
+
+function holdPicture() {
+    resetPicture();
+    notifyPicture(pictureListener, false);
+}
+
+function visibilityChanged() {
+    if (document.hidden) holdPicture();
+}
+
+export function watch_picture(listener) {
+    const previous = pictureListener;
+    pictureListener = listener;
+    resetPicture();
+    if (listener) document.addEventListener('visibilitychange', visibilityChanged);
+    else document.removeEventListener('visibilitychange', visibilityChanged);
+    if (previous && previous !== listener) notifyPicture(previous, false);
+    if (pictureListener === listener) notifyPicture(listener, false);
+}
+
+export function sharing_picture() { return Boolean(pictureListener); }
+
+export function frame_presented() {
+    if (!pictureListener || live || dialog || document.hidden || pendingPaint !== undefined) return;
+    // Subscription can happen after the HUD has been queued. Discard that
+    // presentation and require another successful frame on a later paint.
+    pendingPaint = requestAnimationFrame(() => {
+        pendingPaint = undefined;
+        if (document.hidden || dialog) return;
+        if (!primed) {
+            primed = true;
+            return;
+        }
+        const listener = pictureListener;
+        if (notifyPicture(listener, true)) {
+            if (listener === pictureListener && primed) live = true;
+        } else if (listener === pictureListener) {
+            holdPicture();
+        }
+    });
+}
+
 // Winit cancels every key at the canvas. Let the browser move focus in either
 // direction when the game has no use for Tab. The dialog handles its own keys.
 function leaveCanvas(event) {
@@ -43,6 +106,7 @@ function enqueue(command) {
 }
 
 function create() {
+    holdPicture();
     dialog = document.createElement('div');
     dialog.setAttribute('role', 'dialog');
     dialog.setAttribute('aria-modal', 'true');

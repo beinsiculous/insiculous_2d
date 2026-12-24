@@ -68,6 +68,19 @@ fn label(ui: &mut UIContext, text: &str, bounds: Rect, color: Color, size: f32) 
 }
 
 impl PlayersMenu {
+    /// Omit the local nickname from shared pixels. Keep the seat number and
+    /// equipped portrait visible even when this returns None. Pass None for
+    /// computers and remote controllers, just as with [Self::look].
+    pub fn hud_label(&self, seat: Option<crate::players::Seat>) -> Option<String> {
+        #[cfg(any(target_arch = "wasm32", test))]
+        if super::access::sharing_picture() {
+            return None;
+        }
+        self.players()
+            .selected(seat?)
+            .map(|profile| profile.label())
+    }
+
     pub(super) fn pointer(&self, ctx: &GameContext, rows: &[Row]) -> Option<usize> {
         let position = ctx.ui.mouse_pos();
         if !ctx.ui.mouse_just_pressed() || ctx.ui.is_blocked_above(UiLayer::Modal, position) {

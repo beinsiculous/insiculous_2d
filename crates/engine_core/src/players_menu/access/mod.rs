@@ -6,7 +6,17 @@ pub(crate) use native::Access;
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use web::{page_tab, Access};
+pub(crate) use web::{frame_presented, page_tab, sharing_picture, Access};
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+thread_local! {
+    pub(super) static SHARING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(super) fn sharing_picture() -> bool {
+    SHARING.get()
+}
 
 #[derive(Clone, PartialEq, Default, serde::Serialize)]
 pub(super) struct View {

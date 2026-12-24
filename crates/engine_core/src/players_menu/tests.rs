@@ -89,6 +89,7 @@ fn matching_names_swap_distinct_seats_and_delete_requires_confirmation() {
     let draft = harness.game().0.draft.as_ref().unwrap();
     assert_eq!(draft.selected(Seat::One).unwrap().label(), "Crème (2)");
     assert_eq!(draft.selected(Seat::Two).unwrap().label(), "Crème (1)");
+    assert!(harness.game().0.hud_label(Some(Seat::Two)).is_none());
     press(&mut harness, Row::Remove);
     press(&mut harness, Row::Cancel);
     assert_eq!(harness.game().0.draft.as_ref().unwrap().profiles().len(), 2);
@@ -99,6 +100,13 @@ fn matching_names_swap_distinct_seats_and_delete_requires_confirmation() {
     assert_eq!(press(&mut harness, Row::Continue), Outcome::Applied);
     assert!(harness.game().0.players().selected(Seat::One).is_none());
     assert_eq!(harness.game().0.players().profiles().len(), 1);
+    let menu = &harness.game().0;
+    assert_eq!(
+        menu.hud_label(Some(Seat::Two)).as_deref(),
+        Some("Crème (1)")
+    );
+    assert!(menu.hud_label(Some(Seat::One)).is_none());
+    assert!(menu.hud_label(None).is_none());
 }
 
 #[test]
