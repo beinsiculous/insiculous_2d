@@ -11,7 +11,7 @@
 
 mod command;
 
-pub use command::{DrawCommand, GlyphDrawData, TextDrawData};
+pub use command::{DrawCommand, GlyphDrawData, ImageRotation, TextDrawData};
 
 use glam::Vec2;
 
@@ -291,8 +291,28 @@ impl DrawList {
 
     /// Add an image sampling a normalized texture rectangle (x, y, width, height).
     pub fn image_region(&mut self, bounds: Rect, texture_id: u32, tint: Color, texture_region: [f32; 4]) {
+        self.image_region_rotated(bounds, texture_id, tint, texture_region, ImageRotation::Upright);
+    }
+
+    /// Add an atlas region turned to fit the given final bounds.
+    pub fn image_region_rotated(
+        &mut self,
+        bounds: Rect,
+        texture_id: u32,
+        tint: Color,
+        texture_region: [f32; 4],
+        rotation: ImageRotation,
+    ) {
         let depth = self.next_depth();
-        self.push(DrawCommand::Image { bounds, texture_id, tint, texture_region, corner_radius: 0.0, depth });
+        self.push(DrawCommand::Image {
+            bounds,
+            rotation,
+            texture_id,
+            tint,
+            texture_region,
+            corner_radius: 0.0,
+            depth,
+        });
     }
 
     /// Add text placeholder (renders as approximate rectangle without font).

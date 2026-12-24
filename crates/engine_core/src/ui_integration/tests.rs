@@ -180,3 +180,39 @@ fn test_pop_restores_parent_clip_for_later_commands() {
         .expect("after the inner pop, the outer clip is active again");
     assert_eq!(outer_batch.len(), 1);
 }
+
+#[test]
+fn image_turns_retain_the_atlas_region_and_clip_in_screen_coordinates() {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    use ui::{DrawList, ImageRotation};
+
+    let camera = test_camera().with_zoom(2.);
+    let bounds = Rect::new(160., 120., 96., 64.);
+    let region = [0.25, 0.5, 0.25, 0.125];
+    let mut list = DrawList::new();
+    // This sliver touches the turned image but misses its unturned footprint.
+    list.push_clip_rect(Rect::new(160., 130., 4., 40.));
+    list.image_region(bounds, 0, Color::WHITE, region);
+    for rotation in [ImageRotation::Left, ImageRotation::Inverted, ImageRotation::Right] {
+        list.image_region_rotated(bounds, 0, Color::WHITE, region, rotation);
+    }
+    list.image_region_rotated(
+        bounds.translate(Vec2::new(24., 0.)),
+        0,
+        Color::WHITE,
+        region,
+        ImageRotation::Left,
+    );
+    list.pop_clip_rect();
+    let mut batcher = SpriteBatcher::new();
+    render_ui_commands(&mut batcher, list.commands(), &camera, &HashMap::new());
+    let instances = white_instances(&batcher);
+    assert_eq!(instances.len(), 4);
+    for (image, radians) in instances.iter().zip([0., FRAC_PI_2, PI, -FRAC_PI_2]) {
+        assert_eq!(image.tex_region, region);
+        assert_eq!(image.rotation, radians);
+        assert_eq!(camera.world_to_screen(image.position.into()), bounds.center());
+        let sideways = radians.abs() == FRAC_PI_2;
+        assert_eq!(image.scale, if sideways { [32., 48.] } else { [48., 32.] });
+    }
+}

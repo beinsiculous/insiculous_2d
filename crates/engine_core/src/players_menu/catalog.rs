@@ -5,7 +5,7 @@ use crate::{
     players::{Outfit, Players, Seat},
 };
 use glam::Vec2;
-use ui::{Color, Rect, UIContext};
+use ui::{Color, ImageRotation, Rect, UIContext};
 
 /// One stable key and a label resolved at draw time.
 #[derive(Clone, Copy, Debug)]
@@ -156,16 +156,31 @@ impl Preview<'_> {
 
     /// Draw a single-sheet preview at an integer scale when the viewport permits.
     pub fn draw(&self, ui: &mut UIContext, sheet: &SpriteSheet, clip: &str, cell_pixels: Vec2) {
+        self.draw_rotated(ui, sheet, clip, cell_pixels, ImageRotation::Upright);
+    }
+
+    /// Fit a turned pose to the preview using the same atlas cell as the live sprite.
+    /// Supply the original, unturned cell size.
+    pub fn draw_rotated(
+        &self,
+        ui: &mut UIContext,
+        sheet: &SpriteSheet,
+        clip: &str,
+        cell_pixels: Vec2,
+        rotation: ImageRotation,
+    ) {
         let Some(cell) = self.cell(sheet, clip) else {
             return;
         };
+        let cell_pixels = rotation.oriented_size(cell_pixels);
         let fit = (self.bounds.width / cell_pixels.x).min(self.bounds.height / cell_pixels.y);
         let scale = if fit >= 1.0 { fit.floor() } else { fit };
-        ui.image_region(
+        ui.image_region_rotated(
             Rect::centered(self.bounds.center(), cell_pixels * scale),
             sheet.texture.id,
             Color::new(1., 1., 1., 1.),
             sheet.grid.uv_rect(cell),
+            rotation,
         );
     }
 }

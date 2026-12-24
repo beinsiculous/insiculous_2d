@@ -286,7 +286,7 @@ pub fn render_ui_commands(
 
                 sprites.add_sprite(&sprite);
             }
-            DrawCommand::Image { bounds, texture_id, tint, texture_region, corner_radius, depth } => {
+            DrawCommand::Image { bounds, rotation, texture_id, tint, texture_region, corner_radius, depth } => {
                 // Same path as Rect, but sampling a real texture (the glyph
                 // pipeline established this pattern)
                 let center = cam.rect_center(bounds);
@@ -294,7 +294,8 @@ pub fn render_ui_commands(
 
                 let mut sprite = Sprite::new(TextureHandle { id: *texture_id })
                     .with_position(center)
-                    .with_scale(cam.size(Vec2::new(bounds.width, bounds.height)))
+                    .with_scale(cam.size(rotation.oriented_size(bounds.size())))
+                    .with_rotation(rotation.radians())
                     .with_color(glam::Vec4::new(tint.r, tint.g, tint.b, tint.a))
                     .with_tex_region(left, top, width, height)
                     .with_depth(*depth);

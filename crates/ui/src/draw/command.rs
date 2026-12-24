@@ -6,6 +6,41 @@ use std::sync::Arc;
 use glam::Vec2;
 use crate::{Color, Rect};
 
+/// Quarter turns around the image center, keeping the final rectangle axis-aligned.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ImageRotation {
+    /// Preserve the sheet's orientation.
+    #[default]
+    Upright,
+    /// Turn the top edge toward the left.
+    Left,
+    /// Turn the top edge toward the bottom.
+    Inverted,
+    /// Turn the top edge toward the right.
+    Right,
+}
+
+impl ImageRotation {
+    /// Convert between the source and displayed dimensions in either direction.
+    pub fn oriented_size(self, size: Vec2) -> Vec2 {
+        match self {
+            Self::Left | Self::Right => Vec2::new(size.y, size.x),
+            Self::Upright | Self::Inverted => size,
+        }
+    }
+
+    /// Counterclockwise angle in a world whose positive Y points up.
+    pub fn radians(self) -> f32 {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        match self {
+            Self::Upright => 0.,
+            Self::Left => FRAC_PI_2,
+            Self::Inverted => PI,
+            Self::Right => -FRAC_PI_2,
+        }
+    }
+}
+
 /// Data for rendering a single glyph.
 ///
 /// The bitmap is shared with the font glyph cache via `Arc` — cloning draw
@@ -99,7 +134,9 @@ pub enum DrawCommand {
     /// Draw a textured image (thumbnails, previews). `texture_id` is the
     /// renderer texture handle id — the ui crate stays renderer-agnostic.
     Image {
+        /// Screen footprint after applying the rotation.
         bounds: Rect,
+        rotation: ImageRotation,
         texture_id: u32,
         tint: Color,
         texture_region: [f32; 4],

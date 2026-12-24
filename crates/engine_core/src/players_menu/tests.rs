@@ -361,3 +361,51 @@ fn clicking_cancel_overrides_confirm_focused_in_the_same_frame() {
         assert_eq!(draft.selected(Seat::One).unwrap().name(), "Dill");
     });
 }
+
+#[test]
+fn turning_a_tall_preview_fits_the_final_pose_and_keeps_the_selected_frame() {
+    use glam::Vec2;
+    use ui::{DrawCommand, ImageRotation, Rect, UIContext};
+
+    let mut sheet = SpriteSheet::placeholder();
+    sheet.grid = common::SheetGrid::new(4, 7);
+    sheet.clips.push((
+        "jump".into(),
+        ecs::sprite_components::AnimationClip::new([3, 9], 10.),
+    ));
+    let mut ui = UIContext::new();
+    ui.set_pixels_per_point(1.5);
+    let mut preview = Preview {
+        seat: Seat::Two,
+        look: &Outfit::new("jam", None),
+        pose: POSE,
+        seconds: 0.,
+        frame_offset: -1,
+        bounds: Rect::new(10., 20., 200., 132.),
+    };
+    let cell = Vec2::new(64., 96.);
+    preview.draw_rotated(&mut ui, &sheet, "jump", cell, ImageRotation::Left);
+    preview.bounds = Rect::new(0., 0., 48., 36.);
+    preview.draw_rotated(&mut ui, &sheet, "jump", cell, ImageRotation::Right);
+    preview.draw(&mut ui, &sheet, "jump", cell);
+    let commands = ui.draw_list().commands();
+    assert_eq!(commands.len(), 3);
+    for (command, (expected, turn)) in commands.iter().zip([
+        (Rect::new(21., 33., 288., 192.), ImageRotation::Left),
+        (Rect::new(0., 3., 72., 48.), ImageRotation::Right),
+        (Rect::new(18., 0., 36., 54.), ImageRotation::Upright),
+    ]) {
+        let DrawCommand::Image {
+            bounds,
+            rotation,
+            texture_region,
+            ..
+        } = command
+        else {
+            panic!("one image per pose");
+        };
+        assert_eq!(*bounds, expected);
+        assert_eq!(*rotation, turn);
+        assert_eq!(*texture_region, sheet.grid.uv_rect(9));
+    }
+}

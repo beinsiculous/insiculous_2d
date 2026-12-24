@@ -59,6 +59,25 @@ impl UIContext {
         self.draw_list.image_region(self.to_physical(bounds), texture_id, tint, texture_region);
     }
 
+    /// Draw an atlas region turned about its center. Bounds describe the final
+    /// footprint in points, so the same rectangle works for layout and clipping.
+    pub fn image_region_rotated(
+        &mut self,
+        bounds: Rect,
+        texture_id: u32,
+        tint: Color,
+        texture_region: [f32; 4],
+        rotation: crate::ImageRotation,
+    ) {
+        self.draw_list.image_region_rotated(
+            self.to_physical(bounds),
+            texture_id,
+            tint,
+            texture_region,
+            rotation,
+        );
+    }
+
     /// Draw a circle.
     pub fn circle(&mut self, center: Vec2, radius: f32, color: Color) {
         self.draw_list.circle(center * self.pixels_per_point, self.to_physical_length(radius), color);
