@@ -47,7 +47,7 @@ Each entry carries:
 {
   "slug": "examples",
   "title": "Examples",
-  "bundle_version": "v9",
+  "bundle_version": "v10",
   "content_hash": "<sha256-hex>",
   "origin": "bundled"
 }
@@ -57,16 +57,16 @@ the project's `<dir>/assets`.
 
 ## The bundle contract
 
-`ASSET_BASE = "/playground/v9/assets"` and `BUNDLE_VERSION = "v9"` (`web_entry.rs`). The
+`ASSET_BASE = "/playground/v10/assets"` and `BUNDLE_VERSION = "v10"` (`web_entry.rs`). The
 version token appears in five places, listed in that file's header: the deployed directory
-`public/playground/v9/`, the asset URLs the engine fetches, `projects.json`'s
+`public/playground/v10/`, the asset URLs the engine fetches, `projects.json`'s
 `bundle_version`, the build script's output directory, and every `StoredFile`'s
 `bundle_version`. Bumping it is a coordinated change across all five.
 
 A project's root is computed, never stored: `{ASSET_BASE}/projects/<slug>` on the web,
 `<dir>/projects/<slug>` natively; its asset base is `{root}/assets`. Every file the engine
 reads or writes is keyed by that base-joined string (`common::vfs`'s canonical key), e.g.
-`/playground/v9/assets/projects/examples/assets/scenes/behavior_demo.scene.ron`. A relative
+`/playground/v10/assets/projects/examples/assets/scenes/behavior_demo.scene.ron`. A relative
 key never resolves; relative paths given to the editor or the API are joined to the open
 project's asset base first.
 
