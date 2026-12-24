@@ -95,9 +95,10 @@ pub fn render_ui_commands(
                 DrawCommand::Rect { bounds, .. }
                 | DrawCommand::RectBorder { bounds, .. }
                 | DrawCommand::Image { bounds, .. } => Some(*bounds),
-                DrawCommand::Text { data, .. } => {
-                    Some(Rect::new(data.position.x, data.position.y, data.width, data.height))
-                }
+                // The baseline can lie outside the clip with the ink still visible.
+                DrawCommand::Text { data, .. } => Some(data.glyph_bounds().unwrap_or_else(|| {
+                    Rect::new(data.position.x, data.position.y, data.width, data.height)
+                })),
                 DrawCommand::TextPlaceholder { position, font_size, text, .. } => {
                     Some(Rect::new(position.x, position.y, text.len() as f32 * font_size * 0.6, *font_size))
                 }
@@ -181,25 +182,7 @@ pub fn render_ui_commands(
 
                     sprites.add_sprite(&sprite);
                 } else {
-                    // Render each glyph using cached glyph textures
-                    for glyph in &data.glyphs {
-                        // Skip glyphs with no bitmap (spaces, etc.)
-                        if glyph.width == 0 || glyph.height == 0 {
-                            continue;
-                        }
-
-                        // Calculate glyph position in world coordinates
-                        // - data.position is at the BASELINE of the text
-                        // - glyph.x is horizontal offset from text start
-                        // - glyph.y is vertical offset from baseline to glyph top (negative = above baseline)
-                        //
-                        // We construct a rect for the glyph bounds and convert its center to world coords
-                        let glyph_bounds = Rect::new(
-                            data.position.x + glyph.x,
-                            data.position.y + glyph.y,
-                            glyph.width as f32,
-                            glyph.height as f32,
-                        );
+                    for (glyph, glyph_bounds) in data.positioned_glyphs() {
                         let glyph_center = cam.rect_center(&glyph_bounds);
 
                         // Look up glyph texture in cache (color-agnostic)
@@ -222,20 +205,14 @@ pub fn render_ui_commands(
                             }
                         };
 
-                        // Render glyph with text color - texture is grayscale alpha mask
-                        let render_width = glyph.width as f32;
-                        let render_height = glyph.height as f32;
-
                         let sprite = Sprite::new(texture)
                             .with_position(glyph_center)
-                            .with_scale(cam.size(Vec2::new(render_width, render_height)))
+                            .with_scale(cam.size(glyph_bounds.size()))
                             .with_color(glam::Vec4::new(data.color.r, data.color.g, data.color.b, data.color.a))
                             .with_depth(*depth);
 
                         sprites.add_sprite(&sprite);
                     }
-
-                    // Debug output removed - font rendering is working
                 }
             }
             DrawCommand::TextPlaceholder { text, position, color, font_size, depth } => {

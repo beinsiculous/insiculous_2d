@@ -66,7 +66,7 @@ pub struct GlyphDrawData {
 pub struct TextDrawData {
     /// Text string (for reference)
     pub text: String,
-    /// Position of the text origin (top-left)
+    /// Physical origin of the first baseline. Glyphs can rise above it.
     pub position: Vec2,
     /// Text color
     pub color: Color,
@@ -83,6 +83,34 @@ pub struct TextDrawData {
     pub height: f32,
     /// Individual glyphs with positions and bitmaps
     pub glyphs: Vec<GlyphDrawData>,
+}
+
+impl TextDrawData {
+    /// Rasterized glyphs with their physical rectangles before clipping.
+    /// Whitespace advances the pen even when it has no bitmap to draw.
+    pub fn positioned_glyphs(&self) -> impl Iterator<Item = (&GlyphDrawData, Rect)> {
+        self.glyphs
+            .iter()
+            .filter(|glyph| glyph.width > 0 && glyph.height > 0)
+            .map(|glyph| {
+                let bounds = Rect::new(
+                    self.position.x + glyph.x,
+                    self.position.y + glyph.y,
+                    glyph.width as f32,
+                    glyph.height as f32,
+                );
+                (glyph, bounds)
+            })
+    }
+
+    /// Bounds of the glyph bitmaps in physical pixels before clipping.
+    /// Returns `None` for no glyphs, including a line of spaces. A renderer's
+    /// placeholder for an empty run has no glyph bitmap and is excluded.
+    pub fn glyph_bounds(&self) -> Option<Rect> {
+        self.positioned_glyphs()
+            .map(|(_, bounds)| bounds)
+            .reduce(|bounds, next| bounds.union(&next))
+    }
 }
 
 /// A UI draw command representing a visual primitive to render.

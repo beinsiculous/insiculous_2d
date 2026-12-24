@@ -65,6 +65,45 @@ fn test_ui_stays_at_screen_position_with_its_authored_color_under_moved_zoomed_c
 }
 
 #[test]
+fn a_baseline_below_the_clip_keeps_partially_visible_letters() {
+    let mut ui = ui::UIContext::new();
+    ui.load_font(include_bytes!("../../../../examples/assets/fonts/font.ttf")).unwrap();
+    ui.push_clip_rect(Rect::new(0., 0., 260., 100.));
+    ui.label_styled("P2 Ivy", Vec2::new(30., 104.), Color::WHITE, 18.);
+    ui.label_styled("Below", Vec2::new(30., 140.), Color::WHITE, 18.);
+    ui.pop_clip_rect();
+    let mut batcher = SpriteBatcher::new();
+    render_ui_commands(&mut batcher, ui.draw_list().commands(), &test_camera(), &HashMap::new());
+    assert_eq!(white_instances(&batcher).len(), 5);
+}
+
+#[test]
+fn the_rendered_label_matches_the_glyph_bounds_across_camera_zoom() {
+    let mut ui = ui::UIContext::new();
+    ui.load_font(include_bytes!("../../../../examples/assets/fonts/font.ttf")).unwrap();
+    ui.label_styled("P2 Ivy", Vec2::new(65.5, 48.0), Color::WHITE, 18.0);
+    let command = &ui.draw_list().commands()[0];
+    let DrawCommand::Text { data, .. } = command else {
+        panic!("expected a label");
+    };
+    let camera = test_camera().with_zoom(2.0);
+    let instances = render_one(command.clone(), &camera);
+    assert_eq!(instances.len(), 5);
+    let rendered = instances
+        .iter()
+        .map(|sprite| {
+            let center = camera.world_to_screen(Vec2::new(sprite.position[0], sprite.position[1]));
+            let size = Vec2::new(sprite.scale[0], sprite.scale[1]) * camera.zoom;
+            Rect::centered(center, size)
+        })
+        .reduce(|bounds, next| bounds.union(&next))
+        .unwrap();
+    let label = data.glyph_bounds().unwrap();
+    assert!((rendered.min() - label.min()).length() < 0.001);
+    assert!((rendered.max() - label.max()).length() < 0.001);
+}
+
+#[test]
 fn test_sdf_shapes_carry_their_kind_and_params_on_one_sprite_each() {
     let camera = test_camera();
 
