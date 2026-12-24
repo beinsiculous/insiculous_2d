@@ -60,7 +60,7 @@ impl Game for SettingsTestGame {
     }
 }
 
-fn sample_descriptor() -> SettingsDescriptor {
+pub(super) fn sample_descriptor() -> SettingsDescriptor {
     SettingsDescriptor::new()
         .with_player_count(2)
         .with_action(ActionLabel::new(

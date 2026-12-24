@@ -43,6 +43,9 @@ const PADDING: f32 = 16.0;
 const COMPACT_PADDING: f32 = 4.0;
 /// Text size of a full-height row.
 const ROW_TEXT_SIZE: f32 = 16.0;
+/// Text size of the title and of the hint.
+const TITLE_TEXT_SIZE: f32 = 20.0;
+const HINT_TEXT_SIZE: f32 = 12.0;
 /// Border thickness of the window frame.
 const BORDER: f32 = 2.0;
 /// Length of the corner accent ticks.
@@ -117,6 +120,7 @@ pub struct MenuPanel {
     hint_band: f32,
     vertical_padding: f32,
     row_height: f32,
+    scale: f32,
 }
 
 impl MenuPanel {
@@ -130,7 +134,44 @@ impl MenuPanel {
             hint_band: HINT_BAND,
             vertical_padding: PADDING,
             row_height: ROW_HEIGHT,
+            scale: 1.0,
         }
+    }
+
+    /// This window drawn `scale` times as large, for a picture shown smaller than it was
+    /// designed (`ctx.touch.menu_scale()`), and kept inside a game window centred on it.
+    /// A width that would run past the edges stops short of them, and a height that would
+    /// closes up as in a compact window.
+    pub fn scaled(mut self, scale: f32) -> Self {
+        if scale <= 1.0 {
+            return self;
+        }
+        self.scale = scale;
+        self.title_band *= scale;
+        self.hint_band *= scale;
+        self.vertical_padding *= scale;
+        self.row_height *= scale;
+        self.width = (self.width * scale).min(2.0 * self.center.x - 2.0 * PADDING);
+        let tallest = 2.0 * self.center.y - 2.0 * COMPACT_PADDING;
+        self.fitted_to(tallest)
+    }
+
+    /// This window with no title band, under art that already says it.
+    pub(crate) fn without_title(mut self) -> Self {
+        self.title_band = 0.0;
+        self
+    }
+
+    /// This window with no hint band, where there is no key to name.
+    pub(crate) fn without_hint(mut self) -> Self {
+        self.hint_band = 0.0;
+        self
+    }
+
+    /// This window moved to start at `top`.
+    pub(crate) fn starting_at(mut self, top: f32) -> Self {
+        self.center.y = top + self.panel_rect().height / 2.0;
+        self
     }
 
     /// This window made no taller than `max_height`: the hint goes first, then the title,
@@ -145,7 +186,7 @@ impl MenuPanel {
         if self.panel_rect().height > max_height {
             self.vertical_padding = COMPACT_PADDING;
             let rows_height = max_height - 2.0 * COMPACT_PADDING;
-            self.row_height = (rows_height / self.rows.max(1) as f32).clamp(0.0, ROW_HEIGHT);
+            self.row_height = (rows_height / self.rows.max(1) as f32).clamp(0.0, ROW_HEIGHT * self.scale);
         }
         self
     }
@@ -225,11 +266,11 @@ impl MenuPanel {
         if self.title_band > 0.0 {
             ui.label_centered_styled(
                 &self.title,
-                Vec2::new(self.center.x, rect.y + PADDING + 14.0),
+                Vec2::new(self.center.x, rect.y + (PADDING + 14.0) * self.scale),
                 color(style.accent),
-                20.0,
+                self.fitted_text(ui, &self.title, TITLE_TEXT_SIZE),
             );
-            let sep_y = rect.y + PADDING + TITLE_BAND - 14.0;
+            let sep_y = rect.y + (PADDING + TITLE_BAND - 14.0) * self.scale;
             let sep_inset = PADDING + 6.0;
             ui.panel_styled(
                 Rect::new(rect.x + sep_inset, sep_y, rect.width - 2.0 * sep_inset, 2.0),
@@ -279,6 +320,7 @@ impl MenuPanel {
             return y;
         }
         let rect = self.panel_rect();
+        let size = self.fitted_text(ui, &format!("▶ {text}"), self.row_text_size() / self.scale);
         if selected {
             #[cfg(feature = "player-menu")]
             {
@@ -298,12 +340,12 @@ impl MenuPanel {
             );
             ui.label_centered_styled(
                 &format!("▶ {text}"),
-                Vec2::new(self.center.x, y),
+                Vec2::new(self.center.x, y + self.baseline_drop(size)),
                 color(text_color),
-                self.row_text_size(),
+                size,
             );
         } else {
-            ui.label_centered_styled(text, Vec2::new(self.center.x, y), color(text_color), self.row_text_size());
+            ui.label_centered_styled(text, Vec2::new(self.center.x, y + self.baseline_drop(size)), color(text_color), size);
         }
         y + self.row_height
     }
@@ -314,22 +356,40 @@ impl MenuPanel {
         if self.row_height == 0.0 {
             return y;
         }
-        ui.label_centered_styled(text, Vec2::new(self.center.x, y), color(style.text), self.row_text_size());
+        let size = self.fitted_text(ui, text, self.row_text_size() / self.scale);
+        ui.label_centered_styled(text, Vec2::new(self.center.x, y), color(style.text), size);
         y + self.row_height
     }
 
     /// Dim footer hint inside the bottom band of the window.
     pub fn hint(&self, ui: &mut UIContext, text: &str, style: &MenuStyle) {
-        if self.hint_band == 0.0 {
+        if self.hint_band == 0.0 || text.is_empty() {
             return;
         }
         let rect = self.panel_rect();
         ui.label_centered_styled(
             text,
-            Vec2::new(self.center.x, rect.y + rect.height - PADDING - 8.0),
+            Vec2::new(self.center.x, rect.y + rect.height - (PADDING + 8.0) * self.scale),
             color(style.dim),
-            12.0,
+            self.fitted_text(ui, text, HINT_TEXT_SIZE),
         );
+    }
+
+    /// How far below a row's middle its text's baseline goes. At the designed size text
+    /// stands on the middle, as every menu was drawn; enlarged, that reads as off its bar.
+    fn baseline_drop(&self, size: f32) -> f32 {
+        if self.scale == 1.0 { 0.0 } else { size * 0.35 }
+    }
+
+    /// `size` in this window's scale, or as much of it as keeps `text` between the borders of
+    /// an enlarged one. A window at its designed size is left to its designer.
+    fn fitted_text(&self, ui: &UIContext, text: &str, size: f32) -> f32 {
+        let size = size * self.scale;
+        if self.scale == 1.0 {
+            return size;
+        }
+        let widest = self.width - 2.0 * PADDING;
+        size * (widest / ui.measure_text_styled(text, size).x.max(1.0)).min(1.0)
     }
 
     /// Draw this window as an input-blocking overlay (pause menus): dims the

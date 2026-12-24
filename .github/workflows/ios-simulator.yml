@@ -1,0 +1,85 @@
+# Bratdog for the iPhone simulator, on the only machine of ours that has Apple's tools: build it,
+# start it, and keep a picture. Building runs scripts/build_ios.sh verbatim, so this workflow and
+# a Mac's own command cannot drift.
+#
+# The game is a repository of its own, checked out where its Cargo.toml looks for this one.
+name: iOS simulator
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      game_ref:
+        description: The branch of beinsiculous/snake to build
+        default: dev
+
+concurrency:
+  group: ios-simulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: insiculous_2d
+      # The game's branch named like the pull request's, where there is one: the two change
+      # together. Otherwise the branch the pull request is for.
+      - name: Choose the game's branch
+        id: game
+        env:
+          ASKED: ${{ inputs.game_ref }}
+          PROPOSED: ${{ github.head_ref }}
+          TARGET: ${{ github.base_ref || github.ref_name }}
+        run: |
+          ref="${ASKED:-$TARGET}"
+          if [ -z "$ASKED" ] && [ -n "$PROPOSED" ] &&
+            git ls-remote --exit-code https://github.com/beinsiculous/snake "refs/heads/$PROPOSED" >/dev/null; then
+            ref="$PROPOSED"
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v5
+        with:
+          repository: beinsiculous/snake
+          ref: ${{ steps.game.outputs.ref }}
+          path: games/snake
+
+      - name: Install the pinned Rust toolchain and the simulator's target
+        working-directory: games/snake
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-ios-sim
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: games/snake
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build for the simulator
+        run: insiculous_2d/scripts/build_ios.sh games/snake
+
+      - name: Start it, and see that it is still running
+        run: |
+          app="$(ls -d games/snake/target/ios/derived/Build/Products/Debug-iphonesimulator/*.app)"
+          phone="$(xcrun simctl list devices available | grep -m1 -oE 'iPhone.*\(([0-9A-F-]{36})\)' | grep -oE '[0-9A-F-]{36}')"
+          # Boots it if it is not already up, and waits.
+          xcrun simctl bootstatus "$phone" -b
+          xcrun simctl install "$phone" "$app"
+          started="$(xcrun simctl launch "$phone" com.beinsiculous.bratdog)"
+          echo "$started"
+          sleep 20
+          xcrun simctl io "$phone" screenshot bratdog.png
+          kill -0 "${started##* }"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bratdog-in-the-simulator
+          path: bratdog.png
+          if-no-files-found: ignore

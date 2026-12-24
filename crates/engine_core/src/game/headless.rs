@@ -47,9 +47,33 @@ impl<G: Game> GameRunner<G> {
         self.input.queue_event(event);
     }
 
+    /// Play on a touch screen of this shape, its on-screen controls up.
+    pub(crate) fn use_touch_screen(&mut self, surface: &crate::touch::Surface) {
+        self.touch = crate::touch::TouchScreen::new(self.config.touch_controls.clone(), true, true);
+        self.place_on_surface(surface, surface.size);
+    }
+
+    pub(crate) fn input(&self) -> &input::InputHandler {
+        &self.input
+    }
+
+    pub(crate) fn touch(&self) -> &crate::touch::TouchScreen {
+        &self.touch
+    }
+
+    /// The windowed frame's own step, which a headless one has no window to run.
+    pub(crate) fn settle_touch_on(&mut self, surface: &crate::touch::Surface) {
+        if self.touch.settle(&self.input) {
+            self.place_on_surface(surface, surface.size);
+        }
+    }
+
     /// Forward a winit window event to the runner's input handler.
     pub(crate) fn handle_window_event(&mut self, event: &winit::event::WindowEvent) {
         self.input.handle_window_event(event);
+        if let winit::event::WindowEvent::Occluded(hidden) = event {
+            self.follow_page_visibility(*hidden);
+        }
     }
 
     /// A resize as the window loop applies one: the window manager, the

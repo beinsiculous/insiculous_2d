@@ -6,10 +6,11 @@ use accesskit::{
 };
 use accesskit_winit::Adapter;
 use std::sync::{mpsc, Arc, Mutex};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::{
     event::{ElementState, Ime, WindowEvent},
     event_loop::ActiveEventLoop,
-    keyboard::{KeyCode, PhysicalKey},
     window::Window,
 };
 
@@ -176,6 +177,7 @@ impl Access {
             WindowEvent::Ime(Ime::Commit(text)) => self.text.push_str(text),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if self.shortcut {
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     if event.physical_key == PhysicalKey::Code(KeyCode::KeyV) && !event.repeat {
                         self.request_paste();
                     }
@@ -189,6 +191,7 @@ impl Access {
             _ => {}
         }
     }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn request_paste(&mut self) {
         if self.paste.is_some() {
             return;
@@ -216,7 +219,11 @@ impl Access {
                 .lock()
                 .is_ok_and(|state| state.view.name.is_some());
             if editing != self.name_active {
-                window.set_ime_allowed(editing);
+                // Android opens its soft keyboard over the picker without
+                // resizing this NativeActivity. Hardware key text still works.
+                if !cfg!(target_os = "android") {
+                    window.set_ime_allowed(editing);
+                }
                 self.name_active = editing;
             }
         }

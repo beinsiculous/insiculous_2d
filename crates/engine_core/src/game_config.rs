@@ -153,6 +153,10 @@ pub struct GameConfig {
     /// Wayland ignore a window icon.
     #[serde(default)]
     pub window_icon: Option<String>,
+    /// The on-screen controls a touch screen shows (default: none, and touches are
+    /// ignored).
+    #[serde(default)]
+    pub touch_controls: Option<crate::touch::TouchControls>,
 }
 
 impl Default for GameConfig {
@@ -185,6 +189,7 @@ impl Default for GameConfig {
             surface_follows_web_box: false,
             startup_splashes: Vec::new(),
             window_icon: None,
+            touch_controls: None,
         }
     }
 }
@@ -387,6 +392,13 @@ impl GameConfig {
     /// Give the native window this PNG as its icon (see the field).
     pub fn with_window_icon(mut self, path: impl Into<String>) -> Self {
         self.window_icon = Some(path.into());
+        self
+    }
+
+    /// Declare the controls a touch screen shows (see `touch_controls`). They hold player
+    /// one's actions; the engine places them clear of the picture.
+    pub fn with_touch_controls(mut self, controls: crate::touch::TouchControls) -> Self {
+        self.touch_controls = Some(controls);
         self
     }
 

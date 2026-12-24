@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Every game's Android manifest. scripts/build_android.sh fills in the names between @ signs
+     from the game's mobile.env.
+
+     configChanges lists everything a phone changes while a game runs, a turn above all: what is
+     not listed makes Android destroy the activity, and the game would start over. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="@APP_ID@"
+    android:versionCode="@APP_BUILD@"
+    android:versionName="@APP_VERSION@">
+
+    <uses-sdk android:minSdkVersion="@MIN_SDK@" android:targetSdkVersion="@TARGET_SDK@" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+    <application
+        android:label="@APP_NAME@"
+        android:icon="@drawable/icon"
+        android:hasCode="false"
+        android:debuggable="true"
+        android:extractNativeLibs="false"
+        android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+        <activity
+            android:name="android.app.NativeActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="fullUser"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale|layoutDirection|locale|touchscreen">
+            <meta-data android:name="android.app.lib_name" android:value="@LIBRARY@" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

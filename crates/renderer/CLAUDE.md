@@ -39,6 +39,7 @@ Renderer (WGPU device, queue, surface, RendererConfig{vsync})
 ## Pitfalls and their guard tests
 | Pitfall | Guard Test |
 |---|---|
+| Android destroys the window's surface while the application is away; the device and its textures live on, so `release_surface` drops the surface alone, frames are skipped, and `attach_surface` configures the new one whatever its size. Pipelines are built for one surface format, so another format is refused | — none (the emulator run in `docs/MOBILE.md`) |
 | Float sorts in `SpriteBatch` must use `total_cmp`, never `partial_cmp().unwrap()` | `src/sprite/batch.rs test_sort_by_depth_orders_ascending_with_nan_last` |
 | A texture batch ordered by its lowest depth draws its front instances ahead of farther ones in another texture, and a translucent one then writes depth and hides them; both passes order by instance through `RunBuilder` instead. Fragments with zero alpha or texture alpha below the sprite cutoff discard before writing depth | `src/sprite/runs.rs test_runs_draw_a_translucent_sprite_after_the_other_textures_sprite_behind_it`, `src/sprite/runs.rs test_runs_draw_a_glyph_over_the_panel_it_sits_on_after_the_panel`, `cargo run -p renderer --example alpha_cutoff_readback` (offscreen adapter required) |
 | A browser takes every submission however far behind the GPU is, so the web loop must bound its own queue, and must ask before the frame's buffer writes | `src/unfinished_frames.rs test_a_slow_gpu_never_has_more_than_the_limit_queued` |

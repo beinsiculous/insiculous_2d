@@ -173,6 +173,24 @@ impl RenderManager {
         self.renderer.is_some()
     }
 
+    /// Give the surface up while the application is off the screen; frames are skipped.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn release_surface(&mut self) {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.release_surface();
+        }
+    }
+
+    /// Present to `window` again if the surface was given up.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn restore_surface(&mut self, window: Arc<Window>) -> Result<(), RendererError> {
+        self.surface_error_streak = 0;
+        match &mut self.renderer {
+            Some(renderer) if !renderer.has_surface() => renderer.attach_surface(window),
+            _ => Ok(()),
+        }
+    }
+
     /// Resize the renderer surface.
     ///
     /// Updates both the renderer surface and camera viewport.

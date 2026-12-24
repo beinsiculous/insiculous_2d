@@ -29,11 +29,14 @@ pub use music::MusicRequest;
 mod playback;
 mod reload;
 pub(crate) mod song;
+mod suspension;
 
 #[cfg(test)]
 mod output_loss_tests;
 #[cfg(test)]
 mod reload_tests;
+#[cfg(test)]
+mod suspension_tests;
 #[cfg(test)]
 mod tests;
 
@@ -232,6 +235,8 @@ pub struct AudioManager {
     /// running without one: a song requested now waits instead of playing on
     /// the virtual clock.
     awaits_gesture: bool,
+    /// Set while the application is off the screen and everything is held.
+    suspension: Option<suspension::Suspension>,
 }
 
 impl AudioManager {
@@ -366,6 +371,7 @@ impl AudioManager {
             music_volume: 1.0,
             songs: SongDeck::new(1.0, 1.0),
             awaits_gesture: false,
+            suspension: None,
         }
     }
 
@@ -533,7 +539,7 @@ impl AudioManager {
     where
         S: Source + Send + 'static,
     {
-        let sink = Player::connect_new(&output.mixer);
+        let sink = self.new_sink(output);
         sink.set_volume(effective_volume(base, bus, self.effective_master_volume()));
         if looping {
             sink.append(source.repeat_infinite());

@@ -22,6 +22,7 @@ pub use crate::{
         REMOTE_ACTION_MOVE_DOWN, REMOTE_ACTION_MOVE_LEFT, REMOTE_ACTION_MOVE_RIGHT,
         REMOTE_ACTION_MOVE_UP, REMOTE_ACTION_SELECT,
     },
+    touch::{TouchContact, TouchEvent, TouchPhase, TouchState},
     InputEvent, InputHandler,
 };
 pub use winit::event::MouseButton;

@@ -12,7 +12,6 @@ use renderer::{
 use ui::DrawCommand;
 
 use crate::contexts::RenderContext;
-use crate::ui_integration::render_ui_commands;
 
 use super::{Game, GameRunner};
 
@@ -53,6 +52,10 @@ impl<G: Game> GameRunner<G> {
     pub(super) fn update_ui_end(&mut self) -> Vec<DrawCommand> {
         #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
         self.draw_harness();
+        // The startup cards swallow a tap anywhere, before the game loads its font.
+        if !self.startup.holds_game() {
+            self.touch.draw(&mut self.ui);
+        }
         self.ui.end_frame();
         #[cfg(all(feature = "player-menu", not(target_arch = "wasm32")))]
         self.player_access.announce_menu(self.ui.menu_selection());
@@ -69,7 +72,16 @@ impl<G: Game> GameRunner<G> {
 
         self.collect_game_sprites(window_size);
         self.collect_ui_sprites(ui_commands);
+        // Placed only now: the game and the UI were collected against the camera the game
+        // set, and it must find that camera again next frame.
+        let game_camera = self.touch.presentation().map(|presentation| {
+            let shown = presentation.camera(self.render_manager.camera());
+            std::mem::replace(self.render_manager.camera_mut(), shown)
+        });
         self.submit_frame();
+        if let Some(camera) = game_camera {
+            *self.render_manager.camera_mut() = camera;
+        }
     }
 
     fn collect_game_sprites(&mut self, window_size: Vec2) {
@@ -103,6 +115,12 @@ impl<G: Game> GameRunner<G> {
         // Editor-style hosts bound the game-world passes to a sub-rect of
         // the window; plain games leave it None (full window). Forwarded
         // every frame — per-frame state, like set_lines.
+        // A placed picture is bounded too: what a game parks past its window's edge would
+        // otherwise show beside it.
+        let viewport_scissor = match self.touch.presentation() {
+            Some(presentation) => Some(viewport_scissor.map_or(presentation.picture(), |rect| presentation.to_surface(rect))),
+            None => viewport_scissor,
+        };
         self.render_manager.set_viewport_scissor(viewport_scissor.map(|rect| {
             renderer::scissor::quantize_rect(rect.x, rect.y, rect.width, rect.height)
         }));
@@ -118,11 +136,13 @@ impl<G: Game> GameRunner<G> {
         // stays at fixed screen pixels even when the game (or editor) moves/zooms
         // the camera.
         self.ui_batcher.clear();
-        render_ui_commands(
+        let presentation = self.touch.presentation().copied();
+        crate::ui_integration::render_ui_commands_clipped(
             &mut self.ui_batcher,
             ui_commands,
             self.render_manager.camera(),
             self.glyph_textures.textures(),
+            |clip| presentation.map_or(clip, |presentation| presentation.to_surface(clip)),
         );
     }
 

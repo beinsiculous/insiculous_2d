@@ -15,8 +15,10 @@
 //! test builds — never for a shipped game.
 
 mod settings_walk;
+mod touch;
 
 pub use settings_walk::with_settings_saved_in;
+pub use touch::{row_centre, PhoneScreen, TouchMatch};
 
 use audio::AudioManager;
 use ecs::World;
@@ -139,6 +141,8 @@ pub struct GameHarness<G: Game> {
     runner: GameRunner<G>,
     window_size: Vec2,
     delta_time: f32,
+    /// The phone the game is played on, when it is.
+    phone: Option<PhoneScreen>,
     /// The UI draw commands of the last step.
     ui_commands: Vec<ui::DrawCommand>,
 }
@@ -173,6 +177,7 @@ impl<G: Game> GameHarness<G> {
             runner: GameRunner::headless(game, config),
             window_size,
             delta_time: 1.0 / 60.0,
+            phone: None,
             ui_commands: Vec::new(),
         }
     }
@@ -246,6 +251,9 @@ impl<G: Game> GameHarness<G> {
         #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
         {
             self.last_audio_step = Some(now);
+        }
+        if let Some(phone) = self.phone {
+            self.runner.settle_touch_on(&phone.surface());
         }
         self.ui_commands = self.runner.step_frame_at(delta_time, self.window_size, now);
     }

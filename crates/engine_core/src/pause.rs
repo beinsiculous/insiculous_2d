@@ -96,6 +96,15 @@ impl Default for PauseMenuLabels<'_> {
     }
 }
 
+/// A pause row a test taps.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum PauseRow {
+    Resume,
+    Settings,
+    Restart,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PauseItem {
     #[cfg(feature = "player-menu")]
@@ -220,7 +229,14 @@ impl PauseMenu {
     /// input capture, UI-point hit-testing inside `ctx.game_ui_bounds()`, and
     /// embedded [`SettingsMenu`].
     pub fn update_with_settings(&mut self, ctx: &mut GameContext) -> PauseAction {
-        let local_menu_pressed = local_menu_just_pressed(ctx.players, ctx.input);
+        ctx.at_menu_scale(|ctx| self.advance_with_settings(ctx))
+    }
+
+    fn advance_with_settings(&mut self, ctx: &mut GameContext) -> PauseAction {
+        // Someone playing on a phone who switches away cannot hold the game with a key.
+        let left_the_screen = ctx.touch.is_shown() && ctx.input.focus_lost();
+        let local_menu_pressed =
+            local_menu_just_pressed(ctx.players, ctx.input) || (left_the_screen && !self.active);
 
         if !self.active {
             if local_menu_pressed {
@@ -234,7 +250,7 @@ impl PauseMenu {
         ctx.request_modal_input_capture();
         if let Some(settings) = self.settings.as_mut() {
             if settings.is_open() {
-                let outcome = settings.update(ctx);
+                let outcome = settings.advance(ctx);
                 self.locale_changed |= outcome.locale_changed;
                 return PauseAction::Idle;
             }
@@ -374,6 +390,21 @@ impl PauseMenu {
         MenuPanel::new(title, center, width, row_count).fitted_to(bounds.height)
     }
 
+    /// The middle of the row for `action`'s entry in the game's window, for a test that taps it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn row_centre(&self, ctx: &mut GameContext, row: PauseRow) -> Vec2 {
+        let item = match row {
+            PauseRow::Resume => PauseItem::Resume,
+            PauseRow::Settings => PauseItem::Settings,
+            PauseRow::Restart => PauseItem::Restart,
+        };
+        let index = self.items.iter().position(|&listed| listed == item).expect("the menu lists the row");
+        ctx.at_menu_scale(|ctx| {
+            let row = Self::panel_in("", ctx.game_ui_bounds(), self.items.len()).row_rect(index);
+            (row.position() + row.size() / 2.0) * ctx.ui.pixels_per_point()
+        })
+    }
+
     /// Draw the settings-enabled pause menu (or its embedded [`SettingsMenu`])
     /// inside `ctx.game_ui_bounds()` on [`UiLayer::Modal`].
     pub fn draw_with_settings(&self, ctx: &mut GameContext, style: &MenuStyle) {
@@ -397,6 +428,10 @@ impl PauseMenu {
                 return;
             }
         }
+        ctx.at_menu_scale(|ctx| self.draw_rows(ctx, style, labels));
+    }
+
+    fn draw_rows(&self, ctx: &mut GameContext, style: &MenuStyle, labels: &PauseMenuLabels<'_>) {
         let bounds = ctx.game_ui_bounds();
         let panel = Self::panel_in(labels.title, bounds, self.items.len());
         let screen_points = ctx.ui.window_size();
@@ -419,7 +454,8 @@ impl PauseMenu {
             };
             y = panel.item(ctx.ui, y, text, index as u8 == self.selection, style);
         }
-        panel.hint(ctx.ui, labels.hint, style);
+        // The hint names keys, and each row here is its own button.
+        panel.hint(ctx.ui, ctx.touch.wording(labels.hint, ""), style);
         ctx.ui.end_overlay();
     }
 
@@ -451,11 +487,14 @@ impl PauseMenu {
 }
 
 /// Local-only pause toggle check: emergency `Escape`, any local gamepad
-/// `Start`, or any local keyboard/mouse/assigned-pad binding on
+/// `Start`, the on-screen Menu button, or any local keyboard/mouse/assigned-pad binding on
 /// `GameAction::Menu`. Strictly excludes Party Room remote controllers so a
 /// remote guest cannot pause a match they cannot unpause.
 fn local_menu_just_pressed(players: &InputSettings, input: &InputHandler) -> bool {
-    if input.is_key_just_pressed(KeyCode::Escape) || MenuInput::read_local_start_pressed(input) {
+    if input.is_key_just_pressed(KeyCode::Escape)
+        || MenuInput::read_local_start_pressed(input)
+        || input.touches().controls().is_action_just_activated(GameAction::Menu)
+    {
         return true;
     }
     (0..players.player_count()).any(|slot_index| {

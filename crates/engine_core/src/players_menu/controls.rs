@@ -198,7 +198,7 @@ impl PlayersMenu {
             .collect()
     }
 
-    pub(super) fn message(&self, strings: &Strings) -> String {
+    pub(super) fn message(&self, strings: &Strings, touch: bool) -> String {
         if let Some(error) = self.error {
             return match error {
                 EditError::Name => strings.tr_or(
@@ -260,6 +260,13 @@ impl PlayersMenu {
             SaveStatus::Saved if self.screen == Screen::Notice => {
                 strings.tr_or("players.saved", "Saved")
             }
+            SaveStatus::Saved | SaveStatus::Ready if touch => {
+                strings.tr_or("players.touch", "Tap to choose. Menu cancels.")
+            }
+            SaveStatus::Saved | SaveStatus::Ready if self.gamepad_hint => strings.tr_or(
+                "players.gamepad",
+                "D-pad to choose   •   A to select   •   B to cancel",
+            ),
             SaveStatus::Saved | SaveStatus::Ready => strings.tr_or(
                 "players.hint",
                 "Arrows to choose   •   Enter to select   •   Esc to cancel",

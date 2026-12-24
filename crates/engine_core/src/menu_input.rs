@@ -71,11 +71,11 @@ impl MenuInput {
             menu.back |= remote_state.is_action_just_activated(GameAction::Action2)
                 || remote_state.is_action_just_activated(GameAction::Cancel);
         }
-        menu
+        menu.with_on_screen_controls(input)
     }
 
     /// Local-only menu navigation for Settings / Pause overlays: reads local
-    /// keyboard and connected local gamepads, never inspects `remote_players()`,
+    /// keyboard, connected local gamepads and the on-screen controls, never inspects `remote_players()`,
     /// and excludes `GamepadButton::Start` from `confirm` so `Start` remains
     /// exclusively reserved for Pause/Cancel.
     #[must_use]
@@ -96,7 +96,18 @@ impl MenuInput {
             menu.confirm |= pad.is_button_just_pressed(GamepadButton::A);
             menu.back |= pad.is_button_just_pressed(GamepadButton::B);
         }
-        menu
+        menu.with_on_screen_controls(input)
+    }
+
+    /// Add the on-screen controls, which are this machine's own. Their Menu button is Back
+    /// here and Pause in play; a phone controller's confirms, but it has a Back of its own.
+    fn with_on_screen_controls(mut self, input: &InputHandler) -> Self {
+        let pressed = |action| input.touches().controls().is_action_just_activated(action);
+        self.up |= pressed(GameAction::MoveUp);
+        self.down |= pressed(GameAction::MoveDown);
+        self.confirm |= pressed(GameAction::Action1);
+        self.back |= pressed(GameAction::Menu);
+        self
     }
 
     /// Whether this machine confirmed a title row: [`read_local`](Self::read_local)'s confirm, or a
@@ -119,6 +130,9 @@ impl MenuInput {
             left |= pad_left(pad);
             right |= pad_right(pad);
         }
+        let controls = input.touches().controls();
+        left |= controls.is_action_just_activated(GameAction::MoveLeft);
+        right |= controls.is_action_just_activated(GameAction::MoveRight);
         (right as i8) - (left as i8)
     }
 
@@ -136,6 +150,34 @@ impl MenuInput {
             next |= pad.is_button_just_pressed(GamepadButton::RightBumper);
         }
         (next as i8) - (prev as i8)
+    }
+
+    /// Keep the last local menu device through quiet frames. A connected
+    /// controller alone must not displace keyboard instructions.
+    #[cfg(feature = "player-menu")]
+    pub(crate) fn gamepad_hint(input: &InputHandler, previous: bool) -> bool {
+        if !input.keyboard().just_pressed_keys().is_empty()
+            || input.mouse().any_button_just_pressed()
+        {
+            return false;
+        }
+        input.gamepads().iter().any(|(_, pad)| {
+            previous
+                || pad_up(pad)
+                || pad_down(pad)
+                || pad_left(pad)
+                || pad_right(pad)
+                || pad.just_pressed_buttons().iter().any(|button| {
+                    matches!(
+                        button,
+                        GamepadButton::A
+                            | GamepadButton::B
+                            | GamepadButton::Start
+                            | GamepadButton::LeftBumper
+                            | GamepadButton::RightBumper
+                    )
+                })
+        })
     }
 
     /// Whether any local connected gamepad just pressed `GamepadButton::Start`.

@@ -3,6 +3,9 @@ use super::{access::View, names::Label, PlayersMenu, Preview, Row, Screen};
 use crate::contexts::GameContext;
 use ui::{Color, Rect, TextAlign, UIContext, UiLayer};
 
+#[cfg(test)]
+mod touch_tests;
+
 const BACKGROUND: Color = Color::new(0.067, 0.059, 0.106, 1.);
 const CARD: Color = Color::new(0.132, 0.116, 0.187, 1.);
 const INK: Color = Color::new(1., 0.968, 0.887, 1.);
@@ -10,12 +13,18 @@ const ACCENT: Color = Color::new(1., 0.791, 0.397, 1.);
 const MINT: Color = Color::new(0.48, 0.914, 0.842, 1.);
 const ROW_HEIGHT: f32 = 34.;
 
+pub(super) enum Hit {
+    Page(usize),
+    Row(usize),
+}
+
 struct Layout {
     panel: Rect,
     preview: Rect,
     rows: Rect,
     first: usize,
     count: usize,
+    total: usize,
 }
 
 impl Layout {
@@ -32,18 +41,63 @@ impl Layout {
         let body = (height - 105.).max(1.);
         let preview = Rect::new(panel.x + 10., top, (left - 16.).max(1.), body);
         let rows = Rect::new(panel.x + left + 4., top, (width - left - 16.).max(1.), body);
-        let count = ((body / ROW_HEIGHT).floor() as usize).max(1).min(total);
-        let first = focus
-            .saturating_sub(count / 2)
-            .min(total.saturating_sub(count));
+        // Keep each row still across repeated taps. A short screen can have
+        // only a horizontal game pad, so every page needs a touch target.
+        let capacity = ((body / ROW_HEIGHT).floor() as usize).max(1);
+        let first = focus / capacity * capacity;
+        let count = capacity.min(total.saturating_sub(first));
         Self {
             panel,
             preview,
             rows,
             first,
             count,
+            total,
         }
     }
+
+    fn page_buttons(&self) -> impl Iterator<Item = (Rect, usize, f32)> {
+        let panel = self.panel;
+        // Reserve a gap even on a narrow resize. Drawing and hit testing use the same limits.
+        let inset = if panel.width >= 92. { 8. } else { 2. };
+        let width = (panel.width * 0.5 - inset - 2.).min(36.);
+        let height = (panel.height - 14.).min(36.);
+        let next = self.first + self.count;
+        [
+            self.first
+                .checked_sub(1)
+                .map(|index| (panel.x + inset, index, -1.)),
+            (next < self.total).then_some((panel.right() - inset - width, next, 1.)),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(move |_| width >= 12. && height >= 12.)
+        .map(move |(x, index, direction)| {
+            (Rect::new(x, panel.y + 7., width, height), index, direction)
+        })
+    }
+
+    fn heading(&self, ui: &mut UIContext) -> Rect {
+        for (button, _, direction) in self.page_buttons() {
+            ui.rect_rounded(button, CARD, 6.);
+            let center = button.center();
+            let arm = (button.width.min(button.height) * 0.5 - 2.).min(8.);
+            let rise = arm * 0.5 * direction;
+            let tip = center + glam::vec2(0., rise);
+            for side in [-arm, arm] {
+                ui.line(center + glam::vec2(side, -rise), tip, ACCENT, 3.);
+            }
+        }
+        let reserve = if self.count < self.total { 48. } else { 8. };
+        let inset = ((self.panel.width - 1.) * 0.5).min(reserve);
+        Rect::new(
+            self.panel.x + inset,
+            self.panel.y + 4.,
+            (self.panel.width - 2. * inset).max(1.),
+            42.,
+        )
+    }
+
     fn visible(&self) -> std::ops::Range<usize> {
         self.first..self.first + self.count
     }
@@ -77,19 +131,35 @@ impl PlayersMenu {
             .map(|profile| profile.label())
     }
 
-    pub(super) fn pointer(&self, ctx: &GameContext, rows: &[Row]) -> Option<usize> {
+    pub(super) fn pointer(&self, ctx: &GameContext, rows: &[Row]) -> Option<Hit> {
         let position = ctx.ui.mouse_pos();
         if !ctx.ui.mouse_just_pressed() || ctx.ui.is_blocked_above(UiLayer::Modal, position) {
             return None;
         }
         let layout = Layout::new(ctx.game_ui_bounds(), rows.len(), self.focus);
+        for (button, index, _) in layout.page_buttons() {
+            if button.contains(position) {
+                return Some(Hit::Page(index));
+            }
+        }
         layout
             .visible()
             .find(|&index| layout.row(index).contains(position))
+            .map(Hit::Row)
     }
 
     /// Draw above the title or pause menu. The game supplies its actual pose renderer.
     pub fn draw(
+        &self,
+        ctx: &mut GameContext,
+        draw_preview: impl FnOnce(&mut UIContext, Preview<'_>),
+    ) {
+        if self.is_open() {
+            ctx.at_menu_scale(|ctx| self.draw_panel(ctx, draw_preview));
+        }
+    }
+
+    fn draw_panel(
         &self,
         ctx: &mut GameContext,
         draw_preview: impl FnOnce(&mut UIContext, Preview<'_>),
@@ -101,7 +171,7 @@ impl PlayersMenu {
         let panel = layout.panel;
         let title = ctx.strings.tr_or("players.title", "Players");
         let identity = self.identity(ctx.strings);
-        let message = self.message(ctx.strings);
+        let message = self.message(ctx.strings, ctx.touch.is_shown());
         let naming = matches!(self.screen, Screen::Name(_));
         let heading = if naming {
             ctx.strings.tr_or("players.name", "Name").to_owned()
@@ -115,7 +185,7 @@ impl PlayersMenu {
         ui.rect(screen, Color::new(0., 0., 0., 0.69));
         ui.push_clip_rect(panel);
         ui.panel_styled(panel, BACKGROUND, ACCENT, 2.);
-        let header = Rect::new(panel.x + 8., panel.y + 4., panel.width - 16., 42.);
+        let header = layout.heading(ui);
         let heading_kind = if naming {
             Label::Ordinary
         } else {

@@ -99,20 +99,25 @@ pub fn default_game_settings_path(site_slug: &str) -> String {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn native_config_root() -> Option<PathBuf> {
+pub(crate) fn native_config_root() -> Option<PathBuf> {
+    #[cfg(target_os = "android")]
+    {
+        crate::native::android::data_directory()
+    }
     #[cfg(target_os = "windows")]
     {
         std::env::var_os("APPDATA")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
     }
-    #[cfg(target_os = "macos")]
+    // An iPhone's home is the application's own container.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         std::env::var_os("HOME")
             .filter(|value| !value.is_empty())
             .map(|home| PathBuf::from(home).join("Library").join("Application Support"))
     }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "ios", target_os = "android")))]
     {
         if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
             return Some(PathBuf::from(xdg));

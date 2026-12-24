@@ -32,12 +32,15 @@
 //!
 //! For simple use cases, `update()` combines steps 2 and 4 into one call.
 
+mod pointer;
+
 use crate::gamepad::GamepadManager;
 use crate::input_mapping::{InputSource, AXIS_ACTIVATION_THRESHOLD};
 use crate::keyboard::{convert_physical_key, KeyboardState};
 use crate::mouse::MouseState;
 use crate::player::PlayerId;
 use crate::remote::RemotePlayerManager;
+use crate::touch::{TouchEvent, TouchState};
 use std::collections::VecDeque;
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::KeyCode;
@@ -99,6 +102,8 @@ pub enum InputEvent {
     RemotePlayerCleared(PlayerId),
     /// The host's current guest assignments for P1 and P2, including idle guests.
     RoomGuestsChanged([bool; 2]),
+    /// A finger on the window changed, in the cursor's coordinates.
+    Touch(TouchEvent),
     /// Window lost focus. Clears every held key, mouse button, and gamepad
     /// hold without emitting `just_released` edges, and sets [`InputHandler::focus_lost`]
     /// for the current frame.
@@ -118,6 +123,8 @@ pub struct InputHandler {
     remote_players: RemotePlayerManager,
     // An idle controller releases its buttons without surrendering the guest's seat.
     room_guests: [bool; 2],
+    /// Fingers on the window and the on-screen controls they hold
+    touches: TouchState,
     /// Event queue for buffering input events
     event_queue: VecDeque<InputEvent>,
     /// The factor from the pixels the window reports the pointer in to the
@@ -126,6 +133,9 @@ pub struct InputHandler {
     /// surface keeps its configured size while the page scales the canvas
     /// would otherwise read every click short of where it landed.
     pointer_scale: (f32, f32),
+    /// What is taken off after the scale, for a picture that starts inside the
+    /// surface instead of at its corner.
+    pointer_offset: (f32, f32),
     /// Whether the window lost focus during this frame's event batch.
     focus_lost: bool,
 }
@@ -138,8 +148,10 @@ impl Default for InputHandler {
             gamepads: GamepadManager::default(),
             remote_players: RemotePlayerManager::default(),
             room_guests: [false; 2],
+            touches: TouchState::default(),
             event_queue: VecDeque::new(),
             pointer_scale: (1.0, 1.0),
+            pointer_offset: (0.0, 0.0),
             focus_lost: false,
         }
     }
@@ -149,18 +161,6 @@ impl InputHandler {
     /// Create a new input handler
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Set the factor from reported pointer pixels to surface pixels, per
-    /// axis; `(1.0, 1.0)` when the surface is the box the pointer is read in.
-    /// A changed factor forgets the last position, because that position is
-    /// in the old scale and the next move's delta against it would be a
-    /// spike of the scale's difference, not a movement.
-    pub fn set_pointer_scale(&mut self, x: f32, y: f32) {
-        if self.pointer_scale != (x, y) {
-            self.mouse.forget_position();
-        }
-        self.pointer_scale = (x, y);
     }
 
     // ================== Input Source Checks ==================
@@ -324,7 +324,11 @@ impl InputHandler {
                 self.remote_players.clear_player(player);
             }
             InputEvent::RoomGuestsChanged(guests) => self.room_guests = guests,
+            InputEvent::Touch(event) => {
+                self.touches.apply(event);
+            }
             InputEvent::FocusLost => {
+                self.touches.release_all();
                 self.keyboard.clear_held();
                 self.mouse.clear_held();
                 self.gamepads.clear_held();
@@ -356,11 +360,15 @@ impl InputHandler {
                 self.queue_event(input_event);
             }
             WindowEvent::CursorMoved { position, .. } => {
-                let (scale_x, scale_y) = self.pointer_scale;
-                self.queue_event(InputEvent::MouseMoved(
-                    position.x as f32 * scale_x,
-                    position.y as f32 * scale_y,
-                ));
+                let position = self.map_pointer(*position);
+                self.queue_event(InputEvent::MouseMoved(position.x, position.y));
+            }
+            WindowEvent::Touch(touch) => {
+                self.queue_event(InputEvent::Touch(TouchEvent {
+                    id: touch.id,
+                    phase: touch.phase,
+                    position: self.map_pointer(touch.location),
+                }));
             }
             WindowEvent::CursorEntered { .. } => {
                 self.queue_event(InputEvent::CursorEntered);
@@ -440,6 +448,7 @@ impl InputHandler {
         self.mouse.clear_frame_state();
         self.gamepads.clear_frame_state();
         self.remote_players.clear_frame_state();
+        self.touches.clear_frame_state();
         self.focus_lost = false;
     }
 
@@ -464,6 +473,7 @@ impl InputHandler {
             || !self.mouse.just_pressed_buttons().is_empty()
             || self.gamepads.iter().any(|(_, pad)| !pad.just_pressed_buttons().is_empty())
             || self.remote_players.any_just_activated()
+            || self.touches.controls().any_just_activated()
     }
 
     /// Return a frame snapshot with all mouse buttons and wheel delta cleared,
@@ -476,8 +486,10 @@ impl InputHandler {
             gamepads: self.gamepads.clone(),
             remote_players: self.remote_players.clone(),
             room_guests: self.room_guests,
+            touches: self.touches.clone(),
             event_queue: VecDeque::new(),
             pointer_scale: self.pointer_scale,
+            pointer_offset: self.pointer_offset,
             focus_lost: self.focus_lost,
         }
     }

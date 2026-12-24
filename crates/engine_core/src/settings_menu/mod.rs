@@ -14,6 +14,8 @@ mod rows;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod touch_tests;
 
 pub use descriptor::{
     ActionLabel, CustomSettingKind, CustomSettingOption, CustomSettingSpec, FixedControl, SettingsDescriptor,
@@ -151,12 +153,19 @@ impl SettingsMenu {
 
     /// Convenience wrapper drawing the menu inside `ctx.game_ui_bounds()`.
     pub fn draw_in_context(&self, ctx: &mut GameContext, style: &MenuStyle) {
-        let bounds = ctx.game_ui_bounds();
-        self.draw(ctx.ui, bounds, style, ctx.settings, ctx.players, ctx.strings);
+        ctx.at_menu_scale(|ctx| {
+            let bounds = ctx.game_ui_bounds();
+            self.draw(ctx.ui, bounds, style, ctx.settings, ctx.players, ctx.strings);
+        });
     }
 
     /// Advance the Settings Menu state machine by one frame.
     pub fn update(&mut self, ctx: &mut GameContext) -> SettingsMenuUpdate {
+        ctx.at_menu_scale(|ctx| self.advance(ctx))
+    }
+
+    /// [`Self::update`] for a caller already at the menu scale.
+    pub(crate) fn advance(&mut self, ctx: &mut GameContext) -> SettingsMenuUpdate {
         if !self.open {
             return SettingsMenuUpdate::default();
         }
@@ -239,6 +248,10 @@ impl SettingsMenu {
             self.dragging_slider_row = None;
         }
 
+        if pointer_allowed && self.drag_slider_by_finger(ctx, &layout, &rows, mouse_pos) {
+            return SettingsMenuUpdate::default();
+        }
+
         if pointer_allowed && layout.body_viewport.contains(mouse_pos) {
             let wheel = ctx.ui.scroll_delta();
             if wheel.abs() > f32::EPSILON {
@@ -311,6 +324,29 @@ impl SettingsMenu {
             closed: false,
             locale_changed,
         }
+    }
+
+    /// Set the slider under a finger moving along it. A finger presses no button until it
+    /// lifts, so it never starts the mouse's drag; one moving up or down is scrolling.
+    fn drag_slider_by_finger(
+        &mut self,
+        ctx: &mut GameContext,
+        layout: &SettingsLayout,
+        rows: &[rows::SettingsRow],
+        position: glam::Vec2,
+    ) -> bool {
+        let (across, along) = ctx.input.mouse_movement_delta();
+        if ctx.input.touches().contacts().is_empty() || across.abs() <= along.abs() {
+            return false;
+        }
+        let Some(index) = layout.row_at(position, self.scroll_offset, rows.len()) else { return false };
+        let track = layout.slider_track_rect(layout.row_rect(index, self.scroll_offset));
+        if !is_slider_row(rows[index]) || position.x < track.x || position.x > track.x + track.width {
+            return false;
+        }
+        self.selected_row = index;
+        apply_slider_fraction(rows[index], (position.x - track.x) / track.width.max(1.0), ctx.settings);
+        true
     }
 
     pub(super) fn capturing_action(&self) -> Option<GameAction> {

@@ -258,6 +258,15 @@ impl WindowManager {
         self.window.clone()
     }
 
+    /// The size of the surface the window presents, in physical pixels. An iPhone's window
+    /// calls the part clear of its notch the inner size, and draws on all of it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn surface_size(&self) -> Option<(u32, u32)> {
+        let window = self.window.as_ref()?;
+        let size = if cfg!(target_os = "ios") { window.outer_size() } else { window.inner_size() };
+        Some((size.width, size.height))
+    }
+
     /// Update the tracked window size.
     ///
     /// Call this when receiving resize events.

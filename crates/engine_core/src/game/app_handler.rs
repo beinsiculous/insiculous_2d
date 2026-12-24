@@ -10,7 +10,7 @@ use winit::{
     application::ApplicationHandler,
     event::{ElementState, WindowEvent},
     event_loop::ActiveEventLoop,
-    keyboard::{KeyCode, PhysicalKey},
+    keyboard::KeyCode,
     window::WindowId,
 };
 
@@ -37,7 +37,9 @@ fn is_input_event(event: &WindowEvent) -> bool {
             | WindowEvent::CursorEntered { .. }
             | WindowEvent::CursorLeft { .. }
             | WindowEvent::MouseWheel { .. }
+            | WindowEvent::Touch(_)
             | WindowEvent::Focused(false)
+            | WindowEvent::Occluded(true)
     )
 }
 
@@ -225,6 +227,11 @@ impl<G: Game> GameRunner<G> {
     /// size on a HiDPI display. The boot's forcing resize is the one caller
     /// that must not come here (`renderer::shown_size` says why).
     pub(super) fn resize_for_shown_box(&mut self, event_width: u32, event_height: u32) {
+        if self.touch.is_in_use() {
+            let window = self.shown_size().unwrap_or((event_width, event_height));
+            self.present_for_touch(window);
+            return;
+        }
         let (width, height) = match self.shown_size() {
             Some((box_width, box_height)) if self.config.surface_follows_web_box => {
                 self.input.set_pointer_scale(1.0, 1.0);
@@ -276,6 +283,8 @@ impl<G: Game> ApplicationHandler<WakeUp> for GameRunner<G> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         // Only create window once
         if self.window_manager.is_created() {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.resume_from_suspension(event_loop);
             return;
         }
 
@@ -322,6 +331,12 @@ impl<G: Game> ApplicationHandler<WakeUp> for GameRunner<G> {
         // Kick the first frame. Harmless natively (about_to_wait drives the
         // loop anyway); required on the web where RedrawRequested drives it.
         self.window_manager.request_redraw();
+    }
+
+    /// A phone has put the application away. The page guards its own leaving (`web`).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.suspend();
     }
 
     fn window_event(
@@ -372,8 +387,17 @@ impl<G: Game> ApplicationHandler<WakeUp> for GameRunner<G> {
                 // is settled against the box, not taken from the event.
                 self.resize_for_shown_box(size.width, size.height);
             }
+            // A covered desktop window is not a hidden page.
+            #[cfg(target_arch = "wasm32")]
+            WindowEvent::Occluded(hidden) => self.follow_page_visibility(hidden),
             WindowEvent::ScaleFactorChanged { scale_factor, inner_size_writer } => {
-                self.window_manager.handle_scale_change(scale_factor, inner_size_writer);
+                // With touch controls the tracked size is the picture's, not the window's, and
+                // asking for it would shrink the window to it.
+                if self.touch.is_in_use() {
+                    self.window_manager.set_scale_factor(scale_factor);
+                } else {
+                    self.window_manager.handle_scale_change(scale_factor, inner_size_writer);
+                }
                 log::info!("Scale factor changed to: {}", scale_factor);
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -388,7 +412,7 @@ impl<G: Game> ApplicationHandler<WakeUp> for GameRunner<G> {
                 if crate::web::page_exited() {
                     return;
                 }
-                if let PhysicalKey::Code(key) = event.physical_key {
+                if let Some(key) = input::convert_physical_key(event.physical_key) {
                     #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
                     if event.repeat && event.state == ElementState::Pressed {
                         if let Some(bookmarks) = &mut self.harness.bookmarks {
@@ -424,7 +448,9 @@ impl<G: Game> ApplicationHandler<WakeUp> for GameRunner<G> {
         // has no vsync pacing and stalls while occluded differently, so
         // frames are driven from RedrawRequested instead.
         #[cfg(not(target_arch = "wasm32"))]
-        self.drive_frame(event_loop);
+        if !self.is_suspended() {
+            self.drive_frame(event_loop);
+        }
         #[cfg(target_arch = "wasm32")]
         let _ = event_loop;
     }

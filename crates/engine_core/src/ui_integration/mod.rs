@@ -84,6 +84,18 @@ pub fn render_ui_commands(
     camera: &Camera,
     glyph_textures: &HashMap<GlyphCacheKey, TextureHandle>,
 ) {
+    render_ui_commands_clipped(sprites, commands, camera, glyph_textures, |clip| clip);
+}
+
+/// [`render_ui_commands`] for a picture placed inside its surface: `to_surface` turns a clip
+/// rect from the UI's coordinates into the surface pixels a scissor is in.
+pub(crate) fn render_ui_commands_clipped(
+    sprites: &mut SpriteBatcher,
+    commands: &[DrawCommand],
+    camera: &Camera,
+    glyph_textures: &HashMap<GlyphCacheKey, TextureHandle>,
+    to_surface: impl Fn(Rect) -> Rect,
+) {
     let cam = UiCameraSpace::new(camera);
     let white_texture = TextureHandle::WHITE;
     let mut clip_stack: Vec<Rect> = Vec::new();
@@ -289,14 +301,14 @@ pub fn render_ui_commands(
                     *bounds
                 };
                 clip_stack.push(effective);
-                sprites.set_clip(Some(active_clip_scissor(&clip_stack)));
+                sprites.set_clip(Some(active_clip_scissor(&clip_stack, &to_surface)));
             }
             DrawCommand::PopClipRect => {
                 clip_stack.pop();
                 sprites.set_clip(if clip_stack.is_empty() {
                     None
                 } else {
-                    Some(active_clip_scissor(&clip_stack))
+                    Some(active_clip_scissor(&clip_stack, &to_surface))
                 });
             }
         }
@@ -306,13 +318,13 @@ pub fn render_ui_commands(
     sprites.set_clip(None);
 }
 
-/// The innermost active clip as a GPU scissor rect. UI coordinates are
-/// already physical surface pixels (`window_size` is winit's PhysicalSize),
-/// so no DPI conversion applies — the old `logical_to_physical_rect` helper
-/// double-scaled on HiDPI.
-fn active_clip_scissor(clip_stack: &[Rect]) -> [u32; 4] {
+/// The innermost active clip as a GPU scissor rect. UI coordinates are physical pixels
+/// (`window_size` is winit's PhysicalSize), so no DPI conversion applies here; only a
+/// picture placed inside its surface has a `to_surface` that moves them.
+fn active_clip_scissor(clip_stack: &[Rect], to_surface: &impl Fn(Rect) -> Rect) -> [u32; 4] {
     // Safe: callers only invoke this with a non-empty stack.
     let r = clip_stack.last().copied().unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0));
+    let r = to_surface(r);
     renderer::scissor::quantize_rect(r.x, r.y, r.width, r.height)
 }
 

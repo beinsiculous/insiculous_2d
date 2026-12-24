@@ -67,6 +67,7 @@ pub struct PlayersMenu {
     screen: Screen,
     focus: usize,
     armed: bool,
+    gamepad_hint: bool,
     pose: usize,
     seconds: f32,
     frame_offset: i32,
@@ -91,6 +92,7 @@ impl PlayersMenu {
             screen: Screen::Main,
             focus: 0,
             armed: false,
+            gamepad_hint: false,
             pose: 0,
             seconds: 0.,
             frame_offset: 0,
@@ -144,6 +146,7 @@ impl PlayersMenu {
             return false;
         }
         self.entry = entry;
+        self.gamepad_hint = MenuInput::gamepad_hint(ctx.input, false);
         self.seat = if self.local[0] { Seat::One } else { Seat::Two };
         self.draft = Some(self.players().clone());
         self.status = self.roster.poll();
@@ -194,6 +197,7 @@ impl PlayersMenu {
         if !self.is_open() {
             return Outcome::Inactive;
         }
+        self.gamepad_hint = MenuInput::gamepad_hint(ctx.input, self.gamepad_hint);
         let previous = self.screen;
         let outcome = self.update_open(ctx);
         if self.screen != previous {
@@ -235,7 +239,9 @@ impl PlayersMenu {
         }
         let rows = self.rows();
         // Hit-test the list that was drawn, before navigation can scroll it.
-        let clicked = self.pointer(ctx, &rows).filter(|_| self.armed);
+        let clicked = ctx
+            .at_menu_scale(|ctx| self.pointer(ctx, &rows))
+            .filter(|_| self.armed);
         let command = ctx.player_access.command();
         self.handle_input(ctx, &rows, clicked, command)
     }
@@ -244,7 +250,7 @@ impl PlayersMenu {
         &mut self,
         ctx: &mut GameContext,
         rows: &[Row],
-        clicked: Option<usize>,
+        clicked: Option<render::Hit>,
         command: Option<access::Command>,
     ) -> Outcome {
         let input = ctx.input;
@@ -294,6 +300,10 @@ impl PlayersMenu {
         }
         self.focus = cycle(self.focus, movement, rows.len());
         if let Some(command) = command {
+            // Restoring a tab or an accessibility cursor moves focus without a keypress.
+            if !matches!(command, access::Command::Focus(_)) {
+                self.gamepad_hint = false;
+            }
             match command {
                 access::Command::Press(index) if index < rows.len() => {
                     self.focus = index;
@@ -320,9 +330,16 @@ impl PlayersMenu {
             return self.activate(ctx, Row::Cancel, 1);
         }
         // A pending focus change must never turn a click on Cancel into Confirm.
-        if let Some(index) = clicked {
-            self.focus = index;
-            return self.activate(ctx, rows[index], 1);
+        match clicked {
+            Some(render::Hit::Page(index)) => {
+                self.focus = index;
+                return Outcome::Editing;
+            }
+            Some(render::Hit::Row(index)) => {
+                self.focus = index;
+                return self.activate(ctx, rows[index], 1);
+            }
+            None => {}
         }
         if let Some(&row) = rows.get(self.focus) {
             if activate || (change != 0 && row.cycles()) {

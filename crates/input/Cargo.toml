@@ -6,4 +6,5 @@ description = "Input abstraction for the insiculous_2d game engine"
 
 [dependencies]
 winit = { workspace = true }
+glam = { workspace = true }
 serde = { workspace = true }

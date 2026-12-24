@@ -8,7 +8,7 @@ use input::{InputEvent, REMOTE_ACTION_1, REMOTE_ACTION_MOVE_DOWN};
 const JAM: Choice = Choice::new("jam", "look.jam", "Jam");
 const LID: Choice = Choice::new("lid", "gear.lid", "Lid");
 const POSE: Choice = Choice::new("jump", "pose.jump", "Jump");
-struct Demo(PlayersMenu, Outcome);
+pub(super) struct Demo(pub(super) PlayersMenu, pub(super) Outcome);
 impl Game for Demo {
     fn update(&mut self, ctx: &mut GameContext) {
         self.1 = self.0.update(ctx);
@@ -16,7 +16,7 @@ impl Game for Demo {
             .draw(ctx, |_, preview| assert!(preview.bounds.width > 0.));
     }
 }
-fn start(entry: Entry) -> GameHarness<Demo> {
+pub(super) fn start(entry: Entry) -> GameHarness<Demo> {
     let catalog = Catalog::new(
         vec![
             Base {
@@ -35,7 +35,12 @@ fn start(entry: Entry) -> GameHarness<Demo> {
         PlayersMenu::new(Roster::default(), catalog),
         Outcome::Editing,
     );
-    let mut harness = GameHarness::new(demo, GameConfig::new("Wardrobe").with_size(480, 360));
+    let controls = crate::TouchControls::new(crate::TouchLayout::HorizontalPaddle)
+        .with_button(input::GameAction::Action1, "Fire");
+    let config = GameConfig::new("Wardrobe")
+        .with_size(480, 360)
+        .with_touch_controls(controls);
+    let mut harness = GameHarness::new(demo, config);
     harness.context(|game, ctx| assert!(game.0.open(ctx, entry)));
     harness.step(0.016, &[]);
     harness
@@ -49,6 +54,47 @@ fn press(harness: &mut GameHarness<Demo>, row: Row) -> Outcome {
         assert!(game.0.rows().contains(&row), "{row:?}");
         game.0.activate(ctx, row, 1)
     })
+}
+
+#[test]
+fn controller_hints_follow_local_menu_input_and_leave_notices_visible() {
+    use input::GamepadAxis;
+    let mut harness = start(Entry::Title);
+    harness.game_mut().0.status = SaveStatus::Ready;
+    let hint = |harness: &mut GameHarness<Demo>| {
+        harness.context(|game, ctx| game.0.message(ctx.strings, false))
+    };
+    harness.step(0.016, &[InputEvent::GamepadConnected(0)]);
+    assert!(hint(&mut harness).contains("Enter"));
+    pad(&mut harness, GamepadButton::DPadDown);
+    harness.steps(3, 0.016);
+    assert!(hint(&mut harness).contains("D-pad"));
+    harness.context(|game, ctx| {
+        let rows = game.0.rows();
+        game.0
+            .handle_input(ctx, &rows, None, Some(access::Command::Focus(2)));
+        assert_eq!(game.0.focus, 2);
+        assert!(game.0.message(ctx.strings, false).contains("D-pad"));
+        game.0
+            .handle_input(ctx, &rows, None, Some(access::Command::Navigate(-1)));
+    });
+    assert!(hint(&mut harness).contains("Enter"));
+    pad(&mut harness, GamepadButton::DPadDown);
+    harness.tap(KeyCode::ArrowUp);
+    assert!(hint(&mut harness).contains("Enter"));
+    let axis = |amount| InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickY, amount);
+    harness.step(0.016, &[axis(0.05)]);
+    assert!(hint(&mut harness).contains("Enter"));
+    harness.step(0.016, &[axis(-1.)]);
+    assert!(hint(&mut harness).contains("D-pad"));
+    harness.context(|game, ctx| {
+        assert!(game.0.message(ctx.strings, true).contains("Menu"));
+        game.0.status = SaveStatus::Damaged;
+        assert!(game.0.message(ctx.strings, false).contains("Damaged"));
+        game.0.status = SaveStatus::Ready;
+    });
+    harness.step(0.016, &[InputEvent::GamepadDisconnected(0)]);
+    assert!(hint(&mut harness).contains("Enter"));
 }
 
 #[test]
@@ -87,7 +133,7 @@ fn a_full_draft_never_reports_a_save() {
     press(&mut harness, Row::New);
     harness.context(|game, ctx| {
         assert_eq!(
-            game.0.message(ctx.strings),
+            game.0.message(ctx.strings, ctx.touch.is_shown()),
             "Roster full. Play as Guest or pick a player to delete."
         );
         assert!(game.0.players().profiles().is_empty());
@@ -375,7 +421,12 @@ fn clicking_cancel_overrides_confirm_focused_in_the_same_frame() {
         let menu = &mut game.0;
         let rows = menu.rows();
         assert_eq!(rows, [Row::Cancel, Row::Confirm]);
-        menu.handle_input(ctx, &rows, Some(0), Some(access::Command::Focus(1)));
+        menu.handle_input(
+            ctx,
+            &rows,
+            Some(render::Hit::Row(0)),
+            Some(access::Command::Focus(1)),
+        );
         assert!(menu.screen == Screen::Main);
         let draft = menu.draft.as_ref().unwrap();
         assert_eq!(draft.selected(Seat::One).unwrap().name(), "Dill");

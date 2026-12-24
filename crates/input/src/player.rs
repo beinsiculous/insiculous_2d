@@ -480,10 +480,7 @@ impl InputSettings {
         let local_active = self
             .player(player)
             .is_some_and(|bindings| bindings.is_active(action, input));
-        let remote_active = input
-            .remote_players()
-            .player(player)
-            .is_some_and(|remote_state| remote_state.is_action_active(action));
+        let remote_active = input.controllers_of(player).any(|state| state.is_action_active(action));
         local_active || remote_active
     }
 
@@ -501,14 +498,9 @@ impl InputSettings {
         let local_was_active = self
             .player(player)
             .is_some_and(|bindings| bindings.was_active(action, input));
-        let remote_just_activated = input
-            .remote_players()
-            .player(player)
-            .is_some_and(|remote_state| remote_state.is_action_just_activated(action));
-        let remote_was_active = input
-            .remote_players()
-            .player(player)
-            .is_some_and(|remote_state| remote_state.was_action_active(action));
+        let remote_just_activated =
+            input.controllers_of(player).any(|state| state.is_action_just_activated(action));
+        let remote_was_active = input.controllers_of(player).any(|state| state.was_action_active(action));
         (local_just_pressed || remote_just_activated) && !(local_was_active || remote_was_active)
     }
 
@@ -565,14 +557,13 @@ impl InputSettings {
             (right - left, up - down)
         };
         let bindings = self.player(player);
-        let remote = input.remote_players().player(player);
         let stick = direction(&|action| bindings.map_or(0.0, |own| own.bound_axis_magnitude(action, input)));
         if stick.0.hypot(stick.1) > dead_zone {
             return stick;
         }
         direction(&|action| {
             let held = bindings.is_some_and(|own| own.is_active_digital(action, input))
-                || remote.is_some_and(|phone| phone.is_action_active(action));
+                || input.controllers_of(player).any(|state| state.is_action_active(action));
             if held { 1.0 } else { 0.0 }
         })
     }
@@ -595,28 +586,21 @@ impl InputSettings {
             let analog = bindings.analog_move_axis(negative, positive, remote_axis, input);
             (digital, analog)
         });
-        let (remote_digital, remote_analog) = input
-            .remote_players()
-            .player(player)
-            .map_or((0.0, 0.0), |remote_state| {
-                let digital = (remote_state.is_action_active(positive) as i8
-                    - remote_state.is_action_active(negative) as i8) as f32;
+        let remote_combined: f32 = input
+            .controllers_of(player)
+            .map(|state| {
+                let digital = (state.is_action_active(positive) as i8
+                    - state.is_action_active(negative) as i8) as f32;
                 let analog = match remote_axis {
-                    GamepadAxis::LeftStickX => remote_state.move_x(),
-                    GamepadAxis::LeftStickY => remote_state.move_y(),
+                    GamepadAxis::LeftStickX => state.move_x(),
+                    GamepadAxis::LeftStickY => state.move_y(),
                     _ => 0.0,
                 };
-                (digital, analog)
-            });
-        // If a remote sender sets both a movement bit and a same-sign analog axis,
-        // keep the analog magnitude instead of flattening a half-deflected stick to 1.0.
-        let remote_combined = if (remote_analog > 0.0 && remote_digital > 0.0)
-            || (remote_analog < 0.0 && remote_digital < 0.0)
-        {
-            remote_analog
-        } else {
-            remote_digital + remote_analog
-        };
+                // If a sender sets both a movement bit and a same-sign analog axis, keep the
+                // analog magnitude instead of flattening a half-deflected stick to 1.0.
+                if analog * digital > 0.0 { analog } else { digital + analog }
+            })
+            .sum();
         (local_digital + local_analog + remote_combined).clamp(-1.0, 1.0)
     }
 }
