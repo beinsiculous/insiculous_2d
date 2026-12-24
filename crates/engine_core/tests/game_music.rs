@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use engine_core::prelude::{BeatPulse, Game, GameConfig, GameContext, GameMusic, KeyCode, Subdivision};
-use engine_core::test_support::{GameHarness, InputEvent};
+use engine_core::test_support::{GameHarness, InputEvent, set_files_arriving};
 use tempfile::TempDir;
 
 const FRAME: f32 = 1.0 / 60.0;
@@ -263,4 +263,49 @@ fn a_song_that_will_not_load_is_counted_failed_and_every_match_start_asks_again(
     fixture.restart();
     assert_eq!(fixture.harness.game().music.failures(), 3, "an empty slot is requested into every time");
     assert!(fixture.harness.game().music.song_failed());
+}
+
+/// On the web a song's SoundFont is fetched after the first frame. A song asked for before it is
+/// here is waited for, not failed, and starts by itself once it lands, match or no match.
+#[test]
+fn a_song_whose_files_are_still_arriving_waits_and_starts_when_they_land() {
+    set_files_arriving(true);
+    let mut fixture = Fixture::with_song(true);
+    fixture.restart();
+    fixture.settle();
+    assert_eq!(fixture.harness.audio().song_label(), None);
+    assert_eq!(fixture.harness.game().music.failures(), 0, "a song that has not arrived has not failed");
+
+    set_files_arriving(false);
+    fixture.harness.step(FRAME, &[]);
+    let own = fixture.label_of(SONG);
+    assert_eq!(fixture.harness.audio().song_label(), Some(own.as_str()));
+    assert!(!fixture.harness.game().music.song_failed());
+}
+
+/// A file given up on ends the wait: the request fails once, as it would natively.
+#[test]
+fn a_song_whose_files_never_land_fails_once_and_is_not_asked_for_every_frame() {
+    set_files_arriving(true);
+    let mut fixture = Fixture::with_song(false);
+    set_files_arriving(false);
+    fixture.settle();
+    assert_eq!(fixture.harness.game().music.failures(), 1);
+    assert!(fixture.harness.game().music.song_failed());
+}
+
+/// A song the editor started meanwhile is the session's music, and is left alone.
+#[test]
+fn a_song_that_took_the_slot_during_the_wait_is_left_playing() {
+    set_files_arriving(true);
+    let mut fixture = Fixture::with_song(true);
+    let other = fixture.label_of("songs/looping.mid");
+    fixture.harness.context(|_, ctx| ctx.audio.play_song(&other).expect("the song plays"));
+    set_files_arriving(false);
+    fixture.settle();
+    assert_eq!(fixture.harness.audio().song_label(), Some(other.as_str()));
+
+    fixture.harness.context(|_, ctx| ctx.audio.stop_song());
+    fixture.settle();
+    assert_eq!(fixture.harness.audio().song_label(), None, "nor does the game's song follow it unasked");
 }

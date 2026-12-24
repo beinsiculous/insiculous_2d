@@ -79,6 +79,8 @@ pub struct Renderer {
     /// crashed Firefox's parent-process WebGPU (its wgpu-core panics on the
     /// reclaimed queue id).
     device_lost: crate::device_status::DeviceLossLatch,
+    /// Holds the web loop to a GPU slower than the frame rate; stays empty natively.
+    unfinished_frames: crate::unfinished_frames::UnfinishedFrames,
     /// Set when a zero-size resize request was skipped: the next non-zero
     /// resize must reconfigure even at an unchanged size (hidden-canvas
     /// round trip on the web).
@@ -269,6 +271,7 @@ impl Renderer {
             behind_line_vertex_count: 0,
             viewport_scissor: None,
             device_lost,
+            unfinished_frames: Default::default(),
             pending_reconfigure: false,
         })
     }
@@ -292,7 +295,8 @@ impl Renderer {
     /// Call every frame — vertices are not retained across frames; an empty
     /// slice (or no call at all) means that layer renders nothing.
     pub fn set_lines(&mut self, over: &[LineVertex], behind: &[LineVertex]) {
-        if self.device_lost.is_lost() {
+        // A frame that will be left out must not queue its lines either.
+        if self.device_lost.is_lost() || self.unfinished_frames.at_limit() {
             self.line_vertex_count = 0;
             self.behind_line_vertex_count = 0;
             return;
@@ -361,6 +365,10 @@ impl Renderer {
         // parent-process wgpu once its queue id is reclaimed.
         if self.device_lost.is_lost() {
             return Err(RendererError::DeviceLost);
+        }
+        // The game has already run this frame: only its picture is left out.
+        if self.unfinished_frames.at_limit() {
+            return Ok(());
         }
 
         // Make sure the built-in white texture (for flat-colored sprites) has
@@ -468,6 +476,9 @@ impl Renderer {
             self.copy_frame(&mut encoder, &frame.texture, sender);
         }
         self.queue.submit(std::iter::once(encoder.finish()));
+        #[cfg(target_arch = "wasm32")]
+        self.queue
+            .on_submitted_work_done(self.unfinished_frames.submitted());
         self.queue.present(frame);
 
         Ok(())

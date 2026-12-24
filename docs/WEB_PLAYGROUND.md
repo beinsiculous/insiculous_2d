@@ -596,6 +596,16 @@ frame the next input arrives; a reading taken during a drag, a resize or a play 
 is a different number from one taken on a still window, and only the still one is the
 measurement this row is for.
 
+### The slowest connection a page is built for
+
+**1 Mbit/s**, proposed on 2026-12-23 and awaiting Jesse's ruling. A file's download is given up and
+tried again when it takes longer than its size at that speed, and never sooner than 30 seconds. It
+is one constant, `SLOWEST_BYTES_PER_SECOND` in `crates/engine_core/src/fetch_retry.rs`. On a slower
+connection the largest files fail after three attempts and the page says which.
+
+Every bundle takes this boot when it is next rebuilt. A game also fetches its SoundFont after its
+first frame, with "Loading music…" on the status line until it lands.
+
 ### Sample-heavy song save
 
 Playground v9's Examples project on Iroh (Ryzen 9 9900X, Linux, 2026-12-07).

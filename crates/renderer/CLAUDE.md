@@ -27,6 +27,7 @@ Renderer (WGPU device, queue, surface, RendererConfig{vsync})
 - `camera_binding.rs` — `CameraBinding`: unified camera uniform buffer, bind group layout, and bind group shared across SpritePipeline and LinePipeline.
 - `scissor.rs` — scissor math: `quantize_rect` (outward rounding), `clamp_scissor` (None = empty/skip draw), and `batch_scissor` (clip ∩ pass default).
 - `device_status.rs` — `DeviceLossLatch` (one-way fail-stop latch polled before queue/surface work) and pure `resize_action` guard.
+- `unfinished_frames.rs` — `UnfinishedFrames`: on the web, leaves out a frame's picture while the GPU has two unfinished; the game, its commands and its saves still run.
 - `sprite/batch.rs` — `SpriteBatch` and `SpriteBatcher`: CPU-side grouping keyed by (texture, clip); `set_clip` cursor drives per-batch GPU scissoring.
 - `sprite/ui_runs.rs` — `UiRunBuilder`: the UI pass's draw order. Every UI instance back to front by depth, each joining the latest run of its texture and clip unless a run drawn after it overlaps it on screen; persistent buffers, so a steady frame allocates nothing.
 - `sprite_data.rs` — GPU data structures (`SpriteVertex`, `SpriteInstance` with SDF shape parameters, `DynamicBuffer` with power-of-two growth). `SpriteInstance` also carries a CPU-only snap anchor: tiled patches share their parent origin so snapping translates the whole assembly together, including after rotation and depth sorting; the vertex stride includes this metadata but shader attributes do not read it.
@@ -40,6 +41,7 @@ Renderer (WGPU device, queue, surface, RendererConfig{vsync})
 |---|---|
 | Float sorts in `SpriteBatch` must use `total_cmp`, never `partial_cmp().unwrap()` | `src/sprite/batch.rs test_sort_by_depth_orders_ascending_with_nan_last` |
 | A texture batch ordered by its lowest depth can draw front instances ahead of farther ones in another texture. Game fragments with zero alpha or texture alpha below the sprite cutoff discard before writing depth. The UI pass keeps its own ordering through `UiRunBuilder` | `cargo run -p renderer --example alpha_cutoff_readback` (offscreen adapter required), `src/sprite/ui_runs.rs test_ui_runs_draw_a_glyph_over_the_panel_it_sits_on_after_the_panel` |
+| A browser takes every submission however far behind the GPU is, so the web loop must bound its own queue, and must ask before the frame's buffer writes | `src/unfinished_frames.rs test_a_slow_gpu_never_has_more_than_the_limit_queued` |
 | `DeviceLossLatch` is one-way: marking loss is idempotent and never resets | `src/device_status.rs test_device_loss_latch_is_one_way_and_shared_by_clones` |
 | Instance cache invalidation: identical bytes with different batch boundaries must still re-upload | `src/sprite/instance_cache.rs test_same_bytes_with_different_batch_boundaries_still_upload` |
 | Scissor clamping: overhang on resize race trims to live surface to satisfy `scissor ⊆ attachment` | `src/scissor.rs test_clamp_trims_to_the_live_surface_and_empties_to_none` |

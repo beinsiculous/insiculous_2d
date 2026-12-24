@@ -18,6 +18,7 @@ pub mod sprite;
 pub mod sprite_data;
 pub mod texture;
 pub mod texture_filter;
+mod unfinished_frames;
 mod white_texture;
 mod window;
 pub mod world_passes;

@@ -39,6 +39,8 @@ pub struct GameMusic {
     /// variable natively), else `debug`.
     telemetry_at_info: bool,
     song_failed: bool,
+    /// The song was asked for while its files were still on their way.
+    awaiting_files: bool,
     /// Requests that failed: the first is logged at `error`, the rest at `debug`.
     failures: u64,
     /// The refusals already reported by the once-a-second debug line.
@@ -63,6 +65,7 @@ impl GameMusic {
             telemetry_env,
             telemetry_at_info: false,
             song_failed: false,
+            awaiting_files: false,
             failures: 0,
             refused_seen: 0,
             frame_times: FrameRing::default(),
@@ -80,7 +83,7 @@ impl GameMusic {
         format!("{}/{}", ctx.assets.base_path(), self.song_path)
     }
 
-    /// Request the song — on the web it waits for the first click or key and starts then —
+    /// Request the song — on the web it waits for its files and for the first click or key —
     /// and drop whatever the boot left in the source's maxima.
     pub fn start(&mut self, ctx: &mut GameContext) {
         self.telemetry_at_info = telemetry_asked(self.telemetry_env);
@@ -89,6 +92,10 @@ impl GameMusic {
     }
 
     fn request(&mut self, ctx: &mut GameContext) {
+        self.awaiting_files = crate::deferred_assets::arriving();
+        if self.awaiting_files {
+            return;
+        }
         match ctx.audio.play_song(self.song_path(ctx)) {
             Ok(()) => self.song_failed = false,
             Err(error) => {
@@ -170,6 +177,14 @@ impl GameMusic {
     /// when a line prints), the refusals once a second at debug.
     pub fn update(&mut self, ctx: &mut GameContext, counts: impl FnOnce() -> String) {
         self.pulsed_this_update = false;
+        // A song that took the slot meanwhile, from the editor's panel, is left alone, and so is
+        // the empty slot when it ends: the wait is answered once.
+        if self.awaiting_files && !crate::deferred_assets::arriving() {
+            self.awaiting_files = false;
+            if ctx.audio.song_label().is_none() {
+                self.request(ctx);
+            }
+        }
         self.frame_times.push(ctx.delta_time);
         self.seconds_since_telemetry += ctx.delta_time;
         self.seconds_since_refusals += ctx.delta_time;

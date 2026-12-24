@@ -67,6 +67,9 @@ pub mod scores;
 pub mod sound_emitters;
 pub mod sound_sources;
 pub mod game_music;
+mod deferred_assets;
+#[cfg(any(target_arch = "wasm32", test))]
+mod fetch_retry;
 mod startup_splash;
 pub mod contexts;
 pub mod ui_integration;

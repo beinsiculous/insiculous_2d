@@ -123,6 +123,7 @@ impl<G: Game> GameRunner<G> {
                 self.resize_for_shown_box(self.config.width, self.config.height);
                 // The game draws its own frames from here on.
                 crate::web::set_boot_status("");
+                crate::web::fetch_deferred_assets();
             }
             Some(Err(e)) => {
                 log::error!("Renderer init failed: {e}");
