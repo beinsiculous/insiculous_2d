@@ -2,6 +2,7 @@
 let dialog, heading, buttons, nameField, status;
 let commands = [];
 let syncing = false;
+let composing = false;
 const background = [];
 let canvas, focused;
 
@@ -105,6 +106,13 @@ function enqueue(command) {
     commands.push(command);
 }
 
+function editName(event) {
+    if (event.target !== nameField || nameField.hidden) return;
+    if (event.type === 'compositionstart') composing = true;
+    if (event.type === 'compositionend') composing = false;
+    if (!composing && !event.isComposing) enqueue({ Replace: nameField.value });
+}
+
 function create() {
     holdPicture();
     dialog = document.createElement('div');
@@ -126,10 +134,9 @@ function create() {
     nameField.autocomplete = 'off';
     nameField.addEventListener('focus', () => enqueue({ Focus: 0 }));
     nameField.setAttribute('aria-labelledby', heading.id);
-    nameField.addEventListener('input', event => {
-        if (!event.isComposing) enqueue({ Replace: nameField.value });
-    });
-    nameField.addEventListener('compositionend', () => enqueue({ Replace: nameField.value }));
+    for (const type of ['compositionstart', 'compositionend', 'input']) {
+        nameField.addEventListener(type, editName);
+    }
     dialog.append(heading, nameField, buttons, status);
     canvas = document.getElementById('game-canvas');
     if (canvas) canvas.after(dialog);
@@ -146,6 +153,13 @@ function create() {
     dialog.addEventListener('keydown', event => {
         if (event.isComposing) return;
         const editing = event.target === nameField;
+        if (editing && composing) return;
+        // Firefox also activates a focused button on modified Enter.
+        if (!editing && event.key === 'Enter' && event.repeat) {
+            event.preventDefault();
+            return;
+        }
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
         let command;
         const navigation = { w: "ArrowUp", s: "ArrowDown", a: "ArrowLeft", d: "ArrowRight" };
         const key = editing ? event.key : navigation[event.key.toLowerCase()] ?? event.key;
@@ -178,7 +192,11 @@ export function present_players(json) {
         heading.textContent = view.heading;
     }
     nameField.hidden = view.name === null;
-    if (!commands.some(command => command.Replace !== undefined) && nameField.value !== (view.name ?? '')) nameField.value = view.name ?? '';
+    if (nameField.hidden) composing = false;
+    // An earlier edit can reach the engine while the IME is composing the next word.
+    if (!composing && !commands.some(command => command.Replace !== undefined) && nameField.value !== (view.name ?? '')) {
+        nameField.value = view.name ?? '';
+    }
     // Focus announces the initial instructions, saving screen and Continue.
     // Validation can change without a focus event, so announce it live.
     const notice = view.labels.length === 1;
@@ -213,6 +231,8 @@ export function close_players() {
     for (const sibling of background.splice(0)) sibling.inert = false;
     dialog?.remove();
     dialog = null;
+    nameField = null;
+    composing = false;
     clear_player_input();
     canvas?.focus({preventScroll:true});
     canvas = focused = null;

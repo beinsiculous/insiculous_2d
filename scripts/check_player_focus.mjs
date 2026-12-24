@@ -43,9 +43,56 @@ try {
     assert.deepEqual(JSON.parse(await read()), { Focus: 1 });
     assert.equal(await read(), undefined);
     await show(1);
-    await page.keyboard.press("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
     assert.deepEqual(JSON.parse(await read()), { Press: 1 });
+    assert.equal(await read(), undefined);
+    for (const modifier of ["Control", "Meta", "Alt", "Shift"]) {
+        await page.keyboard.down(modifier);
+        await page.keyboard.down("Enter");
+        // Some browsers leave the first modified press to a shortcut.
+        const first = await read();
+        if (first !== undefined) assert.deepEqual(JSON.parse(first), { Press: 1 });
+        await page.keyboard.down("Enter");
+        await page.keyboard.up("Enter");
+        await page.keyboard.up(modifier);
+        assert.equal(await read(), undefined, modifier);
+    }
+    for (const shortcut of ["Control+d", "Meta+d", "Alt+ArrowLeft", "Control+s", "Control+a"]) {
+        await page.keyboard.press(shortcut);
+        assert.equal(await read(), undefined, shortcut);
+    }
+    await page.keyboard.press("d");
+    assert.deepEqual(JSON.parse(await read()), { Adjust: 1 });
+
+    await show(0, "Sun");
+    const field = page.getByRole("textbox");
+    await field.evaluate(input => {
+        input.dispatchEvent(new CompositionEvent("compositionstart"));
+        input.value = "Sun Wok";
+        input.dispatchEvent(new InputEvent("input", { isComposing: true }));
+    });
+    await show(0, "Sun ", "Keep typing");
+    assert.equal(await field.inputValue(), "Sun Wok");
+    assert.equal(await read(), undefined);
+    await field.evaluate(input => input.dispatchEvent(new CompositionEvent("compositionend")));
+    assert.deepEqual(JSON.parse(await read()), { Replace: "Sun Wok" });
+    await show(0, "Sun Wok");
+    await field.evaluate(input => input.dispatchEvent(new CompositionEvent("compositionstart")));
+    await show(0);
     await show(0, "Clove");
+    assert.equal(await field.inputValue(), "Clove");
+    const previous = await field.elementHandle();
+    await page.evaluate(() => window.controls.close_players());
+    await show(0, "Clove");
+    await previous.evaluate(input => {
+        input.dispatchEvent(new CompositionEvent("compositionstart"));
+        input.dispatchEvent(new CompositionEvent("compositionend"));
+        input.dispatchEvent(new InputEvent("input"));
+    });
+    assert.equal(await read(), undefined);
+    await previous.dispose();
     await page.getByRole("textbox").evaluate(field => {
         field.addEventListener("focus", () => {
             field.value = "Clover";

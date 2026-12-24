@@ -210,7 +210,7 @@ impl PlayersMenu {
                 }
                 EditError::Full => strings.tr_or(
                     "players.full",
-                    "16 players saved. Delete one to add another.",
+                    "Roster full. Play as Guest or pick a player to delete.",
                 ),
                 _ => strings.tr_or("players.failed", "Cannot use this change. Reopen Players."),
             }

@@ -77,6 +77,26 @@ fn controller_creates_name_and_keyboard_cancel_discards_the_whole_draft() {
 }
 
 #[test]
+fn a_full_draft_never_reports_a_save() {
+    let mut harness = start(Entry::Title);
+    for _ in 0..crate::players::PROFILE_LIMIT {
+        press(&mut harness, Row::New);
+        harness.game_mut().0.append("Peach");
+        press(&mut harness, Row::Done);
+    }
+    press(&mut harness, Row::New);
+    harness.context(|game, ctx| {
+        assert_eq!(
+            game.0.message(ctx.strings),
+            "Roster full. Play as Guest or pick a player to delete."
+        );
+        assert!(game.0.players().profiles().is_empty());
+    });
+    assert_eq!(press(&mut harness, Row::Cancel), Outcome::Cancelled);
+    assert!(harness.game().0.players().profiles().is_empty());
+}
+
+#[test]
 fn matching_names_swap_distinct_seats_and_delete_requires_confirmation() {
     let mut harness = start(Entry::Title);
     for _ in 0..2 {
