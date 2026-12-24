@@ -212,6 +212,8 @@ pub fn edit_cycle(
         );
 
     if prev_clicked || next_clicked {
+        // Each click is a whole gesture, so each is an undo step of its own.
+        ui.note_edit_commit(id);
         EditResult::Changed(cycle_step(index, count, next_clicked))
     } else {
         EditResult::Unchanged

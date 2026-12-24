@@ -397,8 +397,10 @@ impl UIContext {
         }
     }
 
-    /// Mark that widget `id` committed an edit gesture this frame.
-    pub(crate) fn note_edit_commit(&mut self, id: WidgetId) {
+    /// Mark that widget `id` committed an edit gesture this frame. A text or scrub field says so
+    /// itself; a host says it for a button whose click is an edit of its own.
+    pub fn note_edit_commit(&mut self, id: impl Into<WidgetId>) {
+        let id = id.into();
         if !self.edit_commits.contains(&id) {
             self.edit_commits.push(id);
         }

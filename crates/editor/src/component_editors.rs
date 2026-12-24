@@ -11,6 +11,8 @@
 //! `Some` with the full new value and a `field_hint` naming the changed
 //! field (used to merge continuous slider drags into one undo entry).
 
+pub mod collider;
+pub use collider::edit_collider;
 /// The `GridBackdrop` editor, a child module for file size.
 pub mod grid_backdrop;
 pub use grid_backdrop::edit_grid_backdrop;
@@ -23,7 +25,7 @@ pub use sprite_tiling::edit_sprite_tiling;
 
 use ecs::sprite_components::Sprite;
 use common::Transform2D;
-use physics::components::{Collider, RigidBody, RigidBodyType, ColliderShape};
+use physics::components::{RigidBody, RigidBodyType};
 
 use crate::editable_inspector::{EditResult, EditableInspector};
 
@@ -207,132 +209,6 @@ pub fn edit_rigid_body(
             hint = Some("angular_damping");
         }
         inspector.bool("CCD Enabled", body.ccd_enabled).assign(&mut new.ccd_enabled, &mut hint, "ccd_enabled");
-    });
-
-    hint.map(|field_hint| ComponentEdit { new_value: new, field_hint })
-}
-
-/// Edit a Collider component.
-pub fn edit_collider(
-    inspector: &mut EditableInspector<'_>,
-    collider: &Collider,
-    _extras: &mut crate::InspectorExtras<'_>,
-) -> Option<ComponentEdit<Collider>> {
-    let mut new = collider.clone();
-    let mut hint = None;
-
-    inspector.header("Collider");
-
-    // Shape variant cycles with best-effort dimension carry-across (a
-    // cycled collider keeps its footprint; each cycle is one undo entry).
-    // Early-return on change — rendering the OLD variant's fields against
-    // the new shape the same frame would show stale rows (Behavior
-    // variant-cycle precedent). Sizes are absolute pixels — physics ignores
-    // Transform2D.scale.
-    if let EditResult::Changed(i) = inspector.cycle(
-        "Shape",
-        collider.shape.variant_name(),
-        collider.shape.variant_index(),
-        ColliderShape::VARIANT_NAMES.len(),
-    ) {
-        new.shape = collider.shape.variant_with_carried_dimensions(i);
-        crate::physical_floors::clamp_collider(&mut new);
-        return Some(ComponentEdit { new_value: new, field_hint: "shape" });
-    }
-
-    match &collider.shape {
-        ColliderShape::Box { half_extents } => {
-            if let EditResult::Changed(v) =
-                inspector.vec2("Half Extents", *half_extents, ranges::COLLIDER_EXTENT)
-            {
-                // Hard floor: rapier cannot build a zero-extent collider.
-                new.shape = ColliderShape::Box { half_extents: v.max(glam::Vec2::splat(crate::physical_floors::COLLIDER_EXTENT_FLOOR)) };
-                hint = Some("half_extents");
-            }
-        }
-        ColliderShape::Circle { radius } => {
-            if let EditResult::Changed(v) =
-                inspector.f32("Radius", *radius, ranges::COLLIDER_EXTENT)
-            {
-                new.shape = ColliderShape::Circle { radius: v.max(crate::physical_floors::COLLIDER_EXTENT_FLOOR) };
-                hint = Some("radius");
-            }
-        }
-        ColliderShape::CapsuleY { half_height, radius } => {
-            if let EditResult::Changed(v) =
-                inspector.f32("Half Height", *half_height, ranges::COLLIDER_EXTENT)
-            {
-                new.shape = ColliderShape::CapsuleY { half_height: v.max(crate::physical_floors::CAPSULE_HALF_HEIGHT_FLOOR), radius: *radius };
-                hint = Some("half_height");
-            }
-            if let EditResult::Changed(v) =
-                inspector.f32("Cap Radius", *radius, ranges::COLLIDER_EXTENT)
-            {
-                new.shape = ColliderShape::CapsuleY { half_height: *half_height, radius: v.max(crate::physical_floors::COLLIDER_EXTENT_FLOOR) };
-                hint = Some("radius");
-            }
-        }
-        ColliderShape::CapsuleX { half_height, radius } => {
-            if let EditResult::Changed(v) =
-                inspector.f32("Half Width", *half_height, ranges::COLLIDER_EXTENT)
-            {
-                new.shape = ColliderShape::CapsuleX { half_height: v.max(crate::physical_floors::CAPSULE_HALF_HEIGHT_FLOOR), radius: *radius };
-                hint = Some("half_height");
-            }
-            if let EditResult::Changed(v) =
-                inspector.f32("Cap Radius", *radius, ranges::COLLIDER_EXTENT)
-            {
-                new.shape = ColliderShape::CapsuleX { half_height: *half_height, radius: v.max(crate::physical_floors::COLLIDER_EXTENT_FLOOR) };
-                hint = Some("radius");
-            }
-        }
-        ColliderShape::Capsule { a, b, radius } => {
-            // The endpoints are positions in the collider's frame, so they
-            // take the offset's soft range rather than the extent floors: a
-            // zero-length segment is a ball, not a degenerate shape.
-            if let EditResult::Changed(v) = inspector.vec2("A", *a, ranges::OFFSET) {
-                new.shape = ColliderShape::Capsule { a: v, b: *b, radius: *radius };
-                hint = Some("a");
-            }
-            if let EditResult::Changed(v) = inspector.vec2("B", *b, ranges::OFFSET) {
-                new.shape = ColliderShape::Capsule { a: *a, b: v, radius: *radius };
-                hint = Some("b");
-            }
-            if let EditResult::Changed(v) =
-                inspector.f32("Radius", *radius, ranges::COLLIDER_EXTENT)
-            {
-                new.shape = ColliderShape::Capsule {
-                    a: *a,
-                    b: *b,
-                    radius: v.max(crate::physical_floors::COLLIDER_EXTENT_FLOOR),
-                };
-                hint = Some("radius");
-            }
-        }
-        ColliderShape::Compound(parts) => {
-            // The parts are read-only: a row set per part would have to
-            // invent a widget id for a shape the file addresses by position,
-            // so a part is edited in the scene file.
-            inspector.u32("Parts", parts.len() as u32);
-            inspector.string("  edit", "parts are edited in the scene file");
-        }
-    }
-
-    inspector.vec2("Offset", collider.offset, ranges::OFFSET).assign(&mut new.offset, &mut hint, "offset");
-    inspector.bool("Is Sensor", collider.is_sensor).assign(&mut new.is_sensor, &mut hint, "is_sensor");
-    inspector.advanced(|inspector| {
-        if let EditResult::Changed(v) = inspector.f32("Friction", collider.friction, ranges::FRICTION) {
-            new.friction = v.max(0.0);
-            hint = Some("friction");
-        }
-        if let EditResult::Changed(v) = inspector.f32("Restitution", collider.restitution, ranges::RESTITUTION) {
-            new.restitution = v.max(0.0);
-            hint = Some("restitution");
-        }
-
-        // Collision groups/filter (read-only)
-        inspector.u32("Groups", collider.collision_groups);
-        inspector.u32("Filter", collider.collision_filter);
     });
 
     hint.map(|field_hint| ComponentEdit { new_value: new, field_hint })

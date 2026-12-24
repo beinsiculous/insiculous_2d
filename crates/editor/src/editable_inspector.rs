@@ -58,6 +58,9 @@ pub(crate) use crate::field_widgets::{draw_field_label, out_of_range_warning};
 // size), re-exported from the crate root as before.
 use crate::text_field::{display_string, display_u32};
 
+/// How far apart the ids of a list's items are, in components: more than one entity carries.
+pub(crate) const NESTED_COMPONENT_STRIDE: usize = 1_000;
+
 /// A builder for constructing editable component inspectors.
 ///
 /// This provides a fluent API for building inspectors for specific component types.
@@ -303,6 +306,20 @@ impl<'a> EditableInspector<'a> {
         )
     }
 
+    /// Draw the rows of item `index` of a list this component holds, under ids of their own.
+    ///
+    /// The ids depend on the item's place alone. The rows of the other items, however many they
+    /// are, and the component's own rows after the list keep theirs when one changes. No colour
+    /// row goes in here: the colour editor knows its row by the component's field alone.
+    pub fn nested(&mut self, index: usize, rows: impl FnOnce(&mut Self)) {
+        debug_assert!(self.component_index < NESTED_COMPONENT_STRIDE, "a list inside a list has no ids left");
+        let outer = (self.component_index, self.field_index);
+        self.component_index += (index + 1) * NESTED_COMPONENT_STRIDE;
+        self.field_index = 0;
+        rows(self);
+        (self.component_index, self.field_index) = outer;
+    }
+
     /// Advance the field index and Y coordinate.
     fn advance(&mut self, height: f32) {
         self.field_index += 1;
@@ -497,6 +514,10 @@ impl<'a> EditableInspector<'a> {
         let clicked = self.ui.button(id, &shown, rect);
         if shown != label {
             self.ui.tooltip(rect, label);
+        }
+        if clicked {
+            // A whole gesture, so an undo step of its own.
+            self.ui.note_edit_commit(id);
         }
         self.advance(self.style.row_height);
         clicked
