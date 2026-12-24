@@ -9,8 +9,11 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use rodio::cpal;
+use rodio::mixer::Mixer;
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
 use common::clamp_volume;
@@ -27,6 +30,8 @@ mod playback;
 mod reload;
 pub(crate) mod song;
 
+#[cfg(test)]
+mod output_loss_tests;
 #[cfg(test)]
 mod reload_tests;
 #[cfg(test)]
@@ -46,24 +51,62 @@ fn clamp_speed(speed: f32) -> f32 {
     speed.max(0.1)
 }
 
-/// Open the default output device.
+/// The callback a stream reports its errors to, on a thread of the audio backend: an error
+/// that ends the stream sets `lost`, which the next `update` acts on. A backend also reports
+/// errors its stream plays on after, a busy device among them, so only the two kinds that
+/// mean the stream is gone count.
+fn stream_error_callback(lost: Arc<AtomicBool>) -> impl FnMut(cpal::Error) + Clone + Send + 'static {
+    move |error| match error.kind() {
+        cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated => {
+            if !lost.swap(true, Ordering::AcqRel) {
+                log::warn!("Audio stream lost: {error}");
+            }
+        }
+        _ => log::debug!("Audio stream: {error}"),
+    }
+}
+
+/// Open the default output device, or failing that any other that opens. This is rodio's
+/// `open_default_sink`, which takes no error callback, with one.
 #[cfg(not(target_arch = "wasm32"))]
-fn open_device() -> AudioResult<MixerDeviceSink> {
-    DeviceSinkBuilder::open_default_sink().map_err(|error| AudioError::DeviceInitError(error.to_string()))
+fn open_device(lost: Arc<AtomicBool>) -> AudioResult<MixerDeviceSink> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+
+    let on_error = stream_error_callback(lost);
+    DeviceSinkBuilder::from_default_device()
+        .and_then(|builder| builder.with_error_callback(on_error.clone()).open_stream())
+        .or_else(|default_error| {
+            let Ok(devices) = cpal::default_host().output_devices() else {
+                return Err(default_error);
+            };
+            devices
+                .filter(|device| {
+                    device
+                        .description()
+                        .is_ok_and(|description| description.driver().is_some_and(|driver| driver != "null"))
+                })
+                .find_map(|device| {
+                    DeviceSinkBuilder::from_device(device)
+                        .and_then(|builder| builder.with_error_callback(on_error.clone()).open_sink_or_fallback())
+                        .ok()
+                })
+                .ok_or(default_error)
+        })
+        .map_err(|error| AudioError::DeviceInitError(error.to_string()))
 }
 
 /// Open the browser's output. The host is asked for by name because cpal's default host
 /// panics in a browser without Web Audio, which would stop the game over its sound.
 #[cfg(target_arch = "wasm32")]
-fn open_device() -> AudioResult<MixerDeviceSink> {
-    use rodio::cpal::{host_from_id, traits::HostTrait, HostId};
+fn open_device(lost: Arc<AtomicBool>) -> AudioResult<MixerDeviceSink> {
+    use cpal::{host_from_id, traits::HostTrait, HostId};
 
     let host = host_from_id(HostId::WebAudio).map_err(|error| AudioError::DeviceInitError(error.to_string()))?;
     let device = host
         .default_output_device()
         .ok_or_else(|| AudioError::DeviceInitError("the browser has no audio output".to_string()))?;
     DeviceSinkBuilder::from_device(device)
-        .and_then(DeviceSinkBuilder::open_stream)
+        .and_then(|builder| builder.with_error_callback(stream_error_callback(lost)).open_stream())
         .map_err(|error| AudioError::DeviceInitError(error.to_string()))
 }
 
@@ -123,8 +166,13 @@ enum PendingMusic {
 
 /// Live connection to an audio output device.
 pub(super) struct AudioOutput {
-    /// The open device: every player mixes into it, and dropping it closes the stream.
-    device: MixerDeviceSink,
+    /// What every player mixes into.
+    mixer: Mixer,
+    /// Set by the stream's error callback once the stream is gone.
+    lost: Arc<AtomicBool>,
+    /// The open device, held because dropping it closes the stream; `None` in a test, whose
+    /// mixer nothing plays.
+    _device: Option<MixerDeviceSink>,
 }
 
 /// Manages audio playback for the game engine.
@@ -239,6 +287,7 @@ impl AudioManager {
 
     /// Whether an output device is connected. `false` means sounds and recorded
     /// music no-op; a song still runs on the virtual clock (see the type docs).
+    /// A device lost while playing reads `false` from the next `update`.
     #[must_use]
     pub fn is_enabled(&self) -> bool {
         self.output.is_some()
@@ -256,24 +305,46 @@ impl AudioManager {
     /// created outside a user gesture, so the engine calls this from the
     /// first activation gesture. Constructing the stream inside that gesture
     /// lets the browser run the context immediately.
+    ///
+    /// It is also the way back from a lost device: it opens the current default one, and
+    /// the game plays again what it wants playing.
     pub fn enable_output(&mut self) -> AudioResult<()> {
+        self.release_lost_output();
         if self.output.is_some() {
             return Ok(());
         }
 
-        let mut device = open_device()?;
+        let lost = Arc::new(AtomicBool::new(false));
+        let mut device = open_device(Arc::clone(&lost))?;
         // The manager closes the device on purpose; rodio would print a warning about it.
         device.log_on_drop(false);
+        self.connect_output(AudioOutput { mixer: device.mixer().clone(), lost, _device: Some(device) });
+        Ok(())
+    }
 
-        self.output = Some(AudioOutput { device });
+    /// Play through `output` from now on, starting what waited for one.
+    fn connect_output(&mut self, output: AudioOutput) {
+        self.output = Some(output);
         log::debug!("Audio output enabled");
         self.awaits_gesture = false;
 
         self.connect_song_output();
         self.start_pending_music();
         self.start_held_loops();
+    }
 
-        Ok(())
+    /// Once the stream has reported itself lost, drop the output and everything that played
+    /// through it: nothing drains those sinks any more, so they would report playing for
+    /// ever. Loaded sounds, volumes and handles stay.
+    fn release_lost_output(&mut self) {
+        if !self.output.as_ref().is_some_and(|output| output.lost.load(Ordering::Acquire)) {
+            return;
+        }
+        self.active_sounds.clear();
+        self.active_sources.clear();
+        self.stop_music();
+        self.mark_song_output_dead();
+        self.output = None;
     }
 
     fn with_output(output: Option<AudioOutput>) -> Self {
@@ -462,7 +533,7 @@ impl AudioManager {
     where
         S: Source + Send + 'static,
     {
-        let sink = Player::connect_new(output.device.mixer());
+        let sink = Player::connect_new(&output.mixer);
         sink.set_volume(effective_volume(base, bus, self.effective_master_volume()));
         if looping {
             sink.append(source.repeat_infinite());
@@ -491,7 +562,8 @@ impl AudioManager {
 
     /// Clean up finished sound instances and advance the song.
     ///
-    /// Call this once per frame: it frees the sinks of sounds that have finished,
+    /// Call this once per frame: it disables a manager whose output device was lost,
+    /// ending everything it played, frees the sinks of sounds that have finished,
     /// retries song commands a full queue refused, notices a song whose output
     /// died, latches the song's beat edges and, without a device, advances a
     /// playing song by the wall time since the last call.
@@ -502,6 +574,7 @@ impl AudioManager {
     /// [`AudioManager::update`] at `now`, so a test — a host's included — drives the song's
     /// clock instead of the wall's.
     pub fn update_at(&mut self, now: common::clock::Instant) {
+        self.release_lost_output();
         self.active_sounds.retain(|active| !active.sink.empty());
         self.held_playbacks.retain(|held| held.settings.looping);
         self.active_sources.retain(|active| !active.sink.empty());

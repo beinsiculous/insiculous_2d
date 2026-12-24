@@ -558,7 +558,7 @@ impl AudioManager {
 
     /// The song's output died — the device dropped its source, or its conductor is gone:
     /// the song stops, a parked replacement is dropped, and the first time a warning says so.
-    fn mark_song_output_dead(&mut self) {
+    pub(super) fn mark_song_output_dead(&mut self) {
         self.songs.drop_pending_replacement();
         let Some(playback) = self.songs.playback.as_mut() else {
             return;

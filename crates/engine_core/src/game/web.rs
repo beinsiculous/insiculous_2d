@@ -55,7 +55,11 @@ impl<G: Game> GameRunner<G> {
             return;
         }
         match self.audio_manager.enable_output() {
-            Ok(()) => log::info!("Web audio enabled after user gesture"),
+            Ok(()) => {
+                // A device lost later gets every attempt again.
+                self.audio_gesture_attempts = 0;
+                log::info!("Web audio enabled after user gesture");
+            }
             Err(e) => {
                 self.audio_gesture_attempts += 1;
                 // Log the first failure and the give-up, not the retries.
