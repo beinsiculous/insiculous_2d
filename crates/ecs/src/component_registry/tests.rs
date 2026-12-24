@@ -169,6 +169,7 @@ fn test_global_registry_has_builtin_components() {
         ("EntityTag", true),
         // System-computed, never saved.
         ("GlobalTransform2D", false),
+        ("PrefabOrigin", false),
     ];
 
     with_global_registry(|registry| {

@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::scene_data::ComponentData;
+use crate::scene_loader::SceneLoader;
 
 /// A prefab override.
 ///
@@ -16,9 +17,8 @@ use crate::scene_data::ComponentData;
 /// from comparing against defaults: an explicit `scale: (1.0, 1.0)` is
 /// honoured over a prefab's `(0.8, 0.4)`.
 ///
-/// Serializing writes the component alone, so a round trip turns a field
-/// override into a whole one; the scene serializer flattens prefabs and
-/// writes no overrides.
+/// Serializing writes those fields and no others, so an override reads back as
+/// the one that was written.
 #[derive(Debug, Clone)]
 pub struct OverrideData {
     /// The component, every field it omits filled with its serde default.
@@ -50,7 +50,14 @@ impl From<ComponentData> for OverrideData {
 
 impl Serialize for OverrideData {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.component.serialize(serializer)
+        let written = match &self.fields {
+            // A `Dynamic` names its fields inside `data`, not beside it.
+            Some(fields) if !matches!(self.component, ComponentData::Dynamic { .. }) => {
+                named_fields_text(&self.component, fields).map_err(serde::ser::Error::custom)?
+            }
+            _ => return self.component.serialize(serializer),
+        };
+        written.serialize(serializer)
     }
 }
 
@@ -71,6 +78,48 @@ impl<'de> Deserialize<'de> for OverrideData {
 
 fn replaces_whole(component: &ComponentData) -> bool {
     matches!(component, ComponentData::Behavior(_) | ComponentData::Scripts(_))
+}
+
+/// The struct variant `component` as RON text that spells out only `fields`, on one line.
+fn named_fields_text(
+    component: &ComponentData,
+    fields: &BTreeSet<String>,
+) -> ron::Result<Box<ron::value::RawValue>> {
+    let one_line = ron::ser::PrettyConfig::new().depth_limit(0);
+    let whole = ron::ser::to_string_pretty(component, one_line)?;
+    let WrittenFields(written) = ron::from_str(&whole)?;
+    let named: Vec<String> = written
+        .iter()
+        .filter(|(name, _)| fields.contains(name))
+        .map(|(name, value)| format!("{name}: {}", value.get_ron().trim()))
+        .collect();
+    let variant = SceneLoader::component_type_name(component);
+    Ok(ron::value::RawValue::from_boxed_ron(format!("{variant}({})", named.join(", ")).into())?)
+}
+
+/// A struct's fields in the order written, each value still its own text.
+struct WrittenFields(Vec<(String, Box<ron::value::RawValue>)>);
+
+impl<'de> Deserialize<'de> for WrittenFields {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct FieldsVisitor;
+        impl<'de> serde::de::Visitor<'de> for FieldsVisitor {
+            type Value = WrittenFields;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a component with named fields")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<WrittenFields, A::Error> {
+                let mut fields = Vec::new();
+                while let Some(field) = map.next_entry()? {
+                    fields.push(field);
+                }
+                Ok(WrittenFields(fields))
+            }
+        }
+        deserializer.deserialize_any(FieldsVisitor)
+    }
 }
 
 /// The field names a struct variant's text spells out. ron visits a named

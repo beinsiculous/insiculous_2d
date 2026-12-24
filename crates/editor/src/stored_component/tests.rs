@@ -15,7 +15,7 @@ use ui::UIContext;
 
 /// The registry's hidden entries: captured for snapshots but never
 /// surfaced as inspector blocks or API component values.
-const HIDDEN_ENTRIES: usize = 2; // GlobalTransform2D, BehaviorState
+const HIDDEN_ENTRIES: usize = 3; // GlobalTransform2D, BehaviorState, PrefabOrigin
 
 /// An entity carrying one of every registry type.
 fn entity_with_every_registry_type(world: &mut World) -> EntityId {
@@ -32,6 +32,7 @@ fn entity_with_every_registry_type(world: &mut World) -> EntityId {
     world.add_component(&entity, Collider::default()).ok();
     world.add_component(&entity, Behavior::default()).ok();
     world.add_component(&entity, BehaviorState::default()).ok();
+    world.add_component(&entity, ecs::PrefabOrigin::default()).ok();
     world.add_component(&entity, EntityTag::default()).ok();
     world.add_component(&entity, UiLabel::default()).ok();
     world.add_component(&entity, UiPanel::default()).ok();
@@ -75,6 +76,7 @@ fn test_registry_and_world_type_enumeration_agree_over_every_registry_line() {
     assert!(names.contains(&"Name"), "editable Name is captured as a value");
     assert!(!names.contains(&"GlobalTransform2D"), "hidden entries are not emitted");
     assert!(!names.contains(&"BehaviorState"), "hidden entries are not emitted");
+    assert!(!names.contains(&"PrefabOrigin"), "hidden entries are not emitted");
     let (_, transform) = values.iter().find(|(name, _)| name == "Transform2D").expect("Transform2D");
     assert_eq!(transform["position"][0], 1.0, "serde fields come through");
 

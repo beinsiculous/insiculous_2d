@@ -7,10 +7,10 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use ecs::sprite_components::Name;
-use ecs::{EntityId, World, WorldHierarchyExt};
+use ecs::{EntityId, PrefabOrigin, World, WorldHierarchyExt};
 
 use crate::texture_ref::TextureResolver;
-use crate::scene_data::{EntityData, PhysicsSettings, PrefabData, SceneData, SceneLoadError};
+use crate::scene_data::{EntityData, PhysicsSettings, PrefabData, SceneData, SceneLoadError, ScenePrefabs};
 use crate::scene_override::OverrideData;
 use crate::scene_loader_merge::{entity_label, naming_entity};
 
@@ -178,6 +178,7 @@ impl SceneLoader {
         load_warnings.extend(crate::script_data::resolve_pending_script_targets(world, &named_entities));
 
         let entity_count = entities.len();
+        world.insert_resource(ScenePrefabs(data.prefabs.clone()));
 
         Ok(SceneInstance {
             name: data.name.clone(),
@@ -227,6 +228,10 @@ impl SceneLoader {
             // round-trip (the serializer reads Name into EntityData.name)
             // and shows up in the editor hierarchy.
             Self::add_component_logged(world, entity_id, Name::new(name.clone()));
+        }
+
+        if let Some(prefab) = &entity_data.prefab {
+            Self::add_component_logged(world, entity_id, PrefabOrigin { prefab: prefab.clone() });
         }
 
         // Set up parent relationship if specified
