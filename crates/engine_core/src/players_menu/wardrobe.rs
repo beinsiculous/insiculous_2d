@@ -21,7 +21,8 @@ pub struct Wardrobe<Art> {
 pub struct WardrobeUpdate {
     /// Skip game input and simulation, including on the frame the menu closes.
     pub consumed: bool,
-    /// Refresh live and detached sprites after Apply or a local/remote handoff.
+    /// Refresh live and detached sprites after Apply, a local/remote
+    /// handoff or the start of a new editor play session.
     pub refresh: bool,
 }
 
@@ -97,7 +98,7 @@ impl<Art> Wardrobe<Art> {
         let outcome = self.menu.update(ctx);
         WardrobeUpdate {
             consumed: outcome != Outcome::Inactive,
-            refresh: changed || outcome == Outcome::Applied,
+            refresh: changed || outcome == Outcome::Applied || ctx.play_started(),
         }
     }
 
@@ -275,6 +276,23 @@ mod tests {
         assert!(run.game().refresh);
         assert!(!run.game().consumed);
         run
+    }
+
+    #[test]
+    fn a_new_play_session_refreshes_committed_art_once_even_with_the_same_seats() {
+        let mut run = start();
+        run.step(0.016, &[]);
+        assert!(!run.game().refresh);
+        run.context(|host, ctx| {
+            ctx.mark_play_started();
+            let input = ctx.input.without_mouse_buttons();
+            ctx.with_input(&input, |inner| host.update(inner));
+            assert!(host.refresh);
+            assert!(!host.consumed);
+            assert!(*host.wardrobe.equipped(1));
+        });
+        run.step(0.016, &[]);
+        assert!(!run.game().refresh);
     }
 
     fn preview_cap(run: &mut GameHarness<Host>) {

@@ -19,6 +19,7 @@ macro_rules! build_context {
             window_size: $window_size,
             render_camera: $runner.render_manager.camera(),
             host_camera: None,
+            play_started: false,
             display_scale: $runner.window_manager.display_scale(),
             ui_scale_for_engine_tail: None,
             chaos_mode: $runner.config.chaos_mode,

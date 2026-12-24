@@ -199,6 +199,9 @@ impl<G: Game> EditorGame<G> {
             ctx.ui.set_default_font(game_font);
         }
         ctx.ui.set_pixels_per_point(1.0);
+        if self.play_frames == 0 {
+            ctx.mark_play_started();
+        }
         let was_inner_modal = self.inner_modal_active;
         let focus_before_inner = ctx.ui.focused_widget();
         let traversal_before_inner = ctx.ui.current_traversal_count();

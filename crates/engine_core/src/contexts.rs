@@ -87,6 +87,7 @@ pub struct GameContext<'a> {
     pub window_size: Vec2,
     pub(crate) render_camera: &'a Camera,
     pub(crate) host_camera: Option<Camera>,
+    pub(crate) play_started: bool,
     /// Display pixels per logical point; native window scale or the browser's device ratio.
     pub display_scale: f32,
     /// Scale requested for engine-authored UI after this update. None preserves the caller's
@@ -213,6 +214,19 @@ pub(crate) struct FrameOutcome {
 }
 
 impl GameContext<'_> {
+    /// Signal the first inner update after a host starts a fresh play
+    /// session. Resuming a paused session keeps the existing world.
+    pub fn mark_play_started(&mut self) {
+        self.play_started = true;
+    }
+
+    /// Whether the host started a new play session this update. Use this
+    /// to reapply session state to restored actors after the host has
+    /// captured its clean snapshot. Standalone games initialize in `init`.
+    pub fn play_started(&self) -> bool {
+        self.play_started
+    }
+
     /// Whether this context came from a platform auto-repeat key press.
     /// A callback that forwards this context also forwards the flag.
     pub fn is_key_repeat(&self) -> bool {
@@ -344,6 +358,7 @@ impl GameContext<'_> {
             window_size: self.window_size,
             render_camera: self.render_camera,
             host_camera: self.host_camera.take(),
+            play_started: self.play_started,
             display_scale: self.display_scale,
             ui_scale_for_engine_tail: self.ui_scale_for_engine_tail,
             chaos_mode: self.chaos_mode,
@@ -362,6 +377,7 @@ impl GameContext<'_> {
         self.chaos_mode = scoped.chaos_mode;
         self.time_scale = scoped.time_scale;
         self.host_camera = scoped.host_camera;
+        self.play_started = scoped.play_started;
         self.requests = scoped.requests;
         result
     }
