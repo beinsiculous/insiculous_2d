@@ -181,6 +181,12 @@ impl Players {
         self.profiles().iter().find(|profile| profile.id == id)
     }
 
+    pub(crate) fn chosen_look(&self, seat: Seat) -> Option<&Outfit> {
+        self.selected(seat)
+            .map(Profile::outfit)
+            .or(self.guest_looks[seat as usize].as_ref())
+    }
+
     /// Reject a missing or incompatible pair without rewriting the player's preference.
     pub fn resolved<'a>(
         &'a self,
@@ -188,9 +194,7 @@ impl Players {
         default: &'a Outfit,
         available: impl FnOnce(&Outfit) -> bool,
     ) -> &'a Outfit {
-        self.selected(seat)
-            .map(Profile::outfit)
-            .or(self.guest_looks[seat as usize].as_ref())
+        self.chosen_look(seat)
             .filter(|look| available(look))
             .unwrap_or(default)
     }
@@ -237,12 +241,25 @@ impl Players {
 
     /// Selecting the other person's profile trades places, including a dressed guest.
     pub fn select(&mut self, seat: Seat, id: Option<ProfileId>) -> Result<(), EditError> {
+        self.select_with_guest_base(seat, id, None)
+    }
+
+    pub(crate) fn select_with_guest_base(
+        &mut self,
+        seat: Seat,
+        id: Option<ProfileId>,
+        starting_look: Option<&Outfit>,
+    ) -> Result<(), EditError> {
         let index = seat as usize;
         if let Some(selected) = id {
             if !self.profiles().iter().any(|profile| profile.id == selected) {
                 return Err(EditError::Missing);
             }
             if self.document.seats[1 - index] == id {
+                // Preserve the guest's appearance when the destination seat has a different default.
+                if self.chosen_look(seat).is_none() {
+                    self.guest_looks[index] = starting_look.cloned();
+                }
                 self.document.seats.swap(0, 1);
                 self.guest_looks.swap(0, 1);
                 return Ok(());

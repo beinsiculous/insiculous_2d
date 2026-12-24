@@ -364,7 +364,11 @@ impl PlayersMenu {
                     .chain(draft.profiles().iter().map(|profile| Some(profile.id())))
                     .collect();
                 let current = options.iter().position(|id| *id == selected).unwrap_or(0);
-                draft.select(self.seat, options[cycle(current, step, options.len())])
+                draft.select_with_guest_base(
+                    self.seat,
+                    options[cycle(current, step, options.len())],
+                    self.catalog.starting_look(self.seat),
+                )
             }
             Row::New | Row::Rename => {
                 if row == Row::New && draft.profiles().len() >= crate::players::PROFILE_LIMIT {

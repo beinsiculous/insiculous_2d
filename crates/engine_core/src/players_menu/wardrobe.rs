@@ -71,6 +71,17 @@ impl<Art> Wardrobe<Art> {
         })
     }
 
+    /// Choose a bare starting look for a local guest. Preview and gameplay
+    /// share this look, which follows the guest through a profile trade.
+    /// Explicit choices and named players take priority.
+    /// Missing art, CPU and remote actors use the ordinary catalog default.
+    /// Configure before the first update. This never changes a save.
+    #[must_use]
+    pub fn with_guest_base(mut self, seat: Seat, base: Choice) -> Self {
+        self.menu.catalog.set_guest_base(seat, base);
+        self
+    }
+
     /// Call on local confirmation at title or in response to a pause request.
     /// On success, stop dispatch for this frame. The host keeps its pause
     /// timing in force on opening, while editing and on return to pause.
@@ -160,6 +171,116 @@ mod tests {
         Base {
             choice,
             gear: vec![CAP],
+        }
+    }
+
+    #[test]
+    fn a_guest_base_only_changes_the_unconfigured_local_seat() {
+        let load = |roster: Roster, pear_available| {
+            let mut wardrobe =
+                Wardrobe::load(roster, [with_cap(EGG), with_cap(PEAR)], &[IDLE], |look| {
+                    (pear_available || look.base == EGG.id).then(|| look.clone())
+                })
+                .unwrap()
+                .with_guest_base(Seat::Two, PEAR);
+            wardrobe.local = [true, true];
+            wardrobe
+        };
+        let egg = Outfit::new(EGG.id, None);
+        let pear = Outfit::new(PEAR.id, None);
+        let mut wardrobe = load(Roster::default(), true);
+        assert_eq!(wardrobe.equipped(0), &egg);
+        assert_eq!(wardrobe.equipped(1), &pear);
+        assert_eq!(wardrobe.menu.look(Some(Seat::Two)), &pear);
+        assert!(wardrobe.menu.players().profiles().is_empty());
+        wardrobe.local[1] = false;
+        assert_eq!(wardrobe.equipped(1), &egg);
+        assert_eq!(load(Roster::default(), false).equipped(1), &egg);
+
+        let mut roster = Roster::default();
+        let mut draft = roster.players().clone();
+        draft.equip(Seat::Two, egg.clone()).unwrap();
+        roster.apply(&draft).unwrap();
+        assert_eq!(load(roster, true).equipped(1), &egg);
+
+        let mut roster = Roster::default();
+        let mut draft = roster.players().clone();
+        let cap = Outfit::new(EGG.id, Some(CAP.id));
+        let name = draft.create("Rye", cap.clone()).unwrap();
+        draft.select(Seat::Two, Some(name)).unwrap();
+        roster.apply(&draft).unwrap();
+        let mut wardrobe = load(roster, true);
+        assert_eq!(wardrobe.equipped(1), &cap);
+        let mut draft = wardrobe.menu.players().clone();
+        draft.select(Seat::Two, None).unwrap();
+        wardrobe.menu.roster.apply(&draft).unwrap();
+        assert_eq!(wardrobe.equipped(1), &pear);
+    }
+
+    #[test]
+    fn an_explicit_unavailable_guest_outfit_uses_the_ordinary_base_until_art_returns() {
+        let mut roster = Roster::default();
+        let mut draft = roster.players().clone();
+        let capped = Outfit::new(PEAR.id, Some(CAP.id));
+        draft.equip(Seat::Two, capped.clone()).unwrap();
+        roster.apply(&draft).unwrap();
+        let load = |roster, available| {
+            Wardrobe::load(roster, [with_cap(EGG), with_cap(PEAR)], &[IDLE], |look| {
+                (available || look != &capped).then(|| look.clone())
+            })
+            .unwrap()
+            .with_guest_base(Seat::Two, PEAR)
+        };
+        let wardrobe = load(roster, false);
+        assert_eq!(
+            wardrobe.menu.look(Some(Seat::Two)),
+            &Outfit::new(EGG.id, None)
+        );
+        let restored = load(wardrobe.menu.roster, true);
+        assert_eq!(restored.menu.look(Some(Seat::Two)), &capped);
+    }
+
+    #[test]
+    fn a_trade_carries_the_untouched_guest_look_only_on_apply() {
+        for (guest, named) in [(Seat::One, Seat::Two), (Seat::Two, Seat::One)] {
+            let mut run = start();
+            let mut roster = Roster::default();
+            let mut draft = roster.players().clone();
+            let rye = draft
+                .create("Rye", Outfit::new(EGG.id, Some(CAP.id)))
+                .unwrap();
+            draft.select(named, Some(rye)).unwrap();
+            roster.apply(&draft).unwrap();
+            run.game_mut().wardrobe =
+                Wardrobe::load(roster, [with_cap(EGG), with_cap(PEAR)], &[IDLE], |look| {
+                    Some(look.base == PEAR.id)
+                })
+                .unwrap()
+                .with_guest_base(Seat::Two, PEAR);
+            run.step(0.016, &[]);
+            let expected = Outfit::new(if guest == Seat::Two { PEAR.id } else { EGG.id }, None);
+            run.context(|game, ctx| {
+                let menu = &mut game.wardrobe.menu;
+                for action in [Row::Cancel, Row::Apply] {
+                    assert!(menu.open(ctx, Entry::Title));
+                    if menu.seat != guest {
+                        menu.activate(ctx, Row::Seat, 1);
+                    }
+                    menu.activate(ctx, Row::Profile, 1);
+                    assert_eq!(
+                        menu.catalog.look(menu.draft.as_ref().unwrap(), named),
+                        &expected
+                    );
+                    assert_eq!(menu.look(Some(guest)), &expected);
+                    menu.activate(ctx, action, 1);
+                    if action == Row::Cancel {
+                        assert!(menu.players().chosen_look(guest).is_none());
+                        assert_eq!(menu.players().selected(named).unwrap().id(), rye);
+                    }
+                }
+                assert_eq!(menu.players().selected(guest).unwrap().id(), rye);
+                assert_eq!(menu.look(Some(named)), &expected);
+            });
         }
     }
 

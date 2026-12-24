@@ -42,6 +42,7 @@ pub struct Catalog {
     pub(super) bases: Vec<Base>,
     pub(super) poses: Vec<Choice>,
     pub(super) default: Outfit,
+    guest_defaults: [Option<Outfit>; 2],
     pub(super) missing: bool,
 }
 
@@ -67,6 +68,7 @@ impl Catalog {
             bases,
             poses,
             default,
+            guest_defaults: [None, None],
             missing: false,
         })
     }
@@ -77,7 +79,26 @@ impl Catalog {
         self
     }
 
+    pub(super) fn set_guest_base(&mut self, seat: Seat, base: Choice) {
+        self.guest_defaults[seat as usize] = self
+            .bases
+            .iter()
+            .find(|available| available.choice.id == base.id)
+            .map(|available| Outfit::new(available.choice.id, None));
+    }
+
+    pub(super) fn starting_look(&self, seat: Seat) -> Option<&Outfit> {
+        self.guest_defaults.iter().any(Option::is_some).then(|| {
+            self.guest_defaults[seat as usize]
+                .as_ref()
+                .unwrap_or(&self.default)
+        })
+    }
+
     pub(super) fn look<'a>(&'a self, players: &'a Players, seat: Seat) -> &'a Outfit {
+        if players.chosen_look(seat).is_none() {
+            return self.starting_look(seat).unwrap_or(&self.default);
+        }
         players.resolved(seat, &self.default, |look| {
             self.bases.iter().any(|base| {
                 base.choice.id == look.base
