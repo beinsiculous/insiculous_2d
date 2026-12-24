@@ -127,20 +127,22 @@ impl<G: Game> GameRunner<G> {
         }
 
         // Sort within each game batch, then order the batch refs by min depth
-        // then texture handle for determinism. Refs only — game batches are
-        // never cloned. A persistent batcher can hold now-empty batches for
-        // textures with no sprites this frame; skip them.
+        // then texture handle, which decides between sprites at one depth. The
+        // runs built from them draw back to front across textures, so a
+        // translucent sprite shows what is behind it. A persistent batcher can
+        // hold now-empty batches for textures with no sprites this frame; skip them.
         self.game_batcher.sort_all_batches();
-        let mut batch_refs: Vec<&SpriteBatch> =
+        let mut game_batches: Vec<&SpriteBatch> =
             self.game_batcher.batches().values().filter(|batch| !batch.instances.is_empty()).collect();
-        Self::sort_batch_refs(&mut batch_refs);
+        Self::sort_batch_refs(&mut game_batches);
+        let batch_refs: Vec<&SpriteBatch> = self.game_runs.build(&game_batches).iter().collect();
         // UI batches stay separate: they draw in their own post-tonemap
         // pass so authored UI colors display exactly. The UI draws strictly
         // back to front: every glyph is its own texture, and one the HUD and a
         // panel's text share would otherwise draw at the HUD's depth, before
         // the panel — punching the panel's fill with its transparent texels.
-        // The UI's instances are copied into runs the builder keeps from frame
-        // to frame (`UiRunBuilder`), so a steady frame allocates nothing there.
+        // Each pass's instances are copied into runs its builder keeps from frame
+        // to frame (`RunBuilder`), so a steady frame allocates nothing there.
         let ui_batches: Vec<&SpriteBatch> =
             self.ui_batcher.batches().values().filter(|batch| !batch.instances.is_empty()).collect();
         let ui_batch_refs: Vec<&SpriteBatch> = self.ui_runs.build(&ui_batches).iter().collect();

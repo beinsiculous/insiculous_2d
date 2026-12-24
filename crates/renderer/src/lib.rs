@@ -56,3 +56,25 @@ pub async fn init_with_config(window: Arc<Window>, config: RendererConfig) -> Re
     log::info!("Initializing renderer (vsync: {})", config.vsync);
     Renderer::with_config(window, config).await
 }
+#[cfg(test)]
+mod shader_tests {
+    use wgpu::naga;
+
+    /// Every shader parses and validates, which otherwise only a device would say.
+    #[test]
+    fn test_every_shader_is_valid_wgsl() {
+        for (name, source) in [
+            ("bloom_blur", include_str!("shaders/bloom_blur.wgsl")),
+            ("bloom_composite", include_str!("shaders/bloom_composite.wgsl")),
+            ("bloom_extract", include_str!("shaders/bloom_extract.wgsl")),
+            ("line", include_str!("shaders/line.wgsl")),
+            ("sprite_instanced", include_str!("shaders/sprite_instanced.wgsl")),
+        ] {
+            let module = naga::front::wgsl::parse_str(source)
+                .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(source)));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+                .validate(&module)
+                .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        }
+    }
+}

@@ -15,27 +15,27 @@ struct BlurParams {
 @group(0) @binding(0)
 var<uniform> params: BlurParams;
 @group(0) @binding(1)
-var src_tex: texture_2d<f32>;
+var source_texture: texture_2d<f32>;
 @group(0) @binding(2)
-var src_sampler: sampler;
+var source_sampler: sampler;
 
-struct VsOut {
+struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) uv: vec2<f32>,
 }
 
 @vertex
-fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
-    var out: VsOut;
-    let x = f32((idx << 1u) & 2u);
-    let y = f32(idx & 2u);
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
+    var out: VertexOutput;
+    let x = f32((vertex_index << 1u) & 2u);
+    let y = f32(vertex_index & 2u);
     out.clip_position = vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
     out.uv = vec2<f32>(x, y);
     return out;
 }
 
 @fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Pre-computed offsets and weights for a 9-tap Gaussian collapsed to
     // 5 linear samples (sigma ~= 2.0).
     let offset1 = 1.3846153846;
@@ -46,11 +46,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     let step = params.direction * params.texel_size;
 
-    var rgb = textureSample(src_tex, src_sampler, in.uv).rgb * weight0;
-    rgb = rgb + textureSample(src_tex, src_sampler, in.uv + step * offset1).rgb * weight1;
-    rgb = rgb + textureSample(src_tex, src_sampler, in.uv - step * offset1).rgb * weight1;
-    rgb = rgb + textureSample(src_tex, src_sampler, in.uv + step * offset2).rgb * weight2;
-    rgb = rgb + textureSample(src_tex, src_sampler, in.uv - step * offset2).rgb * weight2;
+    var rgb = textureSample(source_texture, source_sampler, in.uv).rgb * weight0;
+    rgb = rgb + textureSample(source_texture, source_sampler, in.uv + step * offset1).rgb * weight1;
+    rgb = rgb + textureSample(source_texture, source_sampler, in.uv - step * offset1).rgb * weight1;
+    rgb = rgb + textureSample(source_texture, source_sampler, in.uv + step * offset2).rgb * weight2;
+    rgb = rgb + textureSample(source_texture, source_sampler, in.uv - step * offset2).rgb * weight2;
 
     return vec4<f32>(rgb, 1.0);
 }

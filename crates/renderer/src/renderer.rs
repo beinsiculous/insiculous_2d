@@ -13,6 +13,7 @@ use winit::window::Window;
 
 use crate::bloom::{BloomConfig, BloomPipeline};
 use crate::error::RendererError;
+use crate::camera_binding::CameraBinding;
 use crate::line_pipeline::{LinePipeline, LineVertex};
 use crate::render_targets::RenderTargets;
 use crate::scissor::PassScissor;
@@ -62,6 +63,8 @@ pub struct Renderer {
     bloom_config: BloomConfig,
     /// Pipeline + buffers for line-list geometry (e.g. the spring-mass grid).
     line_pipeline: LinePipeline,
+    /// The one camera uniform, bound by every pipeline and uploaded once a frame.
+    camera_binding: CameraBinding,
     /// Number of over-sprites line vertices uploaded by the most recent
     /// `set_lines` call. Reset to 0 when no lines are drawn this frame.
     line_vertex_count: u32,
@@ -244,7 +247,8 @@ impl Renderer {
         let render_targets = RenderTargets::new(&device, size.width, size.height);
         let bloom_pipeline = BloomPipeline::new(&device, format);
         let bloom_config = BloomConfig::default();
-        let line_pipeline = LinePipeline::new(&device, LinePipeline::DEFAULT_CAPACITY);
+        let camera_binding = CameraBinding::new(&device);
+        let line_pipeline = LinePipeline::new(&device, &camera_binding, LinePipeline::DEFAULT_CAPACITY);
 
         Ok(Self {
             window,
@@ -267,6 +271,7 @@ impl Renderer {
             bloom_pipeline,
             bloom_config,
             line_pipeline,
+            camera_binding,
             line_vertex_count: 0,
             behind_line_vertex_count: 0,
             viewport_scissor: None,
@@ -305,6 +310,11 @@ impl Renderer {
         self.behind_line_vertex_count = behind.len() as u32;
         self.line_pipeline.upload_vertices(&self.queue, over);
         self.line_pipeline.upload_behind_vertices(&self.queue, behind);
+    }
+
+    /// The camera uniform a sprite pipeline is built to bind.
+    pub fn camera_binding(&self) -> &CameraBinding {
+        &self.camera_binding
     }
 
     /// Set the clear color
@@ -400,9 +410,7 @@ impl Renderer {
                 label: Some("Render Encoder"),
             });
 
-        sprite_pipeline.update_camera(&self.queue, camera);
-        ui_pipeline.update_camera(&self.queue, camera);
-        self.line_pipeline.update_camera(&self.queue, camera);
+        self.camera_binding.update(&self.queue, camera);
 
         // Viewport scissor bounds every game-world pass; the UI pass is
         // exempt (its chrome must fill the window) but honors per-batch

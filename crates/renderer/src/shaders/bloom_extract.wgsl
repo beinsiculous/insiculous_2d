@@ -10,47 +10,47 @@ struct BloomParams {
     // Unused composite-side knobs; padded so the struct matches the layout
     // used by every pass.
     intensity: f32,
-    _pad: f32,
+    _padding: f32,
 }
 
 @group(0) @binding(0)
 var<uniform> params: BloomParams;
 @group(0) @binding(1)
-var src_tex: texture_2d<f32>;
+var source_texture: texture_2d<f32>;
 @group(0) @binding(2)
-var src_sampler: sampler;
+var source_sampler: sampler;
 
-struct VsOut {
+struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) uv: vec2<f32>,
 }
 
 // Full-screen triangle covering NDC — no vertex buffer needed.
 @vertex
-fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
-    var out: VsOut;
-    let x = f32((idx << 1u) & 2u);
-    let y = f32(idx & 2u);
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
+    var out: VertexOutput;
+    let x = f32((vertex_index << 1u) & 2u);
+    let y = f32(vertex_index & 2u);
     out.clip_position = vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
     out.uv = vec2<f32>(x, y);
     return out;
 }
 
-fn luminance(c: vec3<f32>) -> f32 {
-    return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+fn luminance(color: vec3<f32>) -> f32 {
+    return dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
 @fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let color = textureSample(src_tex, src_sampler, in.uv).rgb;
-    let l = luminance(color);
+fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    let color = textureSample(source_texture, source_sampler, in.uv).rgb;
+    let brightness = luminance(color);
 
     // Soft knee from "Next Generation Post Processing in Call of Duty: Advanced Warfare".
     // Smooths the threshold so we don't get a hard edge.
     let knee = max(params.knee, 0.0001);
-    let soft = clamp(l - params.threshold + knee, 0.0, 2.0 * knee);
+    let soft = clamp(brightness - params.threshold + knee, 0.0, 2.0 * knee);
     let soft_curve = soft * soft / (4.0 * knee);
-    let contribution = max(l - params.threshold, soft_curve) / max(l, 0.0001);
+    let contribution = max(brightness - params.threshold, soft_curve) / max(brightness, 0.0001);
 
     return vec4<f32>(color * contribution, 1.0);
 }

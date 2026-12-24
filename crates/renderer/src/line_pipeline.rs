@@ -9,7 +9,7 @@ use wgpu::{CommandEncoder, Device, Queue, RenderPipeline};
 use crate::camera_binding::CameraBinding;
 use crate::render_targets::{HDR_FORMAT, RenderTargets};
 use crate::scissor::PassScissor;
-use crate::sprite_data::{Camera, DynamicBuffer};
+use crate::sprite_data::DynamicBuffer;
 
 /// One vertex of a line segment.
 ///
@@ -81,9 +81,7 @@ impl LinePipeline {
     /// horizontal + vertical springs is only ~9k vertices.
     pub const DEFAULT_CAPACITY: usize = 16_384;
 
-    pub fn new(device: &Device, capacity: usize) -> Self {
-        let camera = CameraBinding::new(device, "Line");
-
+    pub fn new(device: &Device, camera: &CameraBinding, capacity: usize) -> Self {
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Line Pipeline Layout"),
             bind_group_layouts: &[Some(camera.layout())],
@@ -121,14 +119,9 @@ impl LinePipeline {
             pipeline,
             vertex_buffer,
             behind_vertex_buffer,
-            camera,
+            camera: camera.clone(),
             device: device.clone(),
         }
-    }
-
-    /// Push the camera uniform to the GPU. Call once per frame.
-    pub fn update_camera(&self, queue: &Queue, camera: &Camera) {
-        self.camera.update(queue, camera);
     }
 
     /// Upload a fresh vertex set for the over-sprites pass. Pairs of

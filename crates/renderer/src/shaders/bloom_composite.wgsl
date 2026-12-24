@@ -17,22 +17,22 @@ struct CompositeParams {
 @group(0) @binding(0)
 var<uniform> params: CompositeParams;
 @group(0) @binding(1)
-var hdr_tex: texture_2d<f32>;
+var hdr_texture: texture_2d<f32>;
 @group(0) @binding(2)
-var bloom_tex: texture_2d<f32>;
+var bloom_texture: texture_2d<f32>;
 @group(0) @binding(3)
 var linear_sampler: sampler;
 
-struct VsOut {
+struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) uv: vec2<f32>,
 }
 
 @vertex
-fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
-    var out: VsOut;
-    let x = f32((idx << 1u) & 2u);
-    let y = f32(idx & 2u);
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
+    var out: VertexOutput;
+    let x = f32((vertex_index << 1u) & 2u);
+    let y = f32(vertex_index & 2u);
     out.clip_position = vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
     out.uv = vec2<f32>(x, y);
     return out;
@@ -40,14 +40,14 @@ fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
 
 // Reinhard tonemap — simple and stable. Doesn't crush highlights as hard
 // as ACES, which is what we want for a neon Geometry-Wars look.
-fn tonemap(c: vec3<f32>) -> vec3<f32> {
-    return c / (vec3<f32>(1.0) + c);
+fn tonemap(color: vec3<f32>) -> vec3<f32> {
+    return color / (vec3<f32>(1.0) + color);
 }
 
 @fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let scene = textureSample(hdr_tex, linear_sampler, in.uv).rgb;
-    let bloom = textureSample(bloom_tex, linear_sampler, in.uv).rgb;
+fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    let scene = textureSample(hdr_texture, linear_sampler, in.uv).rgb;
+    let bloom = textureSample(bloom_texture, linear_sampler, in.uv).rgb;
     let combined = scene + bloom * params.intensity;
     let mapped = tonemap(combined);
     let encoded = pow(mapped, vec3<f32>(params.inv_gamma));

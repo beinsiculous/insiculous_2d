@@ -26,7 +26,7 @@ pub enum TextureError {
 }
 
 /// Handle to a loaded texture
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[derive(Default)]
 pub struct TextureHandle {
     pub id: u32,
