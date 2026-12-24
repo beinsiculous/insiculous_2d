@@ -309,7 +309,9 @@ fi
 
 rm -rf "$DIST_BASE"
 mkdir -p "$OUT_DIR"
-wasm-bindgen --target web --no-typescript --out-name game --out-dir "$OUT_DIR" "$WASM_FILE"
+# Without the names of its functions, which are a third of the file with the compiler's current way
+# of writing them. A panic still says its file and line; only a stack trace is left without names.
+wasm-bindgen --target web --no-typescript --remove-name-section --out-name game --out-dir "$OUT_DIR" "$WASM_FILE"
 if grep -q '__wbg_eval_' "$OUT_DIR/game.js"; then
     echo "ERROR: the WASM bundle imports JavaScript eval, which a strict Content Security Policy blocks." >&2
     exit 1

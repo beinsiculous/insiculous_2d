@@ -29,7 +29,7 @@ playground/<version>/
 
 Invocation of record, run from the engine root:
 ```sh
-scripts/build_wasm.sh crates/playground playground --kind playground --version v9 \
+scripts/build_wasm.sh crates/playground playground --kind playground --version v10 \
     --project examples=Examples=examples \
     --project pong=Pong=crates/playground/assets/projects/pong \
     --project tong=Tong=crates/playground/assets/projects/tong \
