@@ -120,7 +120,7 @@ function create() {
     heading.id = 'arcade-player-heading';
     buttons = document.createElement('div');
     status = document.createElement('div');
-    status.setAttribute('role', 'status');
+    status.setAttribute('aria-atomic', 'true');
     status.id = 'player-menu-notice';
     nameField = document.createElement('input');
     nameField.autocomplete = 'off';
@@ -166,7 +166,8 @@ function create() {
 }
 
 export function present_players(json) {
-    if (!dialog) create();
+    const opening = !dialog;
+    if (opening) create();
     const view = JSON.parse(json);
     syncing = true;
     if (heading.textContent !== view.heading || buttons.children.length !== view.labels.length) {
@@ -178,7 +179,16 @@ export function present_players(json) {
     }
     nameField.hidden = view.name === null;
     if (!commands.some(command => command.Replace !== undefined) && nameField.value !== (view.name ?? '')) nameField.value = view.name ?? '';
-    if (status.textContent !== view.message) status.textContent = view.message;
+    // Focus announces the initial instructions, saving screen and Continue.
+    // Validation can change without a focus event, so announce it live.
+    const notice = view.labels.length === 1;
+    if (opening || status.textContent !== view.message) {
+        const describe = !notice && (opening || view.labels.length === 0);
+        if (describe) dialog.setAttribute('aria-describedby', status.id);
+        else dialog.removeAttribute('aria-describedby');
+        status.setAttribute('aria-live', describe || notice ? 'off' : 'polite');
+        status.textContent = view.message;
+    }
     view.labels.forEach((label, index) => {
         let button = buttons.children[index];
         if (!button) {
@@ -188,7 +198,7 @@ export function present_players(json) {
             button.addEventListener('focus', () => button.isConnected && enqueue({ Focus: index }));
             buttons.append(button);
         }
-        if (view.labels.length === 1 && view.message) button.setAttribute('aria-describedby', status.id);
+        if (notice && view.message) button.setAttribute('aria-describedby', status.id);
         else button.removeAttribute('aria-describedby');
         button.hidden = index === 0 && view.name !== null;
         if (button.textContent !== label) button.textContent = label;

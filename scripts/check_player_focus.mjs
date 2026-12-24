@@ -18,13 +18,13 @@ try {
     await page.evaluate(async code => {
         window.controls = await import("data:text/javascript," + encodeURIComponent(code));
     }, source);
-    const show = (focus, name = null) => page.evaluate(({ focus, name }) => {
+    const show = (focus, name = null, message = "", labels) => page.evaluate(({ focus, name, message, labels }) => {
         window.controls.present_players(JSON.stringify({
             heading: name === null ? "Delete player?" : "Name",
-            labels: name === null ? ["Cancel", "Confirm"] : ["Name", "Use name"],
-            name, focus, message: "",
+            labels: labels ?? (name === null ? ["Cancel", "Confirm"] : ["Name", "Use name"]),
+            name, focus, message,
         }));
-    }, { focus, name });
+    }, { focus, name, message, labels });
     const active = () => page.evaluate(() => document.activeElement.value || document.activeElement.textContent);
     const read = () => page.evaluate(() => window.controls.next_player_command());
     const canvas = page.locator("canvas");
@@ -55,11 +55,40 @@ try {
     await canvas.click();
     assert.deepEqual(JSON.parse(await read()), { Replace: "Clover" });
     assert.equal(await read(), undefined);
+    const dialog = page.getByRole("dialog");
+    const notice = dialog.locator("#player-menu-notice");
+    const description = async (control) => {
+        const id = await control.getAttribute("aria-describedby");
+        return id ? page.locator("#" + id).innerText() : null;
+    };
+    await show(0, "Clover", "Choose a name");
+    await show(0, "Clover", "Use 1–16 letters");
+    assert.equal(await active(), "Clover");
+    assert.equal(await notice.innerText(), "Use 1–16 letters");
+    assert.equal(await notice.getAttribute("aria-live"), "polite");
+    assert.equal(await description(dialog), null);
+    await show(0, null, "Delete player?");
+    assert.equal(await notice.innerText(), "Delete player?");
+    assert.equal(await notice.getAttribute("aria-live"), "polite");
+    assert.equal(await description(dialog), null);
+    assert.equal(await active(), "Cancel");
+    await show(0, null, "Saving", []);
+    assert.equal(await description(dialog), "Saving");
+    assert.equal(await notice.getAttribute("aria-live"), "off");
+    await show(0, null, "Session only", ["Continue"]);
+    assert.equal(await description(dialog), null);
+    assert.equal(await description(dialog.getByRole("button", { name: "Continue" })), "Session only");
+    assert.equal(await notice.innerText(), "Session only");
+    assert.equal(await notice.getAttribute("aria-live"), "off");
+    await page.evaluate(() => window.controls.close_players());
+    await show(0, null, "Session only");
+    assert.equal(await description(dialog), "Session only");
+    assert.equal(await notice.getAttribute("aria-live"), "off");
     await page.evaluate(() => window.controls.close_players());
     assert.equal(await page.evaluate(() => document.activeElement.id), "game-canvas");
     assert.equal(await page.getByRole("button", { name: "Outside" }).evaluate(button => button.inert), false);
     assert.deepEqual(errors, []);
-    console.log(name, "passed canvas focus restoration, field entry, keyboard activation and close");
+    console.log(name, "passed canvas focus restoration, field entry, announcements, keyboard activation and close");
 } finally {
     await browser.close();
 }
