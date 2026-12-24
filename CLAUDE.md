@@ -55,6 +55,7 @@ encode lessons already learned here — following them is cheaper than re-learni
 | Editor song mutation | `SongDocument::apply` in `crates/editor/src/song/` — the one path the Conductor panel's GUI and the command API's `song edit` both take; the song's own `SongHistory` |
 | Which program opens which file, and what reloads on save | `crates/editor/src/external_tools/file_type.rs` — `FileType` → its `ToolCategory`, its `{project}` base and its `ReloadPolicy`; `docs/EXTERNAL_TOOLS.md` is the user's guide |
 | Animation clip wire format | `ClipData` in `scene_data.rs` — ONE DTO shared by scene RON and `.sheet.ron` |
+| Player markers | Use `players_menu::markers::layout` for two moving actors. Supply centers in top-left coordinates, the playable area clear of score text, and the largest reach of the art. Transform the results with the actors and pass them to `markers::draw`. A game with fixed lanes can send its own bounds to `draw`. |
 | World → RON save | `crates/engine_core/src/scene_serializer/components.rs` — table behind `extract_components()` (the ONLY save pipeline) |
 | Inspector writeback / undo merge | `apply_component_edit()` in `crates/editor/src/component_editors.rs` (called by the registry-generated `edit_all_components`); `SetComponentCommand<T>` (one generic, twelve `Set*Command` aliases, `GIZMO_FIELD_HINT` for drags) in `crates/editor/src/commands/set_commands.rs` |
 | Frame timing | `GameLoopManager` (`game_loop_manager.rs`) — there is no other frame timer |
