@@ -1,5 +1,5 @@
 //! Keep browser-native text composition and assistive actions on the same draft.
-use super::{Command, View};
+use super::{Command, MenuSelection, View};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(module = "/src/players_menu/access/controls.js")]
@@ -12,21 +12,29 @@ extern "C" {
 }
 
 #[derive(Default)]
-pub(crate) struct Access(Option<View>);
+pub(crate) struct Access {
+    view: Option<View>,
+    selection: MenuSelection,
+}
 impl Access {
+    pub(crate) fn menu_choice(&mut self, label: &str) -> &str {
+        self.selection.choice(label).unwrap_or_default()
+    }
+
     pub(in crate::players_menu) fn present(&mut self, view: View) {
-        if self.0.as_ref() == Some(&view) {
+        if self.view.as_ref() == Some(&view) {
             return;
         }
         if let Ok(json) = serde_json::to_string(&view) {
+            self.selection.open();
             present_players(&json);
-            self.0 = Some(view);
+            self.view = Some(view);
         }
     }
     pub(in crate::players_menu) fn command(&mut self) -> Option<Command> {
         let command = serde_json::from_str(&next_player_command()?).ok()?;
         if matches!(command, Command::Replace(_)) {
-            self.0 = None;
+            self.view = None;
         }
         Some(command)
     }
@@ -37,7 +45,8 @@ impl Access {
         String::new()
     }
     pub(in crate::players_menu) fn close(&mut self) {
-        self.0 = None;
+        self.view = None;
+        self.selection.close();
         close_players();
     }
     pub(in crate::players_menu) fn reduced_motion(&self) -> bool {

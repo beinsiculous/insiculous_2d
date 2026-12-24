@@ -1,5 +1,5 @@
 //! AccessKit handlers may be invoked off the game thread. Only the game mutates the draft.
-use super::{Command, View};
+use super::{Command, MenuSelection, View};
 use accesskit::{
     Action, ActionData, ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler, Live,
     Node, NodeId, Role, Tree, TreeId, TreeUpdate,
@@ -15,34 +15,74 @@ use winit::{
 
 const ROOT: NodeId = NodeId(0);
 const NOTICE: NodeId = NodeId(1);
-const NAME: NodeId = NodeId(2);
-const FIRST_ROW: u64 = 3;
+const FIRST_CONTROL: u64 = 2;
 
 #[derive(Default)]
-struct Snapshot(Arc<Mutex<View>>);
+struct TreeState {
+    view: View,
+    retired: u64,
+}
+
+impl View {
+    fn control_count(&self) -> usize {
+        self.labels.len().max(usize::from(self.name.is_some()))
+    }
+}
+
+impl TreeState {
+    fn first_control(&self) -> u64 {
+        FIRST_CONTROL + self.retired
+    }
+
+    fn replace(&mut self, next: View) {
+        // AT-SPI clients mark removed nodes defunct. Reusing their identifiers
+        // can silence the whole next screen, even when the tree looks correct.
+        if self.view.heading != next.heading
+            || self.view.control_count() != next.control_count()
+            || self.view.name.is_some() != next.name.is_some()
+        {
+            self.retired += self.view.control_count() as u64;
+        }
+        self.view = next;
+    }
+
+    fn command(&self, request: ActionRequest) -> Option<Command> {
+        if request.target_tree != TreeId::ROOT {
+            return None;
+        }
+        let row = request.target_node.0.checked_sub(self.first_control())?;
+        if row >= self.view.control_count() as u64 {
+            return None;
+        }
+        let index = row as usize;
+        let editing = index == 0 && self.view.name.is_some();
+        match (request.action, request.data) {
+            (Action::Focus, _) => Some(Command::Focus(index)),
+            (Action::Click, _) if !editing => Some(Command::Press(index)),
+            (Action::SetValue, Some(ActionData::Value(value))) if editing => {
+                Some(Command::Replace(value.into()))
+            }
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Snapshot(Arc<Mutex<TreeState>>);
 
 impl ActivationHandler for Snapshot {
     fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
-        self.0.lock().ok().map(|view| tree(&view))
+        self.0
+            .lock()
+            .ok()
+            .map(|state| tree(&state.view, state.first_control()))
     }
 }
-struct Actions(mpsc::Sender<Command>);
+
+struct Actions(mpsc::Sender<ActionRequest>);
 impl ActionHandler for Actions {
     fn do_action(&mut self, request: ActionRequest) {
-        let command = match (request.target_node, request.action, request.data) {
-            (NAME, Action::Focus, _) => Command::Focus(0),
-            (NAME, Action::SetValue, Some(ActionData::Value(value))) => {
-                Command::Replace(value.into())
-            }
-            (NodeId(index), Action::Focus, _) if index >= FIRST_ROW => {
-                Command::Focus((index - FIRST_ROW) as usize)
-            }
-            (NodeId(index), Action::Click, _) if index >= FIRST_ROW => {
-                Command::Press((index - FIRST_ROW) as usize)
-            }
-            _ => return,
-        };
-        let _ = self.0.send(command);
+        let _ = self.0.send(request);
     }
 }
 struct Deactivate;
@@ -50,7 +90,7 @@ impl DeactivationHandler for Deactivate {
     fn deactivate_accessibility(&mut self) {}
 }
 
-fn tree(view: &View) -> TreeUpdate {
+fn tree(view: &View, first_control: u64) -> TreeUpdate {
     let mut root = Node::new(Role::Window);
     root.set_label(view.heading.as_str());
     let mut update = TreeUpdate {
@@ -60,22 +100,23 @@ fn tree(view: &View) -> TreeUpdate {
         focus: ROOT,
     };
     if let Some(name) = &view.name {
+        let id = NodeId(first_control);
         let mut input = Node::new(Role::TextInput);
         input.set_label(view.heading.as_str());
         input.set_value(name.as_str());
         input.add_action(Action::SetValue);
         input.add_action(Action::Focus);
         if view.focus == 0 {
-            update.focus = NAME;
+            update.focus = id;
         }
-        update.nodes.push((NAME, input));
-        root.push_child(NAME);
+        update.nodes.push((id, input));
+        root.push_child(id);
     }
     for (index, label) in view.labels.iter().enumerate() {
         if index == 0 && view.name.is_some() {
             continue;
         }
-        let id = NodeId(FIRST_ROW + index as u64);
+        let id = NodeId(first_control + index as u64);
         let mut button = Node::new(Role::Button);
         button.set_label(label.as_str());
         button.add_action(Action::Focus);
@@ -86,13 +127,12 @@ fn tree(view: &View) -> TreeUpdate {
             update.focus = id;
         }
     }
-    if !view.message.is_empty() {
-        let mut notice = Node::new(Role::Label);
-        notice.set_live(Live::Polite);
-        notice.set_value(view.message.as_str());
-        root.push_child(NOTICE);
-        update.nodes.push((NOTICE, notice));
-    }
+    // Keep the live region mounted across dialog closes and gameplay.
+    let mut notice = Node::new(Role::Label);
+    notice.set_live(Live::Polite);
+    notice.set_value(view.message.as_str());
+    root.push_child(NOTICE);
+    update.nodes.push((NOTICE, notice));
     update.nodes.push((ROOT, root));
     update
 }
@@ -100,8 +140,9 @@ fn tree(view: &View) -> TreeUpdate {
 #[derive(Default)]
 pub(crate) struct Access {
     adapter: Option<Adapter>,
-    actions: Option<mpsc::Receiver<Command>>,
+    actions: Option<mpsc::Receiver<ActionRequest>>,
     snapshot: Snapshot,
+    selection: MenuSelection,
     name_active: bool,
     text: String,
     shortcut: bool,
@@ -169,7 +210,11 @@ impl Access {
     }
     pub(crate) fn finish_frame(&mut self, window: Option<&Window>) {
         if let Some(window) = window {
-            let editing = self.snapshot.0.lock().is_ok_and(|view| view.name.is_some());
+            let editing = self
+                .snapshot
+                .0
+                .lock()
+                .is_ok_and(|state| state.view.name.is_some());
             if editing != self.name_active {
                 window.set_ime_allowed(editing);
                 self.name_active = editing;
@@ -178,18 +223,40 @@ impl Access {
         self.text.clear();
     }
     pub(in crate::players_menu) fn present(&mut self, view: View) {
-        if let Ok(mut previous) = self.snapshot.0.lock() {
-            if *previous == view {
+        self.selection.open();
+        self.publish(view);
+    }
+    /// The dialog supplies its own tree, including while a write is pending.
+    pub(crate) fn announce_menu(&mut self, label: &str) {
+        if let Some(choice) = self.selection.choice(label) {
+            let view = View {
+                message: choice.into(),
+                ..View::default()
+            };
+            self.publish(view);
+        }
+    }
+    fn publish(&mut self, view: View) {
+        let first_control = {
+            let Ok(mut state) = self.snapshot.0.lock() else {
+                return;
+            };
+            if state.view == view {
                 return;
             }
-            *previous = view.clone();
-        }
+            state.replace(view.clone());
+            state.first_control()
+        };
         if let Some(adapter) = &mut self.adapter {
-            adapter.update_if_active(|| tree(&view));
+            adapter.update_if_active(|| tree(&view, first_control));
         }
     }
     pub(in crate::players_menu) fn command(&self) -> Option<Command> {
-        self.actions.as_ref()?.try_recv().ok()
+        let state = self.snapshot.0.lock().ok()?;
+        self.actions
+            .as_ref()?
+            .try_iter()
+            .find_map(|request| state.command(request))
     }
     pub(in crate::players_menu) fn clear_input(&mut self) {
         while self.command().is_some() {}
@@ -207,10 +274,161 @@ impl Access {
         std::mem::take(&mut self.text)
     }
     pub(in crate::players_menu) fn close(&mut self) {
-        self.present(View::default());
+        // End-of-frame publication replaces the whole dialog once. Publishing
+        // a blank tree here makes Orca coalesce away the returning choice.
+        self.selection.close();
         self.clear_input();
     }
     pub(in crate::players_menu) fn reduced_motion(&self) -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recreated_controls_reject_queued_actions_and_the_live_region_survives() {
+        let mut state = TreeState::default();
+        let choose = View {
+            labels: vec!["Seat P1".into(), "Look".into()],
+            ..View::default()
+        };
+        let click = |target_node| ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node,
+            data: None,
+        };
+        state.replace(choose.clone());
+        let first = tree(&state.view, state.first_control()).focus;
+        assert!(matches!(
+            state.command(click(first)),
+            Some(Command::Press(0))
+        ));
+        state.replace(View {
+            focus: 1,
+            ..choose.clone()
+        });
+        assert_eq!(state.first_control(), first.0);
+        state.replace(View::default());
+        let idle = tree(&state.view, state.first_control());
+        assert!(idle.nodes.iter().any(|(id, _)| *id == NOTICE));
+        state.replace(choose);
+        let fresh = tree(&state.view, state.first_control()).focus;
+        assert_ne!(first, fresh);
+        assert!(state.command(click(first)).is_none());
+        assert!(matches!(
+            state.command(click(fresh)),
+            Some(Command::Press(0))
+        ));
+        state.replace(View {
+            name: Some("Jam".into()),
+            labels: vec!["Name".into(), "Add".into()],
+            ..View::default()
+        });
+        let input = tree(&state.view, state.first_control()).focus;
+        assert_ne!(input, fresh);
+        assert!(state.command(click(input)).is_none());
+        let replace = ActionRequest {
+            action: Action::SetValue,
+            data: Some(ActionData::Value("Rye".into())),
+            ..click(input)
+        };
+        assert!(matches!(state.command(replace), Some(Command::Replace(name)) if name == "Rye"));
+    }
+
+    #[test]
+    fn menu_announcements_yield_to_the_dialog_until_it_closes() {
+        let mut access = Access::default();
+        let current = |access: &Access| access.snapshot.0.lock().unwrap().view.clone();
+        access.announce_menu("PAUSED. Players");
+        assert_eq!(current(&access).message, "PAUSED. Players");
+        let saving = View {
+            heading: "Players".into(),
+            message: "Saving".into(),
+            ..View::default()
+        };
+        access.present(saving.clone());
+        access.announce_menu("");
+        access.announce_menu("PAUSED. Resume");
+        assert!(current(&access) == saving);
+        access.close();
+        access.announce_menu("PAUSED. Players");
+        assert_eq!(current(&access).message, "PAUSED. Players");
+        access.announce_menu("");
+        assert!(current(&access) == View::default());
+    }
+
+    #[test]
+    fn a_seat_change_retires_same_sized_controls() {
+        let mut state = TreeState::default();
+        for seat in ["P1 Jam", "P2 Jam", "P1 Jam"] {
+            let previous = state.first_control();
+            state.replace(View {
+                heading: seat.into(),
+                labels: vec!["Seat".into(), "Remove".into()],
+                ..View::default()
+            });
+            let click = |base| ActionRequest {
+                action: Action::Click,
+                target_tree: TreeId::ROOT,
+                target_node: NodeId(base + 1),
+                data: None,
+            };
+            if previous != state.first_control() {
+                assert!(state.command(click(previous)).is_none());
+            }
+            assert!(matches!(
+                state.command(click(state.first_control())),
+                Some(Command::Press(1))
+            ));
+        }
+        assert_eq!(state.first_control(), FIRST_CONTROL + 4);
+    }
+
+    #[test]
+    fn standalone_name_input_accepts_edits_until_removed() {
+        let mut state = TreeState::default();
+        state.replace(View {
+            name: Some("Jam".into()),
+            ..View::default()
+        });
+        let target_node = tree(&state.view, state.first_control()).focus;
+        let edit = || ActionRequest {
+            action: Action::SetValue,
+            target_tree: TreeId::ROOT,
+            target_node,
+            data: Some(ActionData::Value("Pear".into())),
+        };
+        assert!(matches!(state.command(edit()), Some(Command::Replace(name)) if name == "Pear"));
+        state.replace(View::default());
+        state.replace(View {
+            name: Some("Tea".into()),
+            ..View::default()
+        });
+        assert_ne!(state.first_control(), target_node.0);
+        assert!(state.command(edit()).is_none());
+    }
+
+    #[test]
+    fn delayed_menu_redraw_removes_untitled_dialog_controls_immediately() {
+        let mut access = Access::default();
+        let current = |access: &Access| access.snapshot.0.lock().unwrap().view.clone();
+        access.announce_menu("PAUSED. Players");
+        access.present(View {
+            message: "PAUSED. Players".into(),
+            name: Some("Jam".into()),
+            ..View::default()
+        });
+        access.announce_menu("Covered. Settings");
+        assert!(current(&access).name.is_some());
+        access.close();
+        access.announce_menu("");
+        assert!(current(&access).name.is_none());
+        assert_eq!(current(&access).message, "PAUSED. Players");
+        access.announce_menu("");
+        assert!(current(&access) == View::default());
     }
 }

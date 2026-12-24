@@ -50,6 +50,17 @@ fn append_particle_sprites(
 }
 
 impl<G: Game> GameRunner<G> {
+    pub(super) fn update_ui_end(&mut self) -> Vec<DrawCommand> {
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        self.draw_harness();
+        self.ui.end_frame();
+        #[cfg(all(feature = "player-menu", not(target_arch = "wasm32")))]
+        self.player_access.announce_menu(self.ui.menu_selection());
+        #[cfg(all(feature = "player-menu", target_arch = "wasm32"))]
+        super::web::announce_menu(self.player_access.menu_choice(self.ui.menu_selection()));
+        self.ui.draw_list().commands().to_vec()
+    }
+
     /// Render complete frame with sprites and UI
     pub(super) fn render_frame(&mut self, window_size: Vec2, ui_commands: &[DrawCommand]) {
         if let Some(asset_manager) = &mut self.asset_manager {

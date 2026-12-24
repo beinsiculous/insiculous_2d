@@ -15,6 +15,12 @@ use winit::event::{ElementState, TouchPhase, WindowEvent};
 
 use super::{Game, GameRunner};
 
+#[cfg(feature = "player-menu")]
+#[wasm_bindgen::prelude::wasm_bindgen(module = "/src/game/menu_selection.js")]
+extern "C" {
+    pub(super) fn announce_menu(label: &str);
+}
+
 /// Shared slot the spawned init task fills and the frame loop drains.
 pub(super) type PendingRenderer = Rc<RefCell<Option<Result<Renderer, RendererError>>>>;
 

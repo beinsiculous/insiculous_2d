@@ -280,6 +280,14 @@ impl MenuPanel {
         }
         let rect = self.panel_rect();
         if selected {
+            #[cfg(feature = "player-menu")]
+            {
+                // The browser already names the game. Repeating a long title
+                // makes Orca suppress consecutive choices as near duplicates.
+                let skip_title = cfg!(target_arch = "wasm32")
+                    && ui.draw_list().current_layer() == ui::UiLayer::Content;
+                ui.set_menu_selection(if skip_title { "" } else { &self.title }, text);
+            }
             let inset = PADDING + 2.0;
             let bar = Vec4::new(style.accent.x, style.accent.y, style.accent.z, 0.18);
             ui.panel_styled(
@@ -367,6 +375,37 @@ mod tests {
         let mut input = InputHandler::new();
         frame(&mut input, &[InputEvent::MouseMoved(0.0, 0.0)]);
         input
+    }
+
+    #[cfg(feature = "player-menu")]
+    #[test]
+    fn only_the_frontmost_active_menu_announces_its_localized_selection() {
+        use ui::UiLayer;
+        let mut ui = UIContext::new();
+        let bounds = ui.window_size();
+        let input = InputHandler::new();
+        let style =
+            MenuStyle::from_theme(&ChaosTheme::for_mode(crate::chaos_mode::ChaosMode::Normal));
+        let title = panel(2);
+        ui.begin_frame(&input, bounds);
+        title.item(&mut ui, 80., "Joueurs", true, &style);
+        title.item(&mut ui, 110., "Options", false, &style);
+        assert_eq!(ui.menu_selection(), "TITLE. Joueurs");
+        ui.begin_overlay_in(UiLayer::Modal, title.panel_rect());
+        assert!(ui.menu_selection().is_empty());
+        let pause = MenuPanel::new("Pause", bounds / 2., 300., 3);
+        pause.item(&mut ui, 80., "Joueurs", true, &style);
+        ui.end_overlay();
+        title.item(&mut ui, 80., "Options", true, &style);
+        assert_eq!(ui.menu_selection(), "Pause. Joueurs");
+        ui.end_frame();
+        ui.begin_frame_dt(&input, bounds, 0.016);
+        assert!(ui.menu_selection().is_empty());
+        ui.set_menu_selection("", "Players");
+        assert_eq!(ui.menu_selection(), "Players");
+        ui.end_frame();
+        ui.begin_frame(&input, bounds);
+        assert!(ui.menu_selection().is_empty());
     }
 
     #[test]

@@ -83,9 +83,10 @@ impl SettingsMenu {
         let capturing_action = self.capturing_action();
         for (index, &row) in rows.iter().enumerate() {
             let row_rect = layout.row_rect(index, scroll_offset);
-            if row_rect.y + row_rect.height < layout.body_viewport.y
-                || row_rect.y > layout.body_viewport.y + layout.body_viewport.height
-            {
+            let visible = row_rect.y + row_rect.height >= layout.body_viewport.y
+                && row_rect.y <= layout.body_viewport.y + layout.body_viewport.height;
+            // Scrolling with the pointer can put the keyboard selection offscreen.
+            if !(visible || cfg!(feature = "player-menu") && index == selected_row) {
                 continue;
             }
             let display = format_row(
@@ -97,6 +98,23 @@ impl SettingsMenu {
                 self.selected_player,
                 capturing_action,
             );
+            #[cfg(feature = "player-menu")]
+            if index == selected_row {
+                let title = strings.tr_or(self.active_tab.title_key(), self.active_tab.title_default());
+                let mut selection = display.label.clone();
+                for detail in [
+                    Some(display.value.as_str()),
+                    banner.as_ref().map(|banner| banner.text.as_str()),
+                    banner.as_ref().and_then(|banner| banner.action_label.as_deref()),
+                ].into_iter().flatten().filter(|text| !text.is_empty()) {
+                    selection.push_str(". ");
+                    selection.push_str(detail);
+                }
+                ui.set_menu_selection(title, &selection);
+            }
+            if !visible {
+                continue;
+            }
             draw_row(
                 ui,
                 &layout,

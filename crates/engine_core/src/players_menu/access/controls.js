@@ -51,6 +51,7 @@ function create() {
     buttons = document.createElement('div');
     status = document.createElement('div');
     status.setAttribute('role', 'status');
+    status.id = 'player-menu-notice';
     nameField = document.createElement('input');
     nameField.autocomplete = 'off';
     nameField.addEventListener('focus', () => enqueue({ Focus: 0 }));
@@ -98,20 +99,27 @@ export function present_players(json) {
     if (!dialog) create();
     const view = JSON.parse(json);
     syncing = true;
-    if (heading.textContent !== view.heading) heading.textContent = view.heading;
+    if (heading.textContent !== view.heading || buttons.children.length !== view.labels.length) {
+        // A new seat can have the same number of rows as the previous one.
+        // Retire those buttons and any assistive actions aimed at them.
+        commands = commands.filter(command => command.Press === undefined && command.Focus === undefined);
+        buttons.replaceChildren();
+        heading.textContent = view.heading;
+    }
     nameField.hidden = view.name === null;
     if (!commands.some(command => command.Replace !== undefined) && nameField.value !== (view.name ?? '')) nameField.value = view.name ?? '';
     if (status.textContent !== view.message) status.textContent = view.message;
-    while (buttons.children.length > view.labels.length) buttons.lastChild.remove();
     view.labels.forEach((label, index) => {
         let button = buttons.children[index];
         if (!button) {
             button = document.createElement('button');
             button.type = 'button';
-            button.addEventListener('click', () => enqueue({ Press: index }));
-            button.addEventListener('focus', () => enqueue({ Focus: index }));
+            button.addEventListener('click', () => button.isConnected && enqueue({ Press: index }));
+            button.addEventListener('focus', () => button.isConnected && enqueue({ Focus: index }));
             buttons.append(button);
         }
+        if (view.labels.length === 1 && view.message) button.setAttribute('aria-describedby', status.id);
+        else button.removeAttribute('aria-describedby');
         button.hidden = index === 0 && view.name !== null;
         if (button.textContent !== label) button.textContent = label;
     });

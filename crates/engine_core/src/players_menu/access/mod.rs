@@ -27,3 +27,42 @@ pub(super) enum Command {
     Adjust(i8),
     Done,
 }
+
+#[derive(Default)]
+enum Surface {
+    #[default]
+    Game,
+    Dialog,
+    Returning,
+}
+
+/// A game may finish drawing the dialog before it draws the underlying menu
+/// again. Bridge just that frame so a blank announcement cannot swallow the
+/// returning choice. A second blank frame means gameplay really has resumed.
+#[derive(Default)]
+struct MenuSelection {
+    last: String,
+    surface: Surface,
+}
+
+impl MenuSelection {
+    fn open(&mut self) {
+        self.surface = Surface::Dialog;
+    }
+
+    fn close(&mut self) {
+        if matches!(self.surface, Surface::Dialog) {
+            self.surface = Surface::Returning;
+        }
+    }
+
+    fn choice(&mut self, label: &str) -> Option<&str> {
+        match self.surface {
+            Surface::Dialog => return None,
+            Surface::Returning if label.is_empty() => {}
+            _ => label.clone_into(&mut self.last),
+        }
+        self.surface = Surface::Game;
+        Some(&self.last)
+    }
+}

@@ -585,13 +585,6 @@ impl<G: Game> GameRunner<G> {
         self.capture_and_apply_post_init_settings();
     }
 
-    fn update_ui_end(&mut self) -> Vec<DrawCommand> {
-        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
-        self.draw_harness();
-        self.ui.end_frame();
-        self.ui.draw_list().commands().to_vec()
-    }
-
     fn update_input_end(&mut self) {
         #[cfg(all(feature = "player-menu", not(target_arch = "wasm32")))]
         self.player_access.finish_frame(self.window_manager.window().map(AsRef::as_ref));

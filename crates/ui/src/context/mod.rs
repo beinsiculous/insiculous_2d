@@ -92,6 +92,8 @@ pub struct UIContext {
     requested_cursor: CursorIcon,
     /// Labels to take back at the frame's end if an overlay cut them
     whole_labels: Vec<WholeLabel>,
+    /// Only the frontmost menu may describe its selection to the host.
+    menu_selection: (UiLayer, String),
 }
 
 impl Default for UIContext {
@@ -110,6 +112,7 @@ impl UIContext {
             tooltip_state: TooltipState::default(),
             requested_cursor: CursorIcon::Default,
             whole_labels: Vec::new(),
+            menu_selection: (UiLayer::Content, String::new()),
             theme: Theme::default(),
             pixels_per_point: 1.0,
             window_size: Vec2::new(800.0, 600.0),
@@ -147,24 +150,45 @@ impl UIContext {
     /// [`Self::begin_frame_dt`] when a real delta time is available.
     pub fn begin_frame(&mut self, input: &InputHandler, window_size: Vec2) {
         self.interaction.begin_frame(input);
-        self.draw_list.clear();
-        self.whole_labels.clear();
-        self.edit_commits.clear();
-        self.window_size = window_size;
-        // A pointer shape is what this frame's widgets see under the pointer,
-        // so it is re-asked every frame rather than sticky.
-        self.requested_cursor = CursorIcon::Default;
+        self.reset_frame(window_size);
     }
 
     /// Begin from physical host input and window size with a frame delta (seconds). The delta
     /// paces held-key repeat in text inputs.
     pub fn begin_frame_dt(&mut self, input: &InputHandler, window_size: Vec2, dt: f32) {
         self.interaction.begin_frame_dt(input, dt);
+        self.reset_frame(window_size);
+    }
+
+    fn reset_frame(&mut self, window_size: Vec2) {
         self.draw_list.clear();
         self.whole_labels.clear();
         self.edit_commits.clear();
         self.window_size = window_size;
         self.requested_cursor = CursorIcon::Default;
+        self.menu_selection.0 = UiLayer::Content;
+        self.menu_selection.1.clear();
+    }
+
+    /// Record the visible selection for the host's accessibility adapter.
+    pub fn set_menu_selection(&mut self, title: &str, item: &str) {
+        let layer = self.draw_list.current_layer();
+        let (front, label) = &mut self.menu_selection;
+        if layer < *front {
+            return;
+        }
+        *front = layer;
+        label.clear();
+        if !title.is_empty() {
+            label.push_str(title);
+            label.push_str(". ");
+        }
+        label.push_str(item);
+    }
+
+    /// Empty when no menu has a selection or a modal covers it.
+    pub fn menu_selection(&self) -> &str {
+        &self.menu_selection.1
     }
 
     /// End the frame. Call this after all UI elements have been created.
@@ -469,6 +493,10 @@ impl UIContext {
     /// widgets between the scopes as outside-the-overlay. Draw sequential
     /// overlays back-to-back instead.
     pub fn begin_overlay_in(&mut self, layer: UiLayer, blocking_rect: Rect) {
+        if layer == UiLayer::Modal {
+            self.menu_selection.0 = layer;
+            self.menu_selection.1.clear();
+        }
         self.draw_list.push_layer(layer);
         self.interaction.push_blocking_rect(self.to_physical(blocking_rect), layer);
         self.interaction.set_overlay_scope(Some(layer));
