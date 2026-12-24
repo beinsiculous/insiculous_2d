@@ -182,6 +182,47 @@ mod tests {
         assert_eq!(editor.asset_browser.visible_tiles().len(), 2, "parent and primary, never the sidecar");
     }
 
+    /// A black 32×48 PNG.
+    const PNG_32_BY_48: &[u8] = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x20\x00\x00\x00\x30\x01\
+        \x00\x00\x00\x00\x58\xd7\x45\xc2\x00\x00\x00\x0c\x49\x44\x41\x54\x78\xda\x63\x60\x18\x59\x00\x00\x00\
+        \xf0\x00\x01\x38\x69\x5a\x51\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
+
+    #[test]
+    fn thumbnails_loaded_without_a_gpu_size_the_sidecar_a_sheets_cell_and_nothing_for_a_broken_image() {
+        const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine_core/fixtures/aseprite");
+        let directory = tempfile::tempdir().unwrap();
+        let base = directory.path();
+        std::fs::write(base.join("hero.png"), PNG_32_BY_48).unwrap();
+        std::fs::write(base.join("broken.png"), b"not an image").unwrap();
+        for name in ["two_layers.aseprite", "two_layers.sheet.ron"] {
+            std::fs::copy(Path::new(FIXTURES).join(name), base.join(name)).unwrap();
+        }
+        let mut assets = engine_core::AssetManager::headless(engine_core::AssetConfig {
+            base_path: base.to_string_lossy().into_owned(),
+            ..Default::default()
+        });
+        let mut editor = EditorContext::new();
+        editor.asset_browser.apply_scan(editor::scan_assets(base, &[]));
+
+        super::super::load_pending_thumbnails(&mut editor.asset_browser.entries, &mut assets);
+        let loaded = |name: &str| {
+            let entry = editor.asset_browser.entries.iter().find(|entry| entry.relative_path == name).unwrap();
+            (entry.image_size, entry.load_failed)
+        };
+        assert_eq!(loaded("hero.png"), (Some((32, 48)), false));
+        assert_eq!(loaded("two_layers.aseprite"), (Some((16, 16)), false), "one cell, not the whole sheet");
+        assert_eq!(loaded("broken.png"), (None, true));
+
+        for (name, is_created) in [("broken.png", false), ("hero.png", true)] {
+            editor.asset_prompt.close();
+            editor.asset_browser.selected = Some(TileId::file(name));
+            begin_creation(&mut editor, base, AssetAction::NewSheetSidecar(name.into()));
+            assert_eq!(base.join(name).with_extension("sheet.ron").exists(), is_created, "{name}: {:?}", editor.asset_prompt.error());
+        }
+        let text = vfs::read_to_string(&base.join("hero.sheet.ron")).unwrap();
+        assert_eq!(parse_sheet_file("hero.sheet.ron", &text).unwrap().cell, (32, 48));
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_failed_write_keeps_the_prompt_open_and_the_browser_unchanged() {

@@ -75,8 +75,8 @@ pub fn decode_sample(bytes: Vec<u8>, limits: SampleLimits) -> Result<OwnedPcm, S
         return Err(SampleError::TooManyBytes(bytes.len()));
     }
     let decoder = Decoder::new(Cursor::new(bytes)).map_err(|error| SampleError::Undecodable(error.to_string()))?;
-    let channels = decoder.channels();
-    let sample_rate = decoder.sample_rate();
+    let channels = decoder.channels().get();
+    let sample_rate = decoder.sample_rate().get();
     if !(1..=2).contains(&channels) {
         return Err(SampleError::UnsupportedChannels(channels));
     }
@@ -84,7 +84,7 @@ pub fn decode_sample(bytes: Vec<u8>, limits: SampleLimits) -> Result<OwnedPcm, S
         return Err(SampleError::UnsupportedSampleRate(sample_rate));
     }
     let maximum_samples = (limits.maximum_seconds * sample_rate as f32) as usize * usize::from(channels);
-    let samples: Vec<f32> = decoder.convert_samples::<f32>().take(maximum_samples + 1).collect();
+    let samples: Vec<f32> = decoder.take(maximum_samples + 1).collect();
     if samples.len() > maximum_samples {
         return Err(SampleError::TooLong { limit_seconds: limits.maximum_seconds });
     }

@@ -5,6 +5,7 @@ use ui::UIContext;
 
 use crate::drag_drop::{DragDropState, DragPayload};
 use crate::editable_inspector::draw_field_label;
+use crate::field_widgets::draw_slot_text;
 use crate::field_style::{EditResult, EditableFieldStyle};
 use crate::row_layout::RowLayout;
 
@@ -33,19 +34,13 @@ pub fn edit_sound_field(
     let dragging_sound = matches!(drag_drop.dragging_payload(), Some(DragPayload::Sound { .. }));
     let hovered = ui.is_pointer_over(slot_bounds);
     ui.rect_rounded(slot_bounds, style.slot_bg, 2.0);
+    ui.rect_border(slot_bounds, style.slot_border, 1.0, 2.0);
     if dragging_sound && hovered {
         ui.rect_border(slot_bounds, style.drop_highlight, 2.0, 2.0);
     }
 
     let text = if path.is_empty() { NO_SOUND } else { path };
-    ui.label_in_bounds_styled(
-        text,
-        slot_bounds,
-        ui::TextAlign::Left,
-        style.value_color,
-        style.label_font,
-        4.0,
-    );
+    draw_slot_text(ui, text, slot_bounds, style);
 
     let drop_bounds = common::Rect::new(slot_bounds.x, slot_bounds.y, slot_bounds.width, slot_bounds.height);
     if let Some((DragPayload::Sound { path: dropped }, _)) = drag_drop.take_drop_in(drop_bounds) {

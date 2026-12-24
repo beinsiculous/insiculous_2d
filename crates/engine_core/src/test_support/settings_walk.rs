@@ -48,6 +48,14 @@ impl<G: Game> GameHarness<G> {
         self.drew_label(|drawn| drawn.trim_start_matches(['▶', ' ']) == text)
     }
 
+    /// The id of the font the last frame drew `text` in, if it drew it as one whole label.
+    pub fn font_of(&self, text: &str) -> Option<u32> {
+        self.ui_commands().iter().find_map(|command| match command {
+            ui::DrawCommand::Text { data, .. } if data.text == text => Some(data.font_id),
+            _ => None,
+        })
+    }
+
     /// With Settings just opened (on its first tab), bind the selected player's action listed as
     /// `label` in the Controls tab to `key`. The menu is left open on that row.
     ///

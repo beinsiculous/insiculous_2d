@@ -29,7 +29,7 @@ playground/<version>/
 
 Invocation of record, run from the engine root:
 ```sh
-scripts/build_wasm.sh crates/playground playground --kind playground --version v9 \
+scripts/build_wasm.sh crates/playground playground --kind playground --version v10 \
     --project examples=Examples=examples \
     --project pong=Pong=crates/playground/assets/projects/pong \
     --project tong=Tong=crates/playground/assets/projects/tong \
@@ -47,7 +47,7 @@ Each entry carries:
 {
   "slug": "examples",
   "title": "Examples",
-  "bundle_version": "v9",
+  "bundle_version": "v10",
   "content_hash": "<sha256-hex>",
   "origin": "bundled"
 }
@@ -57,16 +57,16 @@ the project's `<dir>/assets`.
 
 ## The bundle contract
 
-`ASSET_BASE = "/playground/v9/assets"` and `BUNDLE_VERSION = "v9"` (`web_entry.rs`). The
+`ASSET_BASE = "/playground/v10/assets"` and `BUNDLE_VERSION = "v10"` (`web_entry.rs`). The
 version token appears in five places, listed in that file's header: the deployed directory
-`public/playground/v9/`, the asset URLs the engine fetches, `projects.json`'s
+`public/playground/v10/`, the asset URLs the engine fetches, `projects.json`'s
 `bundle_version`, the build script's output directory, and every `StoredFile`'s
 `bundle_version`. Bumping it is a coordinated change across all five.
 
 A project's root is computed, never stored: `{ASSET_BASE}/projects/<slug>` on the web,
 `<dir>/projects/<slug>` natively; its asset base is `{root}/assets`. Every file the engine
 reads or writes is keyed by that base-joined string (`common::vfs`'s canonical key), e.g.
-`/playground/v9/assets/projects/examples/assets/scenes/behavior_demo.scene.ron`. A relative
+`/playground/v10/assets/projects/examples/assets/scenes/behavior_demo.scene.ron`. A relative
 key never resolves; relative paths given to the editor or the API are joined to the open
 project's asset base first.
 
@@ -595,6 +595,16 @@ asking for animation frames once half a second passes without input, and wakes o
 frame the next input arrives; a reading taken during a drag, a resize or a play session
 is a different number from one taken on a still window, and only the still one is the
 measurement this row is for.
+
+### The slowest connection a page is built for
+
+**1 Mbit/s**, ruled by Jesse on 2026-12-23. A file's download is given up and
+tried again when it takes longer than its size at that speed, and never sooner than 30 seconds. It
+is one constant, `SLOWEST_BYTES_PER_SECOND` in `crates/engine_core/src/fetch_retry.rs`. On a slower
+connection the largest files fail after three attempts and the page says which.
+
+Every bundle takes this boot when it is next rebuilt. A game also fetches its SoundFont after its
+first frame, with "Loading music…" on the status line until it lands.
 
 ### Sample-heavy song save
 

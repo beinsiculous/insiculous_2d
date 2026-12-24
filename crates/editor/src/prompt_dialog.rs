@@ -62,7 +62,7 @@ impl PromptDialog {
         let panel = Rect::new((window.x - width) / 2.0, (window.y - height) / 2.0, width, height);
         ui.begin_overlay_in(UiLayer::Modal, Rect::new(0.0, 0.0, window.x, window.y));
         ui.rect(Rect::new(0.0, 0.0, window.x, window.y), SCRIM);
-        ui.panel_styled(panel, theme.surface_4, theme.popup_border, 1.0);
+        ui.panel_styled(panel, theme.surface_2, theme.popup_border, 1.0);
         ui.label_styled(&self.title, Vec2::new(panel.x + PADDING, panel.y + 25.0), theme.text_primary, theme.fonts.heading);
         if std::mem::take(&mut self.focus_name) { ui.focus_text_input(NAME_FIELD, &self.name); }
         let layout = RowLayout { pos: Vec2::new(panel.x + PADDING, panel.y + 40.0), control_x: panel.x + 65.0, right: panel.right() - PADDING };

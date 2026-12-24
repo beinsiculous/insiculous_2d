@@ -56,7 +56,7 @@ fn render_body(editor: &mut EditorContext, ui: &mut UIContext, bounds: Rect, vie
         None => {
             ui.rect(conductor_layout.transport, theme.surface_2);
             ui.label_in_bounds_styled(
-                "No song open — a song from the list, or File → Open Song...",
+                "No song open",
                 conductor_layout.transport,
                 ui::TextAlign::Left,
                 theme.text_secondary,
@@ -98,7 +98,7 @@ fn render_body(editor: &mut EditorContext, ui: &mut UIContext, bounds: Rect, vie
         matches!(payload, DragPayload::Sound { .. } | DragPayload::Song { .. } | DragPayload::SoundFont { .. })
     };
     if editor.drag_drop.dragging_payload().is_some_and(accepts) && ui.is_pointer_over(bounds) {
-        ui.rect_border(bounds, editor.theme.accent_blue, 2.0, 0.0);
+        ui.rect_border(bounds, editor.theme.accent_cyan, 2.0, 0.0);
     }
     if let Some((payload, _)) = editor.drag_drop.take_drop_in(bounds) {
         actions.push(drop_action(view.song, &payload));

@@ -63,6 +63,17 @@ impl InputSettings {
     }
 }
 
+impl InputSettings {
+    /// [`Self::prompt_label`] for a line about the gamepad: the player's first pad control for
+    /// `action`, or `"UNBOUND"`.
+    #[must_use]
+    pub fn pad_prompt_label(&self, player: PlayerId, action: GameAction) -> String {
+        let sources = self.player(player).map_or(&[][..], |bindings| bindings.bindings(action));
+        let on_pad = sources.iter().find(|source| source.is_pad_source());
+        on_pad.map_or_else(|| "UNBOUND".to_string(), |source| source.display_label().to_uppercase())
+    }
+}
+
 fn legacy_axis_summary_label(action: GameAction) -> Option<&'static str> {
     match action {
         GameAction::MoveLeft => Some("L-Stick Left (analog)"),

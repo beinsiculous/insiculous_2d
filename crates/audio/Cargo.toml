@@ -10,14 +10,14 @@ common = { workspace = true }
 # song's files, decodes its WAVs into `OwnedPcm` and plays the conductor through rodio;
 # the conductor's crate never does I/O.
 music_midi = { path = "../music_midi" }
-rodio = { version = "0.20", default-features = false, features = ["symphonia-all"] }
+rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-all", "symphonia-wav"] }
 log = { workspace = true }
 thiserror = { workspace = true }
 
 # Feature union: on wasm, rodio/cpal need their wasm-bindgen backend just to
 # compile (playback stays gated behind the deferred H7 gesture upgrade).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-rodio = { version = "0.20", default-features = false, features = ["symphonia-all", "wasm-bindgen"] }
+rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-all", "symphonia-wav", "wasm-bindgen"] }
 
 [dev-dependencies]
 env_logger = { workspace = true }

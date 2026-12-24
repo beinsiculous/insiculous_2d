@@ -182,6 +182,9 @@ impl<G: Game> EditorGame<G> {
 
         let mut scratch = World::new();
         editor::world_snapshot::WorldSnapshot::capture(world).restore(&mut scratch);
+        if let Some(prefabs) = world.resource::<engine_core::scene_data::ScenePrefabs>() {
+            scratch.insert_resource(prefabs.clone());
+        }
         engine_core::script_data::ensure_script_target_names(&mut scratch);
 
         let scene_name = path

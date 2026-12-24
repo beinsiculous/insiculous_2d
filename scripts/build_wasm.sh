@@ -309,7 +309,9 @@ fi
 
 rm -rf "$DIST_BASE"
 mkdir -p "$OUT_DIR"
-wasm-bindgen --target web --no-typescript --out-name game --out-dir "$OUT_DIR" "$WASM_FILE"
+# Without the names of its functions, which are a third of the file with the compiler's current way
+# of writing them. A panic still says its file and line; only a stack trace is left without names.
+wasm-bindgen --target web --no-typescript --remove-name-section --out-name game --out-dir "$OUT_DIR" "$WASM_FILE"
 if grep -q '__wbg_eval_' "$OUT_DIR/game.js"; then
     echo "ERROR: the WASM bundle imports JavaScript eval, which a strict Content Security Policy blocks." >&2
     exit 1
@@ -409,9 +411,23 @@ fi
 # Only the top-level manifest is excluded: a project may carry its own
 # assets/manifest.json (a game bundle copied in as a project), and that one
 # must be preloaded like any other file.
-(cd "$OUT_DIR/assets" && find . -type f ! -path ./manifest.json | sed 's|^\./||' | sort \
-    | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()], indent=2))' \
-    > manifest.json)
+#
+# manifest.deferred.json lists those of them a game fetches after its first frame: its SoundFont,
+# the largest file it has and one it starts without. `GameMusic` waits for it; a game that calls
+# `play_song` itself would find it missing until it lands. An editor and the playground open a song's
+# files at once, so theirs is empty.
+(cd "$OUT_DIR/assets" && find . -type f ! -path ./manifest.json ! -path ./manifest.deferred.json \
+    | sed 's|^\./||' | sort \
+    | BUILD_KIND="$BUILD_KIND" python3 -c '
+import json, os, sys
+files = [line.strip() for line in sys.stdin if line.strip()]
+is_game = os.environ["BUILD_KIND"] == "games"
+deferred = [path for path in files if is_game and path.startswith("soundfonts/") and path.lower().endswith(".sf2")]
+for name, paths in (("manifest.json", files), ("manifest.deferred.json", deferred)):
+    with open(name, "w", encoding="utf-8") as manifest:
+        json.dump(paths, manifest, indent=2)
+        manifest.write("\n")
+')
 
 # --- achievements manifest -------------------------------------------------
 # The site's /achievements/ board lists every achievement from this file (docs/WEB_SAVES.md

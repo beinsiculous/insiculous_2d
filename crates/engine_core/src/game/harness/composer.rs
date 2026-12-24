@@ -3,8 +3,12 @@ use super::{Harness, PROMPT_BYTES};
 use glam::Vec2;
 use ui::{Rect, TextEditState, UIContext};
 
-const SIZE: f32 = 16.0;
-const STEP: f32 = 23.0;
+/// The chat's one text size and row height, the transcript's as well as the draft's: the
+/// editor's body type on its list rows.
+pub(super) const SIZE: f32 = 13.0;
+pub(super) const STEP: f32 = 20.0;
+/// From a row's top to its text's baseline.
+const BASELINE: f32 = 14.0;
 const INSET: f32 = 10.0;
 const DEFAULT_WIDTH: f32 = 540.0;
 const MIN_WIDTH: f32 = 420.0;
@@ -56,6 +60,8 @@ pub(super) struct Composer {
     pointer: Vec2,
     pointer_known: bool,
     window: Vec2,
+    /// The strip along the window's bottom the panel leaves to the game, in physical pixels.
+    pub(super) bottom_inset: f32,
     preferred_width: Option<f32>,
     resizing: bool,
     selecting: bool,
@@ -186,7 +192,7 @@ impl Composer {
     }
 
     fn edge(&self) -> bool {
-        if !self.pointer_known {
+        if !self.pointer_known || self.pointer.y > self.window.y {
             return false;
         }
         (self.pointer.x - (self.window.x - self.width(self.window.x))).abs() <= 9.0
@@ -252,8 +258,14 @@ impl Composer {
         });
     }
 
+    /// The window above the strip the game keeps, in the current points.
+    pub(super) fn area(&self, ui: &UIContext) -> Vec2 {
+        let window = ui.window_size();
+        Vec2::new(window.x, (window.y - self.bottom_inset / ui.pixels_per_point()).max(0.0))
+    }
+
     pub(super) fn update_pointer_space(&mut self, ui: &UIContext) {
-        self.window = ui.window_size();
+        self.window = self.area(ui);
         if self.scale != ui.pixels_per_point() {
             self.forget_pointer();
             self.scale = ui.pixels_per_point();
@@ -287,7 +299,7 @@ impl Composer {
             .min(cursor)
             .max((cursor + 1).saturating_sub(self.visible))
             .min(self.rows.len() - self.visible);
-        let height = 42.0 + (self.visible - 1) as f32 * STEP;
+        let height = 2.0 * INSET + self.visible as f32 * STEP;
         let field = Rect::new(left, self.window.y - 42.0 - height, width, height);
         self.origin = Vec2::new(field.x + INSET, field.y + INSET);
         field
@@ -312,7 +324,7 @@ impl Composer {
                     3.0,
                     thumb,
                 ),
-                style.focus_ring,
+                ui.theme().text.muted_color,
                 1.5,
             );
         }
@@ -340,7 +352,7 @@ impl Composer {
             }
             ui.label_styled(
                 &row.text,
-                Vec2::new(self.origin.x, top + 17.0),
+                Vec2::new(self.origin.x, top + BASELINE),
                 style.text_color,
                 SIZE,
             );

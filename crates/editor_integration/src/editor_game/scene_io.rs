@@ -183,6 +183,7 @@ impl<G: Game> EditorGame<G> {
         let scene_instance = engine_core::scene_loader::SceneLoader::instantiate(&data, &mut scratch, assets)
             .map_err(SceneIoError::Load)?;
         world.replace_entities_from(scratch);
+        world.insert_resource(engine_core::scene_data::ScenePrefabs(scene_instance.prefabs.clone()));
 
         // Store physics settings from loaded scene, and publish them as a
         // world resource so the host game (ProjectHost's lazy physics preview)
@@ -340,6 +341,7 @@ impl<G: Game> EditorGame<G> {
         }
 
         world.clear();
+        world.remove_resource::<engine_core::scene_data::ScenePrefabs>();
 
         self.editor.set_scene_path(None);
         self.reset_session(world);

@@ -1,6 +1,7 @@
 // The match label, the winning threshold, and the restart the label offers.
 //
 // @param winning_score: i32 = 7
+// @param merge_seats: bool = true
 
 fn update(me, view, params, cmd, dt) {
     // The one editable threshold, clamped to at least one: a nonpositive edit
@@ -13,7 +14,9 @@ fn update(me, view, params, cmd, dt) {
     let right = view.blackboard_int("right_score", 0);
 
     if view.blackboard_bool("game_over", false) {
-        let pressed = view.just_activated(0, "action1") || view.just_activated(1, "action1");
+        let pressed = if params.merge_seats { view.solo_just_activated("action1") } else {
+            view.just_activated(0, "action1") || view.just_activated(1, "action1")
+        };
         if pressed {
             reset_match(me, view, cmd);
         }

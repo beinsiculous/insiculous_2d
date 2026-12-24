@@ -15,7 +15,7 @@ use winit::window::Window;
 use renderer::{
     bloom::BloomConfig,
     line_pipeline::LineVertex,
-    sprite::{SpriteBatch, SpriteBatcher, SpritePipeline},
+    sprite::{SpriteBatch, SpritePipeline},
     sprite_data::TextureResource,
     texture::TextureHandle,
     wgpu::{Device, Queue},
@@ -151,10 +151,10 @@ impl RenderManager {
         );
 
         // Create sprite pipeline with max 1000 sprites per batch
-        let sprite_pipeline = SpritePipeline::new(renderer.device(), 1000);
+        let sprite_pipeline = SpritePipeline::new(renderer.device(), renderer.camera_binding(), 1000);
         // UI draws post-tonemap straight to the swapchain.
         let ui_pipeline =
-            SpritePipeline::new_ui(renderer.device(), 1000, renderer.surface_format());
+            SpritePipeline::new_ui(renderer.device(), renderer.camera_binding(), 1000, renderer.surface_format());
 
         self.renderer = Some(renderer);
         self.sprite_pipeline = Some(sprite_pipeline);
@@ -301,37 +301,6 @@ impl RenderManager {
             },
         }
     }
-
-    /// Render a frame using a SpriteBatcher.
-    ///
-    /// This is a convenience method that extracts batches from the batcher.
-    /// Batches are submitted in deterministic order (min depth, then texture
-    /// handle) — HashMap iteration order would make cross-batch draw order
-    /// vary between runs.
-    pub fn render_batcher(
-        &mut self,
-        batcher: &SpriteBatcher,
-        textures: &HashMap<TextureHandle, TextureResource>,
-    ) -> Result<(), RendererError> {
-        let mut batch_refs: Vec<&SpriteBatch> = batcher.batches().values().collect();
-        batch_refs.sort_by(|a, b| {
-            let min_depth = |batch: &SpriteBatch| {
-                batch
-                    .instances
-                    .iter()
-                    .map(|i| i.depth)
-                    .min_by(f32::total_cmp)
-                    .unwrap_or(0.0)
-            };
-            min_depth(a)
-                .total_cmp(&min_depth(b))
-                .then_with(|| a.texture_handle.id.cmp(&b.texture_handle.id))
-                // Same-texture batches can differ only by clip.
-                .then_with(|| a.clip.cmp(&b.clip))
-        });
-        self.render(&batch_refs, &[], textures)
-    }
-
 
     /// Get the GPU device if the renderer is initialized.
     pub fn device(&self) -> Option<Arc<Device>> {

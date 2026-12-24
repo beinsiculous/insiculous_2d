@@ -72,6 +72,10 @@ fn render_panel_body(
 
 pub(crate) use drag_ghost::render_drag_ghost;
 
+/// How much of the scene the grid label's chip hides: enough that the label reads over any
+/// scene, short of a hole in the picture.
+const GRID_CHIP_OPACITY: f32 = 0.85;
+
 /// Scene view — grid info, viewport origin crosshair, and play-state border.
 ///
 /// Every overlay here maps through the VIEWPORT (the content area below the
@@ -89,12 +93,10 @@ pub(super) fn render_scene_view(
     };
     let theme = &editor.theme;
     let padding = layout::PADDING;
-    let content_x = bounds.x + padding;
-    let y = bounds.y + padding;
 
     // Authoring grid — a square, zoom-adaptive ruler drawn under everything
-    // else in the panel. The size label comes after so lines never strike
-    // through the text.
+    // else in the panel. The size label comes after, on a chip in the corner the
+    // toolbar strip never covers, so neither lines nor scene strike through it.
     if editor.view.grid {
         editor::render_grid_overlay(
             ui,
@@ -105,12 +107,12 @@ pub(super) fn render_scene_view(
         );
         // The game can use the top edge of the panel for its HUD while playing.
         if !editor.is_playing() {
-            ui.label_styled(
-                &format!("Grid: {}px", editor.grid_size()),
-                Vec2::new(content_x, y),
-                theme.text_muted,
-                theme.fonts.small,
-            );
+            let label = format!("Grid: {}px", editor.grid_size());
+            let width = ui.measure_text_styled(&label, theme.fonts.small).x + 2.0 * padding;
+            let height = layout::LINE_HEIGHT;
+            let chip = ui::Rect::new(bounds.x + padding, bounds.bottom() - padding - height, width, height);
+            ui.rect_rounded(chip, theme.chrome.with_alpha(GRID_CHIP_OPACITY), 3.0);
+            ui.label_in_bounds_styled(&label, chip, ui::TextAlign::Center, theme.text_secondary, theme.fonts.small, 0.0);
         }
     }
 

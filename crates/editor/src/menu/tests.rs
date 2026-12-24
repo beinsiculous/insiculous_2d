@@ -16,7 +16,7 @@ fn open_file_menu() -> MenuBar {
         MenuItem::separator(),
         MenuItem::action("Locked").with_enabled(false),
     ]));
-    bar.layout_titles(WINDOW.x);
+    bar.layout_titles(&UIContext::new(), WINDOW.x);
     bar.open_menu = Some(0);
     bar
 }
@@ -158,7 +158,7 @@ fn test_every_enabled_action_item_maps_through_action_for_menu_label() {
 fn test_every_shortcut_sits_right_of_its_label_inside_the_dropdown() {
     let theme = EditorTheme::default();
     let mut bar = MenuBar::editor_default();
-    bar.layout_titles(WINDOW.x);
+    bar.layout_titles(&UIContext::new(), WINDOW.x);
     bar.open_menu = Some(0);
     let mut ui = UIContext::new();
     let input = input::InputHandler::new();

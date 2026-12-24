@@ -6,7 +6,7 @@ use glam::{Vec2, Vec4};
 use renderer::{
     line_pipeline::LinePipeline,
     render_targets::{RenderTargets, HDR_FORMAT},
-    wgpu, Camera, Sprite, SpriteBatch, SpritePipeline, TextureFilter, TextureLoadConfig,
+    sprite::RunBuilder, wgpu, Camera, CameraBinding, Sprite, SpriteBatch, SpritePipeline, TextureFilter, TextureLoadConfig,
     TextureManager,
 };
 
@@ -16,14 +16,14 @@ const ROW_BYTES: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
 const PIXEL_BYTES: usize = 8;
 const GREEN: [u16; 3] = [0, 0x3c00, 0];
 const RED: [u16; 3] = [0x3c00, 0, 0];
-const HALF_RED: [u16; 3] = [0x3800, 0, 0];
+const HALF_RED_OVER_GREEN: [u16; 3] = [0x3800, 0x3800, 0];
 
 fn main() -> Result<(), Box<dyn Error>> {
     pollster::block_on(check_pixels())
 }
 
 async fn check_pixels() -> Result<(), Box<dyn Error>> {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions::default())
         .await?;
@@ -44,8 +44,8 @@ async fn check_pixels() -> Result<(), Box<dyn Error>> {
     let viewport = Vec2::new(WIDTH as f32, HEIGHT as f32);
     let strip = Sprite::new(sheet).with_scale(Vec2::new(viewport.x, 1.0));
 
-    // The engine submits the sheet batch first due to its minimum depth,
-    // even though its front strips are nearer than the green quad.
+    // The sheet's lowest strip is behind the green quad and its others are in
+    // front of it, so a pass that drew a texture at a time would get one wrong.
     let mut sheet_batch = SpriteBatch::new(sheet);
     sheet_batch.add_instance(
         strip
@@ -82,14 +82,16 @@ async fn check_pixels() -> Result<(), Box<dyn Error>> {
             .with_depth(1.0)
             .to_instance(),
     );
-    let batches = [&sheet_batch, &green_batch];
+    let mut runs = RunBuilder::new();
+    let batches: Vec<&SpriteBatch> = runs.build(&[&sheet_batch, &green_batch]).iter().collect();
 
     let targets = readback_targets(&device);
-    let mut pipeline = SpritePipeline::new(&device, 4);
-    pipeline.update_camera(&queue, &Camera::new(Vec2::ZERO, viewport));
+    let camera = CameraBinding::new(&device);
+    let mut pipeline = SpritePipeline::new(&device, &camera, 4);
+    camera.update(&queue, &Camera::new(Vec2::ZERO, viewport));
     pipeline.prepare_sprites(&queue, &batches);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    LinePipeline::new(&device, 1).draw_behind(&mut encoder, &targets, 0, None, wgpu::Color::BLACK);
+    LinePipeline::new(&device, &camera, 1).draw_behind(&mut encoder, &targets, 0, None, wgpu::Color::BLACK);
     pipeline.draw(&mut encoder, textures.textures(), &batches, &targets, None);
 
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -120,11 +122,11 @@ async fn check_pixels() -> Result<(), Box<dyn Error>> {
         });
     let timeout = Duration::from_secs(10);
     device.poll(wgpu::PollType::Wait {
-        submission_index: Some(submission),
+        submission_index: submission,
         timeout: Some(timeout),
     })?;
     mapped.recv_timeout(timeout)??;
-    let readback = buffer.slice(..).get_mapped_range();
+    let readback = buffer.slice(..).get_mapped_range().expect("the readback buffer is mapped");
     let pixel = |column, row| {
         let offset = row * ROW_BYTES as usize + column * PIXEL_BYTES;
         std::array::from_fn(|channel| {
@@ -145,8 +147,8 @@ async fn check_pixels() -> Result<(), Box<dyn Error>> {
     );
     let [red, green, blue] = pixel(1, 0);
     assert!(
-        red > 0 && red < RED[0] && green == 0 && blue == 0,
-        "without a cutoff the partial texel must still blend"
+        red > 0 && red < RED[0] && green > 0 && green < GREEN[1] && blue == 0,
+        "a translucent texel must blend over the farther quad, which is another texture's"
     );
     assert_eq!(
         pixel(1, 1),
@@ -155,8 +157,8 @@ async fn check_pixels() -> Result<(), Box<dyn Error>> {
     );
     assert_eq!(
         pixel(2, 1),
-        HALF_RED,
-        "a texel at the cutoff still fades with tint"
+        HALF_RED_OVER_GREEN,
+        "a texel at the cutoff still fades with tint, and the farther quad shows through"
     );
     assert_eq!(
         pixel(2, 2),
@@ -179,6 +181,7 @@ fn readback_targets(device: &wgpu::Device) -> RenderTargets {
         format: HDR_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     targets.hdr_view = targets
         .hdr_color

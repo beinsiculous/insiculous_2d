@@ -2,7 +2,6 @@
 //! plus the read-only string/u32 displays (moved from `editable_inspector.rs`
 //! for file size).
 
-use glam::Vec2;
 use ui::{Rect, UIContext};
 
 use crate::editable_inspector::draw_field_label;
@@ -78,10 +77,9 @@ pub fn display_string(
     let shown = crate::row_layout::ellipsize(value, value_budget, |s| {
         ui.measure_text_styled(s, style.label_font).x
     });
-    ui.label_styled(
-        &shown,
-        Vec2::new(layout.control_x, layout.pos.y + 4.0),
-        style.value_color,
-        style.label_font,
-    );
+    let bounds = Rect::new(layout.control_x, layout.pos.y, value_budget, style.row_height);
+    ui.label_in_bounds_styled(&shown, bounds, ui::TextAlign::Left, style.value_color, style.label_font, 0.0);
+    if shown != value {
+        ui.tooltip(bounds, value);
+    }
 }

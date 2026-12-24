@@ -550,3 +550,71 @@ fn confirming_analog_trigger_cleans_same_action_button_alias() {
         assert!((settings.move_x(PlayerId::P1, &handler) - 0.6).abs() < 0.01);
     }
 }
+
+/// Player two's own defaults for a game whose player one holds the arrows.
+fn defaults_off_the_arrows() -> PlayerBindings {
+    let mut defaults = crate::default_player_template(1);
+    for (action, engines, games) in [
+        (GameAction::MoveUp, KeyCode::ArrowUp, KeyCode::KeyI),
+        (GameAction::MoveDown, KeyCode::ArrowDown, KeyCode::KeyK),
+    ] {
+        defaults.unbind(action, &PlayerSource::Keyboard(engines));
+        defaults.bind(action, PlayerSource::Keyboard(games));
+    }
+    defaults
+}
+
+#[test]
+fn a_reset_to_a_games_defaults_passes_where_the_engines_would_take_the_other_players_key() {
+    let aim = GameAction::Custom(1);
+    let mut settings = InputSettings::default_two_player();
+    *settings.player_mut(PlayerId::P2).expect("P2") = defaults_off_the_arrows();
+    settings.player_mut(PlayerId::P1).expect("P1").bind(aim, PlayerSource::Keyboard(KeyCode::ArrowUp));
+    settings.rebind_with_swap(PlayerId::P2, GameAction::MoveUp, PlayerSource::Keyboard(KeyCode::KeyU)).expect("free");
+
+    let required = [aim, GameAction::MoveUp];
+    assert!(settings.clone().reset_player_to_defaults_for_actions(PlayerId::P2, &required).is_err());
+    settings.reset_player_to(PlayerId::P2, defaults_off_the_arrows(), &required).expect("nothing is in the way");
+
+    assert_eq!(settings.prompt_label(PlayerId::P2, GameAction::MoveUp), "I");
+    assert_eq!(settings.prompt_label(PlayerId::P1, aim), "UP", "player one keeps the key");
+    let recorded = settings.collected_edit_ops();
+    assert!(
+        matches!(recorded.last(), Some(crate::InputEditOp::ReplacePlayer { player: PlayerId::P2, .. })),
+        "a recovered save replays what the reset left: {recorded:?}"
+    );
+}
+
+#[test]
+fn a_reset_of_everyone_gives_players_past_the_games_defaults_the_engines() {
+    let mut settings = InputSettings::from_players((0..3).map(crate::default_player_template).collect());
+    let third = PlayerId(2);
+    settings.player_mut(third).expect("P3").bind(GameAction::MoveUp, PlayerSource::Keyboard(KeyCode::KeyI));
+    settings.assign_pad_swap(PlayerId::P1, Some(2)).expect("swapped with P3");
+    settings.reset_all_to(&[crate::default_player_template(0), defaults_off_the_arrows()]);
+    assert_eq!(settings.prompt_label(PlayerId::P1, GameAction::MoveUp), "W");
+    assert_eq!(settings.prompt_label(PlayerId::P2, GameAction::MoveUp), "I");
+    assert!(!settings.player(third).expect("P3").is_driven_by(GameAction::MoveUp, PlayerSource::Keyboard(KeyCode::KeyI)));
+    assert_eq!([PlayerId::P1, PlayerId::P2, third].map(|player| settings.pad_of(player)), [Some(0), Some(1), Some(2)]);
+}
+
+#[test]
+fn a_games_own_aim_is_the_stick_past_its_dead_zone_and_the_keys_otherwise() {
+    let aim = [0, 1, 2, 3].map(GameAction::Custom);
+    let mut settings = InputSettings::default_two_player();
+    let player = settings.player_mut(PlayerId::P1).expect("P1");
+    player.bind(aim[3], PlayerSource::Keyboard(KeyCode::KeyT));
+    player.bind(aim[1], PlayerSource::PadAxis(GamepadAxis::RightStickX, AxisDirection::Positive));
+
+    let mut handler = InputHandler::new();
+    let mut held = |event| {
+        handler.queue_event(event);
+        handler.process_queued_events();
+        settings.aim(PlayerId::P1, aim, 0.5, &handler)
+    };
+    let pushed = |amount| InputEvent::GamepadAxisUpdated(0, GamepadAxis::RightStickX, amount);
+    assert_eq!(held(InputEvent::KeyPressed(KeyCode::KeyT)), (0.0, 1.0));
+    assert_eq!(held(pushed(0.3)), (0.0, 1.0), "a drifting stick turns nothing");
+    assert_eq!(held(pushed(0.9)), (0.9, 0.0), "a pushed stick is the aim");
+    assert_eq!(held(pushed(0.0)), (0.0, 1.0));
+}

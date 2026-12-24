@@ -1,10 +1,10 @@
 //! Web boot phase: logging, asset prefetch, and DOM status reporting.
 //!
-//! On the web every asset must be in memory before the game constructs —
-//! loaders are synchronous on all targets. A game's wasm entry point runs
-//! [`preload_assets`] to fetch its generated `manifest.json` and every
-//! listed file into the [`common::vfs`] map, then calls `run_game` exactly
-//! like a native `main`.
+//! On the web every asset a game starts with must be in memory before the
+//! game constructs — loaders are synchronous on all targets. A game's wasm
+//! entry point runs [`preload_assets`] to fetch its generated `manifest.json`
+//! and the files it lists into the [`common::vfs`] map, then calls `run_game`
+//! exactly like a native `main`. The music arrives after the first frame.
 //!
 //! # Canonical VFS keys
 //! Each manifest entry is stored under `{base_url}/{entry}` — the same
@@ -20,6 +20,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
+
+use crate::fetch_retry::{Answer, Connection};
 
 /// One-way latch: this page has been left (navigation away, tab close, or a
 /// back/forward-cache freeze). The frame loop treats it as fatal — issue
@@ -342,8 +344,16 @@ pub fn query_param(name: &str) -> Option<String> {
     search_params.get(name)
 }
 
-/// Fetch `{base_url}/manifest.json` (a JSON array of relative paths) and
-/// every listed file into the VFS under `{base_url}/{entry}`.
+thread_local! {
+    /// The bundle's files a game can start without, by URL, from the boot until they are fetched.
+    static DEFERRED_URLS: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Fetch every file `{base_url}/manifest.json` lists into the VFS under `{base_url}/{entry}`,
+/// but for those `{base_url}/manifest.deferred.json` lists too: a game starts without its music,
+/// so its SoundFont is fetched once the first frame is up. Both are JSON arrays of relative
+/// paths, written by `scripts/build_wasm.sh`.
 ///
 /// `base_url` MUST be the same string the game passes to
 /// `GameConfig::with_asset_base_path` — keep both behind ONE constant (see
@@ -351,10 +361,10 @@ pub fn query_param(name: &str) -> Option<String> {
 /// read misses the map and each loader reports "not in vfs".
 pub async fn preload_assets(base_url: &str) -> Result<(), WebBootError> {
     set_boot_status("Loading assets…");
-    let manifest_url = format!("{base_url}/manifest.json");
-    let manifest_bytes = fetch_bytes(&manifest_url).await?;
-    let entries: Vec<String> = serde_json::from_slice(&manifest_bytes)
-        .map_err(|e| WebBootError(format!("bad {manifest_url}: {e}")))?;
+    let entries = fetch_path_list(&format!("{base_url}/manifest.json")).await?;
+    let deferred = fetch_path_list(&format!("{base_url}/manifest.deferred.json")).await?;
+    let (deferred, entries): (Vec<String>, Vec<String>) =
+        entries.into_iter().partition(|entry| deferred.contains(entry));
 
     let total = entries.len();
     for (index, entry) in entries.iter().enumerate() {
@@ -363,31 +373,111 @@ pub async fn preload_assets(base_url: &str) -> Result<(), WebBootError> {
         let bytes = fetch_bytes(&url).await?;
         common::vfs::insert(url, bytes);
     }
+    crate::deferred_assets::set_arriving(!deferred.is_empty());
+    let urls = deferred.into_iter().map(|entry| format!("{base_url}/{entry}")).collect();
+    DEFERRED_URLS.with(|slot| *slot.borrow_mut() = urls);
     set_boot_status("Starting…");
     Ok(())
 }
 
-/// Fetch one URL to bytes. HTTP errors (404 included) are ordinary
-/// `WebBootError`s naming the URL — never a panic.
-async fn fetch_bytes(url: &str) -> Result<Vec<u8>, WebBootError> {
-    let window =
-        web_sys::window().ok_or_else(|| WebBootError("no browser window".to_string()))?;
-    let response_value = JsFuture::from(window.fetch_with_str(url))
-        .await
-        .map_err(|e| WebBootError(format!("fetch {url}: {}", js_to_string(&e))))?;
-    let response: web_sys::Response = response_value
-        .dyn_into()
-        .map_err(|_| WebBootError(format!("fetch {url}: not a Response")))?;
-    if !response.ok() {
-        return Err(WebBootError(format!("fetch {url}: HTTP {}", response.status())));
+/// Fetch what the boot left for later, saying so on the status line. A file that never arrives
+/// costs the game its music and nothing else.
+pub(crate) fn fetch_deferred_assets() {
+    let urls = DEFERRED_URLS.with(|slot| std::mem::take(&mut *slot.borrow_mut()));
+    if urls.is_empty() {
+        return;
     }
-    let buffer_promise = response
-        .array_buffer()
-        .map_err(|e| WebBootError(format!("fetch {url}: {}", js_to_string(&e))))?;
-    let buffer = JsFuture::from(buffer_promise)
+    set_boot_status(LOADING_MUSIC_STATUS);
+    wasm_bindgen_futures::spawn_local(async move {
+        let mut missing = false;
+        for url in urls {
+            match fetch_bytes(&url).await {
+                Ok(bytes) => common::vfs::insert(url, bytes),
+                Err(error) => {
+                    log::error!("{error}");
+                    missing = true;
+                }
+            }
+        }
+        crate::deferred_assets::set_arriving(false);
+        // Another message may have taken the line since, and a lost device's must stay.
+        if boot_status().as_deref() == Some(LOADING_MUSIC_STATUS) {
+            set_boot_status(if missing { "The music did not load." } else { "" });
+        }
+    });
+}
+
+const LOADING_MUSIC_STATUS: &str = "Loading music…";
+
+async fn fetch_path_list(url: &str) -> Result<Vec<String>, WebBootError> {
+    serde_json::from_slice(&fetch_bytes(url).await?)
+        .map_err(|error| WebBootError(format!("bad {url}: {error}")))
+}
+
+/// Fetch one URL to bytes, under [`crate::fetch_retry`]'s deadlines and retries. A failure is an
+/// ordinary `WebBootError` naming the URL — never a panic.
+async fn fetch_bytes(url: &str) -> Result<Vec<u8>, WebBootError> {
+    let window = web_sys::window().ok_or_else(|| WebBootError("no browser window".to_string()))?;
+    let browser = Browser { window, controller: std::cell::RefCell::new(None) };
+    crate::fetch_retry::fetch_with_retries(&browser, url)
         .await
-        .map_err(|e| WebBootError(format!("fetch {url}: {}", js_to_string(&e))))?;
-    Ok(js_sys::Uint8Array::new(&buffer).to_vec())
+        .map_err(|failure| WebBootError(format!("fetch {url}: {failure}")))
+}
+
+/// The browser's own fetch, timer and abort, for [`crate::fetch_retry`].
+struct Browser {
+    window: web_sys::Window,
+    /// The latest attempt's. An aborted controller stays aborted, so each attempt has its own.
+    controller: std::cell::RefCell<Option<web_sys::AbortController>>,
+}
+
+impl Connection for Browser {
+    type Body = web_sys::Response;
+
+    async fn request(&self, url: &str) -> Result<Answer<web_sys::Response>, String> {
+        let controller = web_sys::AbortController::new().map_err(|error| js_to_string(&error))?;
+        let options = web_sys::RequestInit::new();
+        options.set_signal(Some(&controller.signal()));
+        self.controller.replace(Some(controller));
+        let response: web_sys::Response =
+            JsFuture::from(self.window.fetch_with_str_and_init(url, &options))
+                .await
+                .map_err(|error| js_to_string(&error))?
+                .dyn_into()
+                .map_err(|_| "not a Response".to_string())?;
+        let number = |name| {
+            let value = response.headers().get(name).ok().flatten()?;
+            value.trim().parse().ok()
+        };
+        Ok(Answer {
+            status: response.status(),
+            content_length: number("Content-Length"),
+            retry_after_seconds: number("Retry-After"),
+            body: response,
+        })
+    }
+
+    async fn read(&self, response: web_sys::Response) -> Result<Vec<u8>, String> {
+        let buffer = response.array_buffer().map_err(|error| js_to_string(&error))?;
+        let buffer = JsFuture::from(buffer).await.map_err(|error| js_to_string(&error))?;
+        Ok(js_sys::Uint8Array::new(&buffer).to_vec())
+    }
+
+    async fn sleep(&self, duration: std::time::Duration) {
+        let timer = js_sys::Promise::new(&mut |resolve, _reject| {
+            let milliseconds = i32::try_from(duration.as_millis()).unwrap_or(i32::MAX);
+            let _ = self
+                .window
+                .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, milliseconds);
+        });
+        let _ = JsFuture::from(timer).await;
+    }
+
+    fn abort(&self) {
+        if let Some(controller) = self.controller.take() {
+            controller.abort();
+        }
+    }
 }
 
 fn js_to_string(value: &JsValue) -> String {

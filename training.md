@@ -157,10 +157,10 @@ A comment earns its line by saying something the code cannot.
   audit sections, sprint names and pattern codes (`GPP-15`) never appear in
   source; the sentence that explains the decision does. A comment that is
   only a tag is deleted. The gate (bare `#42` counts; six-digit hex is
-  spared by the pattern — a match inside a string or a code span, like the
-  command API's `#<id>` examples, is inspected by hand, not excluded):
+  spared by the pattern) reads comments only, from the `//` on, so a string
+  that names a tool or an entity `#7` is no match:
   ```sh
-  grep -riEn "kimi|codex|astra|gemini|issue #[0-9]+|GPP-[0-9]+|audit §|\(#[0-9]+\)|#[0-9]{1,4}\b|Sprint [0-9]" crates src examples --include=*.rs
+  grep -riEn "//.*(kimi|codex|astra|gemini|issue #[0-9]+|GPP-[0-9]+|audit §|\(#[0-9]+\)|#[0-9]{1,4}\b|Sprint [0-9])" crates src examples --include=*.rs
   ```
   prints nothing. Nothing runs it at commit time: it is `/finish-task` Gate 3
   and part of every batch gate, run by hand.
@@ -421,6 +421,21 @@ Playback rules worth knowing:
   `frames`, a non-finite/non-positive `fps`, or a frame index past the last
   cell is an error naming the file and the clip. `load_sprite_sheet` validates
   **before** loading the texture, so a bad sheet leaves no handle behind.
+
+**What a master's tags become.** A clip is a list of cells at one rate, so the engine and
+`export_sheet.py` write out the tags that are not one already, the same way:
+
+| tag | cells of frames `a b c` |
+|---|---|
+| Reverse | `c b a` |
+| Ping-pong, looping | `a b c b`: neither end shows twice |
+| Ping-pong Reverse, looping | `c b a b` |
+| either ping-pong with a repeat of 1 | one way only, as Aseprite plays it |
+| frames held for different times | each repeated at the longest step they share: 100 ms and 200 ms become `a b b` at 10 fps |
+
+A tag of mixed durations may become at most 128 cells; past that the load names the tag and its
+step, since durations such as 100 ms and 33 ms share only 1 ms. A repeat other than 0 or 1 is
+refused.
 
 **Measured sheets (`SheetSpec`).** A game that draws pixel art at one art pixel per
 window pixel names each sheet once as a `SheetSpec` constant — the synced path, the

@@ -996,3 +996,12 @@ plans keep their Junie references as records of what was true when written.
 
 2026-12-14 — The derive crate's low-priority backlog (beinsiculous/insiculous_2d#92):
 - `ecs_macros` takes `ecs` as a development dependency, so its integration test and its doc example implement the real `ComponentMeta` instead of a restated copy. The tuple-struct and unit-struct arms of the field extraction are one arm.
+
+
+2026-12-23 — Editor look (beinsiculous/insiculous_2d#323):
+- A visual pass over the native editor from `coordination/editor-look/plan.md`: one chrome tone, dark field wells, cyan only for focus, selection and the active tool, flat menus with a mark column, type icons in the hierarchy, a neutral asset browser, useful empty states, and the F8 chat drawn from `ui::Theme`.
+- Values stay inside their boxes: an ellipsis and a tooltip at rest, caret-following scroll in edit, an asset slot shows the file name when the path does not fit, and a long tile name takes a second line. The inspector's minimum width rose from 200 to 280 points, its default.
+- The asset count is left out while an overlay's edge would cut it (`UIContext::label_whole_or_absent`).
+- The F8 chat stops above the status bar, and the demo lays its HUD out inside `game_ui_bounds()` (`beinsiculous/insiculous_2d#325`).
+- Theme tests hold 4.5:1 for text and 3:1 for icons and control edges. Text-fit tests load the shipped faces at 1.0 and 1.5.
+- Reviews: Codex on the plan, Kimi on the diff, Codex on the diff with the after captures, repeated on each round of fixes; every finding fixed or rebutted in writing.

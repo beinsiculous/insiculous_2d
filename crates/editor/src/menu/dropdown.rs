@@ -1,9 +1,18 @@
 //! Dropdown geometry and rendering for menu bars and context menus.
 
 use glam::Vec2;
-use ui::{Rect, UIContext};
-use crate::{theme::EditorTheme, layout::{PADDING, ROW_HEIGHT}};
+use ui::{Rect, UIContext, WidgetState};
+use crate::{icons::draw_chevron, theme::EditorTheme, layout::{PADDING, ROW_HEIGHT}};
 use super::{Menu, MenuBar, MenuItem, DROPDOWN_WIDTH};
+
+/// Space between the dropdown's edge and its rows.
+const PANEL_INSET: f32 = 4.0;
+/// The column at a row's left that holds the check mark, kept by unchecked rows too so
+/// every label starts at one x.
+pub(crate) const MARK_COLUMN: f32 = 24.0;
+/// The least space between a label and the shortcut or chevron at the row's right.
+const SHORTCUT_GAP: f32 = 24.0;
+const CHEVRON_BOX: f32 = 8.0;
 
 impl MenuBar {
     pub(super) fn render_open_dropdown(&mut self, ui: &mut UIContext, theme: &EditorTheme) -> Option<String> {
@@ -62,7 +71,7 @@ impl MenuBar {
             let covered = levels.iter().skip(depth + 1).any(|(_, child)| child.contains(mouse));
             ui.begin_overlay_in(ui::UiLayer::Modal, *bounds);
             ui.push_clip_rect(*bounds);
-            ui.panel_styled(*bounds, theme.surface_4, theme.popup_border, 1.0);
+            ui.panel_styled(*bounds, theme.surface_2, theme.popup_border, 1.0);
             for (index, item) in menu.items.iter().enumerate() {
                 let row = Self::dropdown_item_bounds(*bounds, index);
                 if let Some(label) = Self::render_item(ui, menu, index, row, theme, !covered) {
@@ -117,21 +126,21 @@ impl MenuBar {
         )
     }
 
-    /// The width at which every item's centred label clears its shortcut, drawn at the
-    /// row's right edge: twice the shortcut and its gaps, either side of the label; a label
-    /// with no shortcut also clears the checked marker at the row's left edge.
+    /// The width at which every item's label clears its shortcut or submenu chevron: the
+    /// mark column, the label, a gap and the trailing text, inside the panel's own inset.
     pub(crate) fn measured_width(ui: &UIContext, menu: &Menu, theme: &EditorTheme) -> f32 {
         menu.items
             .iter()
-            .filter_map(|item| match item {
-                MenuItem::Action { label, shortcut: Some(shortcut), .. } => {
-                    let label_width = ui.measure_text(label).x;
-                    let shortcut_width = ui.measure_text_styled(shortcut, theme.fonts.small).x;
-                    Some(label_width + 2.0 * (shortcut_width + 2.0 * PADDING) + 8.0)
-                }
-                MenuItem::Action { label, shortcut: None, .. } => Some(ui.measure_text(label).x + 4.0 * PADDING + 8.0),
-                MenuItem::Submenu { label, .. } => Some(ui.measure_text(&format!("{label} >")).x + 2.0 * PADDING),
-                _ => None,
+            .filter_map(|item| {
+                let trailing = match item {
+                    MenuItem::Action { shortcut: Some(shortcut), .. } => {
+                        SHORTCUT_GAP + ui.measure_text_styled(shortcut, theme.fonts.small).x
+                    }
+                    MenuItem::Submenu { .. } => SHORTCUT_GAP + CHEVRON_BOX,
+                    _ => 0.0,
+                };
+                let label_width = ui.measure_text_styled(item.label()?, theme.fonts.body).x;
+                Some(MARK_COLUMN + label_width + trailing + PADDING + 2.0 * PANEL_INSET)
             })
             .fold(DROPDOWN_WIDTH, f32::max)
     }
@@ -150,16 +159,16 @@ impl MenuBar {
     /// The row a dropdown draws item `index` in; a separator takes a row too.
     pub(crate) fn dropdown_item_bounds(dropdown_bounds: Rect, index: usize) -> Rect {
         Rect::new(
-            dropdown_bounds.x + 4.0,
+            dropdown_bounds.x + PANEL_INSET,
             dropdown_bounds.y + 4.0 + index as f32 * ROW_HEIGHT,
-            dropdown_bounds.width - 8.0,
+            dropdown_bounds.width - 2.0 * PANEL_INSET,
             ROW_HEIGHT,
         )
     }
 
     /// Render one flat dropdown for the context-menu caller, inside its existing scope.
     pub(crate) fn render_dropdown_static(ui: &mut UIContext, menu: &Menu, dropdown_bounds: Rect, theme: &EditorTheme) -> Option<String> {
-        ui.panel_styled(dropdown_bounds, theme.surface_4, theme.popup_border, 1.0);
+        ui.panel_styled(dropdown_bounds, theme.surface_2, theme.popup_border, 1.0);
         for index in 0..menu.items.len() {
             let bounds = Self::dropdown_item_bounds(dropdown_bounds, index);
             if let Some(label) = Self::render_item(ui, menu, index, bounds, theme, true) {
@@ -173,13 +182,10 @@ impl MenuBar {
         match &menu.items[index] {
             MenuItem::Action { label, shortcut, enabled, checked } => {
                 let id = format!("menu_item_{}_{}", menu.title, index);
-                let clicked = ui.button_styled(id.as_str(), label, bounds, *enabled && interactive);
-                if *checked {
-                    ui.rect(Rect::new(bounds.x + PADDING / 2.0, bounds.center().y - 3.0, 6.0, 6.0), theme.accent_cyan);
-                }
+                let clicked = menu_row(ui, theme, id.as_str(), bounds, *enabled && interactive);
+                draw_label(ui, theme, label, bounds, *checked, *enabled);
                 if let Some(shortcut) = shortcut {
-                    let shortcut_bounds = Rect::new(bounds.x, bounds.y, bounds.width - PADDING, bounds.height);
-                    ui.label_in_bounds_styled(shortcut, shortcut_bounds, ui::TextAlign::Right, theme.shortcut_hint, theme.fonts.small, 0.0);
+                    ui.label_in_bounds_styled(shortcut, bounds, ui::TextAlign::Right, theme.shortcut_hint, theme.fonts.small, PADDING);
                 }
                 if clicked { return Some(label.clone()); }
             }
@@ -189,14 +195,38 @@ impl MenuBar {
             }
             MenuItem::Submenu { label, checked, .. } => {
                 let id = format!("menu_submenu_{}_{}", menu.title, index);
-                ui.button_styled(id.as_str(), &format!("{label} >"), bounds, interactive);
-                if *checked {
-                    ui.rect(Rect::new(bounds.x + PADDING / 2.0, bounds.center().y - 3.0, 6.0, 6.0), theme.accent_cyan);
-                }
+                menu_row(ui, theme, id.as_str(), bounds, interactive);
+                draw_label(ui, theme, label, bounds, *checked, true);
+                let chevron = Rect::new(bounds.right() - PADDING - CHEVRON_BOX, bounds.y, CHEVRON_BOX, bounds.height);
+                draw_chevron(ui, chevron, true, theme.text_secondary);
             }
         }
         None
     }
+}
+
+/// One menu row's hit area and hover fill: flat until the pointer is on it, so the menu
+/// reads as a list rather than a stack of buttons. Returns true on a click.
+pub(crate) fn menu_row(ui: &mut UIContext, theme: &EditorTheme, id: impl Into<ui::WidgetId>, row: Rect, enabled: bool) -> bool {
+    let result = ui.interact(id, row, enabled);
+    if matches!(result.state, WidgetState::Hovered | WidgetState::Active) {
+        ui.rect_rounded(row, theme.menu_open_highlight, 2.0);
+    }
+    result.clicked
+}
+
+/// The mark of a checked row, in the column every row keeps free for it.
+pub(crate) fn draw_check(ui: &mut UIContext, theme: &EditorTheme, row: Rect) {
+    let left = Vec2::new(row.x + PADDING, row.center().y);
+    ui.line(left, left + Vec2::new(3.0, 3.0), theme.text_primary, 2.0);
+    ui.line(left + Vec2::new(3.0, 3.0), left + Vec2::new(8.0, -4.0), theme.text_primary, 2.0);
+}
+
+fn draw_label(ui: &mut UIContext, theme: &EditorTheme, label: &str, row: Rect, checked: bool, enabled: bool) {
+    if checked { draw_check(ui, theme, row); }
+    let color = if enabled { theme.text_primary } else { theme.text_muted };
+    let bounds = Rect::new(row.x + MARK_COLUMN, row.y, (row.width - MARK_COLUMN).max(0.0), row.height);
+    ui.label_in_bounds_styled(label, bounds, ui::TextAlign::Left, color, theme.fonts.body, 0.0);
 }
 
 fn inside_window(bounds: Rect, window: Vec2) -> Rect {

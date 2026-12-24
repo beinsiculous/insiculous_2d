@@ -153,6 +153,18 @@ impl RigidBody {
         self
     }
 
+    /// Whether `other` differs from this body at most in its velocities, which physics
+    /// writes back every frame, and its handle. The numbers are compared by their bits, so a
+    /// NaN equals itself and is pushed once instead of every frame.
+    pub(crate) fn has_same_config(&self, other: &RigidBody) -> bool {
+        self.body_type == other.body_type
+            && self.gravity_scale.to_bits() == other.gravity_scale.to_bits()
+            && self.linear_damping.to_bits() == other.linear_damping.to_bits()
+            && self.angular_damping.to_bits() == other.angular_damping.to_bits()
+            && self.can_rotate == other.can_rotate
+            && self.ccd_enabled == other.ccd_enabled
+    }
+
     // Note: there are intentionally no `apply_impulse`/`apply_force` methods
     // here. The `velocity` field is only read when the rapier body is first
     // created, so mutating it on a live body silently does nothing. Use
@@ -216,6 +228,27 @@ impl Collider {
     /// Create a circle collider
     pub fn circle_collider(radius: f32) -> Self {
         Self::new(ColliderShape::circle(radius))
+    }
+
+    /// Whether physics can build this collider, or why not: the shape has parts and
+    /// its sizes are above zero, and the friction and the restitution are not negative, all
+    /// of them finite. An invalid collider is refused with an error in the log and collides with nothing.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let shape = self.shape.flattened();
+        if shape.is_empty_compound() {
+            return Err("its compound shape has no parts");
+        }
+        if !shape.has_valid_dimensions() {
+            return Err("its shape has a size that is not above zero, or a number that is not finite");
+        }
+        if !self.offset.is_finite() {
+            return Err("its offset is not finite");
+        }
+        let is_valid = |coefficient: f32| coefficient.is_finite() && coefficient >= 0.0;
+        if !is_valid(self.friction) || !is_valid(self.restitution) {
+            return Err("its friction or restitution is negative or not finite");
+        }
+        Ok(())
     }
 
     /// Set the offset

@@ -14,7 +14,6 @@ mod stepping;
 mod tests;
 
 use std::collections::{HashMap, HashSet};
-use std::num::NonZeroUsize;
 
 use glam::Vec2;
 use rapier2d::prelude::*;
@@ -29,21 +28,32 @@ use self::stepping::CollisionPair;
 /// Default pixels-per-meter scale used when an invalid value is supplied.
 pub const DEFAULT_PIXELS_PER_METER: f32 = 100.0;
 
+/// How far apart two shapes may be and still count as touching: 0.2 px at the default scale.
+/// Rapier's own default reaches 2 px, which suits piles of boxes; in a game that acts on every
+/// contact it is a hit on something the ball has visibly not reached.
+const CONTACT_PREDICTION_METERS: f32 = 0.002;
+
+/// How far two resting shapes may sink into each other: 0.1 px at the default scale.
+const CONTACT_ERROR_METERS: f32 = 0.001;
+
+/// Below this a body may fall asleep. Rapier compares it with half the speed of the body's
+/// fastest point, so this is 0.4 m/s, where a slow body has always come to rest here; its own
+/// default would let knocked-about props creep on at a quarter of that.
+const SLEEP_THRESHOLD_METERS_PER_SECOND: f32 = 0.2;
+
 /// Configuration for the physics world
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PhysicsConfig {
-    /// Gravity vector in units per second squared
+    /// Gravity vector in units per second squared (must be finite; an invalid
+    /// one falls back to the default)
     pub gravity: Vec2,
     /// Number of solver iterations (maps to rapier's `num_solver_iterations`)
     pub solver_iterations: usize,
-    /// Number of additional friction iterations (maps to rapier's
-    /// `num_additional_friction_iterations`)
-    pub friction_iterations: usize,
     /// Pixels per meter scale factor (must be finite and > 0; invalid values
     /// fall back to [`DEFAULT_PIXELS_PER_METER`])
     pub pixels_per_meter: f32,
-    /// Whether a dynamic body that slows below rapier's threshold (0.4 m/s, 40 px/s
-    /// at the default scale) may fall asleep. A sleeping body stops dead and keeps
+    /// Whether a dynamic body may fall asleep once its fastest point, spin included,
+    /// slows below 0.4 m/s (40 px/s at the default scale) and stays there. A sleeping body stops dead and keeps
     /// still until a contact wakes it — right for things that come to rest, wrong
     /// where nothing should: a slow drifter in zero gravity freezes mid-flight, and
     /// a sensor passing through it never wakes it.
@@ -60,7 +70,6 @@ impl Default for PhysicsConfig {
         Self {
             gravity: Vec2::new(0.0, -980.0), // 9.8 m/s^2 * 100 pixels/meter
             solver_iterations: 16,   // Increased for better collision resolution
-            friction_iterations: 8,  // Increased for better stacking stability
             pixels_per_meter: DEFAULT_PIXELS_PER_METER,
             allow_sleeping: true,
         }
@@ -82,10 +91,9 @@ impl PhysicsConfig {
         self
     }
 
-    /// Set solver iterations (solver and additional friction iterations)
-    pub(crate) fn with_iterations(mut self, solver: usize, friction: usize) -> Self {
-        self.solver_iterations = solver;
-        self.friction_iterations = friction;
+    /// Set the number of solver iterations
+    pub(crate) fn with_solver_iterations(mut self, solver_iterations: usize) -> Self {
+        self.solver_iterations = solver_iterations;
         self
     }
 
@@ -112,6 +120,16 @@ fn sanitize_pixels_per_meter(value: f32) -> f32 {
     }
 }
 
+/// Replace a non-finite gravity, which would make every position NaN, by the default.
+fn sanitize_gravity(value: Vec2) -> Vec2 {
+    if value.is_finite() {
+        return value;
+    }
+    let default_gravity = PhysicsConfig::default().gravity;
+    log::warn!("Invalid gravity ({value}); falling back to default ({default_gravity})");
+    default_gravity
+}
+
 /// Physics world that manages rapier2d simulation
 pub struct PhysicsWorld {
     /// Rapier rigid body set
@@ -130,6 +148,8 @@ pub struct PhysicsWorld {
     impulse_joint_set: ImpulseJointSet,
     /// Multibody joint set
     multibody_joint_set: MultibodyJointSet,
+    /// Soft bodies: rapier's step and removals ask for the set; the engine never fills it
+    soft_body_set: SoftBodySet,
     /// CCD solver
     ccd_solver: CCDSolver,
     /// Integration parameters
@@ -164,13 +184,13 @@ impl PhysicsWorld {
         // Re-validate at entry: the config struct has public fields, so an
         // invalid scale can arrive without going through `with_scale`.
         config.pixels_per_meter = sanitize_pixels_per_meter(config.pixels_per_meter);
+        config.gravity = sanitize_gravity(config.gravity);
 
         let integration_parameters = IntegrationParameters {
-            // Rapier requires at least one solver iteration; floor at 1
-            // instead of silently substituting an unrelated value.
-            num_solver_iterations: NonZeroUsize::new(config.solver_iterations.max(1))
-                .unwrap_or(NonZeroUsize::MIN),
-            num_additional_friction_iterations: config.friction_iterations,
+            // Rapier requires at least one solver iteration.
+            num_solver_iterations: config.solver_iterations.max(1),
+            normalized_prediction_distance: CONTACT_PREDICTION_METERS,
+            normalized_allowed_linear_error: CONTACT_ERROR_METERS,
             ..IntegrationParameters::default()
         };
 
@@ -183,6 +203,7 @@ impl PhysicsWorld {
             narrow_phase: NarrowPhase::new(),
             impulse_joint_set: ImpulseJointSet::new(),
             multibody_joint_set: MultibodyJointSet::new(),
+            soft_body_set: SoftBodySet::new(),
             ccd_solver: CCDSolver::new(),
             integration_parameters,
             config,
@@ -209,6 +230,7 @@ impl PhysicsWorld {
         self.narrow_phase = NarrowPhase::new();
         self.impulse_joint_set = ImpulseJointSet::new();
         self.multibody_joint_set = MultibodyJointSet::new();
+        self.soft_body_set = SoftBodySet::new();
         self.ccd_solver = CCDSolver::new();
         self.entity_to_body.clear();
         self.body_to_entity.clear();

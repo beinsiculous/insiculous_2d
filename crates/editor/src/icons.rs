@@ -48,16 +48,34 @@ pub enum Icon {
     Up,
     /// Create an asset: a plus.
     New,
+    /// An entity that holds a camera: a body and its lens.
+    CameraEntity,
+    /// An entity that draws a picture: a framed landscape.
+    SpriteEntity,
+    /// An entity that makes sound: a speaker.
+    SoundEntity,
+    /// An entity that draws interface: a window with a title bar.
+    InterfaceEntity,
+    /// An entity that only collides: a box resting on a line.
+    BodyEntity,
+    /// An entity that draws the grid behind the scene: a hexagon.
+    BackdropEntity,
+    /// An entity with none of those: a diamond.
+    PlainEntity,
+    /// A script on an entity: angle brackets.
+    Script,
 }
 
 impl Icon {
-    /// Every icon: the tools, the transport, the view toggles, Reset Layout
-    /// and the overflow button.
-    pub const ALL: [Icon; 18] = [
+    /// Every icon: the tools, the transport, the view toggles, Reset Layout, the
+    /// overflow button, the asset browser's and the hierarchy's row types.
+    pub const ALL: [Icon; 26] = [
         Icon::Select, Icon::Move, Icon::Rotate, Icon::Scale,
         Icon::Play, Icon::Pause, Icon::Resume, Icon::Stop, Icon::Follow,
         Icon::Grid, Icon::Colliders, Icon::GameFrame, Icon::Snap,
         Icon::ResetLayout, Icon::More, Icon::Folder, Icon::Up, Icon::New,
+        Icon::CameraEntity, Icon::SpriteEntity, Icon::SoundEntity, Icon::InterfaceEntity,
+        Icon::BodyEntity, Icon::BackdropEntity, Icon::PlainEntity, Icon::Script,
     ];
 }
 
@@ -71,6 +89,9 @@ pub enum Stroke {
     /// A circle's outline: its centre and radius, the stroke centred on it.
     Ring(Vec2, f32),
 }
+
+/// Stroke width of a disclosure chevron.
+const CHEVRON_WEIGHT: f32 = 2.0;
 
 /// Lines to a quarter turn of an arc: short enough that the joints between
 /// them never show at the strip's sizes.
@@ -145,6 +166,35 @@ pub fn icon_strokes(icon: Icon) -> Vec<Stroke> {
         Icon::Folder => closed_polyline(&[(0.08, 0.25), (0.08, 0.82), (0.92, 0.82), (0.92, 0.33), (0.48, 0.33), (0.38, 0.18), (0.08, 0.18)]),
         Icon::Up => polylines(&[&[(0.22, 0.42), (0.5, 0.14), (0.78, 0.42)], &[(0.5, 0.14), (0.5, 0.86)]]),
         Icon::New => polylines(&[&[(0.5, 0.15), (0.5, 0.85)], &[(0.15, 0.5), (0.85, 0.5)]]),
+        Icon::CameraEntity => [
+            closed_polyline(&[(0.05, 0.25), (0.62, 0.25), (0.62, 0.75), (0.05, 0.75)]),
+            polylines(&[&[(0.62, 0.45), (0.95, 0.25), (0.95, 0.75), (0.62, 0.55)]]),
+        ]
+        .concat(),
+        Icon::SpriteEntity => [
+            closed_polyline(&[(0.06, 0.12), (0.94, 0.12), (0.94, 0.88), (0.06, 0.88)]),
+            polylines(&[&[(0.06, 0.78), (0.36, 0.46), (0.58, 0.7), (0.72, 0.56), (0.94, 0.78)]]),
+            vec![Stroke::Disc(Vec2::new(0.7, 0.33), 0.08)],
+        ]
+        .concat(),
+        Icon::SoundEntity => [
+            closed_polyline(&[(0.06, 0.36), (0.26, 0.36), (0.52, 0.12), (0.52, 0.88), (0.26, 0.64), (0.06, 0.64)]),
+            polylines(&[&[(0.7, 0.34), (0.78, 0.5), (0.7, 0.66)], &[(0.86, 0.2), (0.96, 0.5), (0.86, 0.8)]]),
+        ]
+        .concat(),
+        Icon::InterfaceEntity => [
+            closed_polyline(&[(0.06, 0.14), (0.94, 0.14), (0.94, 0.86), (0.06, 0.86)]),
+            polylines(&[&[(0.06, 0.38), (0.94, 0.38)]]),
+        ]
+        .concat(),
+        Icon::BodyEntity => [
+            closed_polyline(&[(0.22, 0.14), (0.78, 0.14), (0.78, 0.7), (0.22, 0.7)]),
+            polyline(&[(0.06, 0.9), (0.94, 0.9)]),
+        ]
+        .concat(),
+        Icon::BackdropEntity => closed_polyline(&[(0.5, 0.06), (0.88, 0.28), (0.88, 0.72), (0.5, 0.94), (0.12, 0.72), (0.12, 0.28)]),
+        Icon::PlainEntity => closed_polyline(&[(0.5, 0.1), (0.9, 0.5), (0.5, 0.9), (0.1, 0.5)]),
+        Icon::Script => polylines(&[&[(0.34, 0.2), (0.06, 0.5), (0.34, 0.8)], &[(0.66, 0.2), (0.94, 0.5), (0.66, 0.8)]]),
         Icon::More => polylines(&[&[(0.2, 0.2), (0.48, 0.5), (0.2, 0.8)], &[(0.52, 0.2), (0.8, 0.5), (0.52, 0.8)]]),
     }
 }
@@ -174,6 +224,19 @@ pub fn draw_icon(ui: &mut UIContext, icon: Icon, bounds: Rect, color: Color, wei
             }
         }
     }
+}
+
+/// Draw a disclosure chevron centred in `bounds`: pointing right while what it opens is
+/// `collapsed`, down once it is open. Strokes, so no font has to carry the glyph.
+pub(crate) fn draw_chevron(ui: &mut UIContext, bounds: Rect, collapsed: bool, color: Color) {
+    let center = bounds.center();
+    let points = if collapsed {
+        [Vec2::new(-2.0, -4.0), Vec2::new(2.0, 0.0), Vec2::new(-2.0, 4.0)]
+    } else {
+        [Vec2::new(-4.0, -2.0), Vec2::new(0.0, 2.0), Vec2::new(4.0, -2.0)]
+    };
+    ui.line(center + points[0], center + points[1], color, CHEVRON_WEIGHT);
+    ui.line(center + points[1], center + points[2], color, CHEVRON_WEIGHT);
 }
 
 /// `icon`'s strokes in `bounds`' pixels, as [`draw_icon`] draws them.

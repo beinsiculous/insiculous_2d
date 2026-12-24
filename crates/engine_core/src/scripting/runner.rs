@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use glam::Vec2;
-use input::{GameAction, InputHandler, InputSettings, PlayerId};
+use input::{InputHandler, InputSettings, PlayerId};
 use physics::{CollisionData, ContactPoint, PhysicsSystem};
 
 use common::Transform2D;
@@ -17,7 +17,7 @@ use super::commands::{current_velocity, ScriptCommands, ScriptCommandsHandle};
 use super::registry::{ScriptBehavior, ScriptRegistry};
 use super::rhai_backend::RhaiBackend;
 use super::view::{
-    clip_snapshot, solo_axes, EntityState, ScriptCollision, ScriptContact, ScriptView, SelfView,
+    action_names, clip_snapshot, solo_axes, EntityState, ScriptCollision, ScriptContact, ScriptView, SelfView,
 };
 
 mod reload;
@@ -340,41 +340,15 @@ impl ScriptRunner {
         let mut player_axes = Vec::with_capacity(player_count);
         let mut player_actions_active = Vec::with_capacity(player_count);
         let mut player_actions_just_activated = Vec::with_capacity(player_count);
-
-        let actions = [
-            ("action1", GameAction::Action1),
-            ("action2", GameAction::Action2),
-            ("action3", GameAction::Action3),
-            ("action4", GameAction::Action4),
-            ("moveup", GameAction::MoveUp),
-            ("movedown", GameAction::MoveDown),
-            ("moveleft", GameAction::MoveLeft),
-            ("moveright", GameAction::MoveRight),
-            ("menu", GameAction::Menu),
-            ("cancel", GameAction::Cancel),
-            ("select", GameAction::Select),
-        ];
-
-        for p in 0..player_count {
-            let pid = PlayerId(p as u8);
-            player_axes.push(Vec2::new(
-                players.move_x(pid, input),
-                players.move_y(pid, input),
-            ));
-
-            let mut active_set = HashSet::new();
-            let mut just_act_set = HashSet::new();
-            for (action_name, action_enum) in &actions {
-                if players.is_active(pid, *action_enum, input) {
-                    active_set.insert(action_name.to_string());
-                }
-                if players.just_activated(pid, *action_enum, input) {
-                    just_act_set.insert(action_name.to_string());
-                }
-            }
-            player_actions_active.push(active_set);
-            player_actions_just_activated.push(just_act_set);
+        for index in 0..player_count {
+            let player = PlayerId(index as u8);
+            player_axes.push(Vec2::new(players.move_x(player, input), players.move_y(player, input)));
+            let (active, just_activated) = action_names(players, &[player], input);
+            player_actions_active.push(active);
+            player_actions_just_activated.push(just_activated);
         }
+        let (solo_actions_active, solo_actions_just_activated) =
+            action_names(&players.solo(), &[PlayerId::P1, PlayerId::P2], input);
 
         ScriptView {
             delta_time,
@@ -386,6 +360,8 @@ impl ScriptRunner {
             solo_axes: solo_axes(players, input),
             player_actions_active,
             player_actions_just_activated,
+            solo_actions_active,
+            solo_actions_just_activated,
             clip_snapshots,
         }
     }

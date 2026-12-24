@@ -6,6 +6,9 @@ use crate::input_mapping::GameAction;
 
 use super::{PlayerBindings, PlayerId, PlayerSource};
 
+/// One player's default pad and controls, as a reset records them.
+pub type SlotDefaults = (Option<u32>, Vec<(GameAction, Vec<PlayerSource>)>);
+
 /// One committed input-settings mutation recorded in causal order so
 /// `Unreadable` storage recovery can replay exact local intent atomically.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +50,8 @@ pub enum InputEditOp {
     },
     ResetAll {
         persisted_count: usize,
+        /// The pad and controls of each player the game has defaults of its own for.
+        game_defaults: Vec<SlotDefaults>,
     },
     Bind {
         player: PlayerId,

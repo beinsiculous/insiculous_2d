@@ -68,6 +68,13 @@ pub(super) fn open_tile_menu(editor: &mut EditorContext, anchor: Vec2) {
     super::header::open_new_menu(editor, anchor, true);
 }
 
+/// Where a tile takes the pointer: its picture and the name under it, inside the grid.
+pub(super) fn hit_rect(slot: common::Rect, grid: common::Rect) -> common::Rect {
+    let top = slot.y.max(grid.y);
+    let bottom = (slot.bottom() + TILE_LABEL_HEIGHT).min(grid.bottom());
+    common::Rect::new(slot.x, top, slot.width, (bottom - top).max(0.0))
+}
+
 /// Press arms a drag (images, .rhai scripts, sounds, songs and SoundFonts); a plain click
 /// selects the tile.
 pub(super) fn tile_interaction(
@@ -85,8 +92,8 @@ pub(super) fn tile_interaction(
     if hovered {
         ui.rect_border(slot_ui, theme.hover_fill, 1.5, 4.0);
     }
-    // The label under the tile is ellipsized to the tile's width, so resting
-    // on it is how the full relative path is read.
+    // The label under the tile is the name alone, so resting on it is how the full
+    // relative path is read.
     ui.tooltip(slot_ui, &entry.relative_path);
 
     if let Some(texture) = entry.sprite_texture() {
@@ -132,6 +139,10 @@ pub(super) fn tile_interaction(
     }
 }
 
+/// Space between a tile's edge and what it holds.
+const TILE_INSET: f32 = 3.0;
+const BADGE_HEIGHT: f32 = 16.0;
+
 pub(super) fn render_tile(
     ui: &mut ui::UIContext,
     theme: &editor::EditorTheme,
@@ -142,12 +153,12 @@ pub(super) fn render_tile(
     let slot_ui = ui::Rect::new(slot.x, slot.y, slot.width, slot.height);
 
     // Tile background + content
-    let background = if selected { theme.selection_fill } else { theme.surface_3 };
+    let background = if selected { theme.selection_fill } else { theme.surface_2 };
     ui.rect_rounded(slot_ui, background, 4.0);
     match (entry.kind, entry.texture_handle) {
         (AssetKind::Image | AssetKind::Aseprite, Some(handle)) => {
             let (width, height) = entry.image_size.unwrap_or((1, 1));
-            let img = fit_rect(width, height, common::Rect::new(slot.x + 3.0, slot.y + 3.0, slot.width - 6.0, slot.height - 6.0));
+            let img = fit_rect(width, height, art_bounds(entry, slot));
             ui.image_region(
                 ui::Rect::new(img.x, img.y, img.width, img.height),
                 handle,
@@ -167,12 +178,12 @@ pub(super) fn render_tile(
             );
         }
         (AssetKind::Scene, _) => {
-            // Simple scene glyph: an accent page outline with a fold tick
+            // Simple scene glyph: a page outline with a fold tick
             let page = ui::Rect::new(slot.x + 20.0, slot.y + 12.0, slot.width - 40.0, slot.height - 24.0);
-            ui.rect_border(page, theme.accent_cyan, 1.5, 2.0);
+            ui.rect_border(page, theme.text_secondary, 1.5, 2.0);
             ui.rect(
                 ui::Rect::new(page.x + page.width - 12.0, page.y, 12.0, 2.0),
-                theme.accent_cyan,
+                theme.text_secondary,
             );
         }
         (_, _) => {
@@ -185,7 +196,7 @@ pub(super) fn render_tile(
                 &extension,
                 slot_ui,
                 ui::TextAlign::Center,
-                theme.accent_cyan,
+                theme.text_secondary,
                 theme.fonts.heading,
                 0.0,
             );
@@ -193,44 +204,69 @@ pub(super) fn render_tile(
     }
 
     if entry.has_sidecar && entry.kind == AssetKind::Image {
-        let badge = ui::Rect::new(slot.right() - 39.0, slot.y + 3.0, 36.0, 18.0);
+        let badge = ui::Rect::new(slot.right() - 39.0, slot.y + TILE_INSET, 36.0, BADGE_HEIGHT);
         ui.rect_rounded(badge, theme.surface_4, 2.0);
         ui.label_in_bounds_styled("sheet", badge, ui::TextAlign::Center, theme.text_primary, theme.fonts.small, 0.0);
     }
     if entry.kind == AssetKind::Companion {
-        let badge = ui::Rect::new(slot.right() - 47.0, slot.y + 3.0, 44.0, 18.0);
+        let badge = ui::Rect::new(slot.right() - 47.0, slot.y + TILE_INSET, 44.0, BADGE_HEIGHT);
         ui.rect_rounded(badge, theme.surface_4, 2.0);
         ui.label_in_bounds_styled("orphan", badge, ui::TextAlign::Center, theme.text_primary, theme.fonts.small, 0.0);
     }
 
-    // A name wider than the tile would bleed into its neighbours, so it is
-    // truncated here; the tile's tooltip and the status bar carry the full
-    // path.
-    let label = tile_label(&entry.name, |text| {
-        ui.measure_text_styled(text, theme.fonts.small).x
-    });
-    ui.label_in_bounds_styled(
-        &label,
-        ui::Rect::new(slot.x, slot.y + TILE_SIZE, TILE_SIZE, TILE_LABEL_HEIGHT),
-        ui::TextAlign::Center,
-        theme.text_secondary,
-        theme.fonts.small,
-        0.0,
-    );
+    draw_tile_label(ui, theme, &entry.name, slot);
 }
 
-/// The filename as it is drawn under a tile: truncated with an ellipsis to
+/// Draw a tile's name under it, on a second line when one is too narrow.
+fn draw_tile_label(ui: &mut ui::UIContext, theme: &EditorTheme, name: &str, slot: common::Rect) {
+    let lines = tile_label_lines(name, |text| ui.measure_text_styled(text, theme.fonts.small).x);
+    let line_height = TILE_LABEL_HEIGHT / 2.0;
+    for (index, line) in lines.iter().enumerate() {
+        let bounds = ui::Rect::new(slot.x, slot.y + TILE_SIZE + index as f32 * line_height, TILE_SIZE, line_height);
+        ui.label_in_bounds_styled(line, bounds, ui::TextAlign::Center, theme.text_secondary, theme.fonts.small, 0.0);
+    }
+}
+
+/// A name as the one or two lines it takes under a tile. It breaks after a word where the
+/// rest then fits, else where the tile ends, and keeps some of the stem beside a file's
+/// extension; only a name past two lines is truncated.
+fn tile_label_lines(name: &str, measure: impl Fn(&str) -> f32) -> Vec<String> {
+    if measure(name) <= TILE_SIZE {
+        return vec![name.to_string()];
+    }
+    let fitting = |(index, _): &(usize, char)| *index > 0 && measure(&name[..*index]) <= TILE_SIZE;
+    let breaks: Vec<usize> = name.char_indices().filter(fitting).map(|(index, _)| index).collect();
+    let extension_start = name.rfind('.').filter(|dot| *dot > 0).unwrap_or(name.len());
+    // Only where the rest then fits: a folder's dot starts no extension, and keeping to its
+    // left would cut a name that two lines hold whole.
+    let whole_breaks: Vec<usize> = breaks.iter().rev().copied()
+        .filter(|index| *index < extension_start && measure(&name[*index..]) <= TILE_SIZE)
+        .collect();
+    let after_a_word = whole_breaks.iter().find(|index| name[..**index].ends_with(['_', '-', ' ', '.']));
+    let Some(split) = after_a_word.or(whole_breaks.first()).or(breaks.last()).copied() else {
+        return vec![tile_label(name, measure)];
+    };
+    vec![name[..split].to_string(), tile_label(&name[split..], measure)]
+}
+
+/// Where a tile draws its picture: the whole tile, less a strip along the top when a badge
+/// stands there, so the badge never hides the art it describes.
+fn art_bounds(entry: &editor::AssetEntry, slot: common::Rect) -> common::Rect {
+    let top = if entry.has_sidecar && entry.kind == AssetKind::Image { BADGE_HEIGHT + 2.0 * TILE_INSET } else { TILE_INSET };
+    common::Rect::new(slot.x + TILE_INSET, slot.y + top, slot.width - 2.0 * TILE_INSET, slot.height - top - TILE_INSET)
+}
+
+/// One line of a tile's name: truncated with an ellipsis to
 /// the tile's own width according to the caller's measurement.
 pub(super) fn tile_label(name: &str, measure: impl Fn(&str) -> f32) -> String {
     editor::ellipsize(name, TILE_SIZE, measure)
 }
 
 pub(super) fn render_folder(ui: &mut ui::UIContext, theme: &EditorTheme, tile: &Tile, slot: common::Rect, selected: bool) {
-    ui.rect_rounded(slot, if selected { theme.selection_fill } else { theme.surface_3 }, 4.0);
+    ui.rect_rounded(slot, if selected { theme.selection_fill } else { theme.surface_2 }, 4.0);
     let icon = if tile.name == ".." { editor::icons::Icon::Up } else { editor::icons::Icon::Folder };
-    editor::icons::draw_icon(ui, icon, slot.shrink(16.0), theme.accent_cyan, 2.0);
-    let label = tile_label(&tile.name, |text| ui.measure_text_styled(text, theme.fonts.small).x);
-    ui.label_in_bounds_styled(&label, common::Rect::new(slot.x, slot.bottom(), TILE_SIZE, TILE_LABEL_HEIGHT), ui::TextAlign::Center, theme.text_secondary, theme.fonts.small, 0.0);
+    editor::icons::draw_icon(ui, icon, slot.shrink(16.0), theme.text_secondary, 2.0);
+    draw_tile_label(ui, theme, &tile.name, slot);
 }
 
 pub(super) fn folder_interaction(ui: &mut ui::UIContext, theme: &EditorTheme, tile: &Tile, slot: common::Rect) -> TileInteraction {
@@ -254,6 +290,20 @@ mod tests {
     const SLOT: common::Rect = common::Rect::new(40.0, 40.0, 72.0, 72.0);
 
     #[test]
+    fn a_long_name_takes_a_second_line_and_only_a_longer_one_is_cut() {
+        let measure = |text: &str| text.chars().count() as f32 * 6.0; // twelve to a line
+        assert_eq!(tile_label_lines("hero.png", measure), ["hero.png"]);
+        assert_eq!(tile_label_lines("wood_texture.png", measure), ["wood_", "texture.png"]);
+        assert_eq!(tile_label_lines("hero_idle.png", measure), ["hero_", "idle.png"], "never a lone extension");
+        assert_eq!(tile_label_lines("background12.png", measure), ["background1", "2.png"]);
+        assert_eq!(tile_label_lines("abcdefghijk.png", measure), ["abcdefghij", "k.png"]);
+        assert_eq!(tile_label_lines("hero.idle.png", measure), ["hero.", "idle.png"]);
+        assert_eq!(tile_label_lines("v1.environment_assets", measure), ["v1.environme", "nt_assets"], "a dotted folder, whole");
+        assert_eq!(tile_label_lines("backgroundsunset", measure), ["backgroundsu", "nset"]);
+        assert_eq!(tile_label_lines("a_very_long_background_name.png", measure), ["a_very_long_", "background_…"]);
+    }
+
+    #[test]
     fn the_master_thumbnail_uses_the_first_cells_region_and_aspect_ratio() {
         let mut ui = ui::UIContext::new();
         let first_cell = [0.0, 0.0, 0.25, 0.5];
@@ -275,6 +325,18 @@ mod tests {
         }));
     }
 
+    #[test]
+    fn a_tile_takes_the_pointer_on_its_name_and_never_over_the_header() {
+        let grid = common::Rect::new(0.0, 60.0, 400.0, 200.0);
+        let whole = hit_rect(common::Rect::new(40.0, 70.0, 72.0, 72.0), grid);
+        assert!(whole.contains(Vec2::new(76.0, 70.0 + 72.0 + TILE_LABEL_HEIGHT - 1.0)), "the name's second line");
+        let scrolled = hit_rect(common::Rect::new(40.0, 20.0, 72.0, 72.0), grid);
+        assert!(!scrolled.contains(Vec2::new(76.0, 50.0)), "the part under the header");
+        assert!(scrolled.contains(Vec2::new(76.0, 80.0)));
+        let gone = hit_rect(common::Rect::new(40.0, -100.0, 72.0, 72.0), grid);
+        assert_eq!(gone.height, 0.0);
+    }
+
     fn editor_with_a_song_tile() -> EditorContext {
         let mut editor = EditorContext::new();
         editor.asset_browser.current_folder = "music".into();
@@ -290,7 +352,7 @@ mod tests {
     }
 
     /// One frame of the grid's one tile, its presses acted on as the panel does.
-    fn tile_frame(editor: &mut EditorContext, ui: &mut ui::UIContext, input: &input::InputHandler) {
+    fn tile_frame(editor: &mut EditorContext, ui: &mut ui::UIContext, input: &input::InputHandler) -> TileInteraction {
         let pointer = input.mouse().position();
         let pointer = Vec2::new(pointer.x, pointer.y);
         ui.begin_frame_dt(input, Vec2::new(800.0, 600.0), 0.016);
@@ -301,6 +363,7 @@ mod tests {
         presses.record(&editor::TileId::file(&entry.relative_path), &tile);
         open_from_presses(editor, &presses, pointer);
         ui.end_frame();
+        tile
     }
 
     fn click(editor: &mut EditorContext, ui: &mut ui::UIContext, input: &mut input::InputHandler, button: MouseButton) {
@@ -311,6 +374,34 @@ mod tests {
         input.update();
         input.mouse_mut().handle_button_release(button);
         tile_frame(editor, ui, input);
+    }
+
+    #[test]
+    fn test_a_press_and_release_clicks_a_tile_and_a_press_that_moves_drags_it_and_never_clicks() {
+        for travel in [0.0, 20.0] {
+            let mut editor = editor_with_a_song_tile();
+            let (mut ui, mut input) = (ui::UIContext::new(), input::InputHandler::new());
+            input.mouse_mut().update_position(SLOT.center().x, SLOT.center().y);
+            input.mouse_mut().handle_button_press(MouseButton::Left);
+            let pressed = tile_frame(&mut editor, &mut ui, &input);
+            assert!(pressed.pressed && !pressed.clicked, "a press alone is no click");
+
+            // The pointer stays on the tile, so only the travel tells a drag from a click.
+            input.update();
+            input.mouse_mut().update_position(SLOT.center().x + travel, SLOT.center().y);
+            assert!(!tile_frame(&mut editor, &mut ui, &input).clicked);
+            let dragged = editor.drag_drop.dragging_payload().cloned();
+
+            input.update();
+            input.mouse_mut().handle_button_release(MouseButton::Left);
+            let released = tile_frame(&mut editor, &mut ui, &input);
+            if travel == 0.0 {
+                assert!(released.clicked && dragged.is_none());
+            } else {
+                assert!(!released.clicked, "a drag's release is not a click");
+                assert_eq!(dragged, Some(DragPayload::Song { path: "music/theme.mid".to_string() }));
+            }
+        }
     }
 
     #[test]

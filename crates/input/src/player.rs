@@ -34,7 +34,7 @@ pub use bindings::{
     PlayerBindings, SlotOrigin, LEGACY_AXIS_ALL, LEGACY_AXIS_DOWN, LEGACY_AXIS_LEFT,
     LEGACY_AXIS_RIGHT, LEGACY_AXIS_UP,
 };
-pub use edit_log::{DirectBindingEdit, InputEditOp};
+pub use edit_log::{SlotDefaults, DirectBindingEdit, InputEditOp};
 pub(crate) use swap_marks::mark_cross_player_swap;
 pub use swap_marks::SwappedIn;
 use edit_log::{collect_pending_direct_ops, direct_edit_to_op, is_redundant_in_log, next_slot_token};
@@ -242,6 +242,12 @@ impl InputSettings {
             return;
         }
         self.edit_log.push(op);
+    }
+
+    /// Record what `player` now has, whole.
+    pub(crate) fn record_replacement(&mut self, player: PlayerId) {
+        let op = self.players[player.index()].replace_op(player, &self.players);
+        self.record_edit_op(op);
     }
 
     /// Active game-declared required action policy (if any) used to validate
@@ -547,6 +553,28 @@ impl InputSettings {
             GamepadAxis::LeftStickY,
             input,
         )
+    }
+
+    /// The direction a game's own four actions (left, right, down, up) hold, as a second stick
+    /// beside movement: the bound stick once it is past `dead_zone`, and otherwise the keys and
+    /// buttons. The two never add up, so a drifting stick cannot turn what a key aims. A
+    /// Party Room phone's buttons count as keys.
+    pub fn aim(&self, player: PlayerId, actions: [GameAction; 4], dead_zone: f32, input: &InputHandler) -> (f32, f32) {
+        let direction = |amount: &dyn Fn(GameAction) -> f32| {
+            let [left, right, down, up] = actions.map(amount);
+            (right - left, up - down)
+        };
+        let bindings = self.player(player);
+        let remote = input.remote_players().player(player);
+        let stick = direction(&|action| bindings.map_or(0.0, |own| own.bound_axis_magnitude(action, input)));
+        if stick.0.hypot(stick.1) > dead_zone {
+            return stick;
+        }
+        direction(&|action| {
+            let held = bindings.is_some_and(|own| own.is_active_digital(action, input))
+                || remote.is_some_and(|phone| phone.is_action_active(action));
+            if held { 1.0 } else { 0.0 }
+        })
     }
 
     /// Digital direction (−1/0/+1 from non-axis sources) plus the analog

@@ -15,10 +15,6 @@ pub enum AudioError {
     #[error("Failed to initialize audio device: {0}")]
     DeviceInitError(String),
 
-    /// Failed to create an audio stream.
-    #[error("Failed to create audio stream: {0}")]
-    StreamError(String),
-
     /// Failed to load an audio file.
     #[error("Failed to load audio file: {0}")]
     LoadError(String),

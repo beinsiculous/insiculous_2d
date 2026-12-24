@@ -4,6 +4,10 @@ use common::camera::{Camera, CameraUniform};
 use wgpu::{BindGroup, BindGroupLayout, Buffer, Device, Queue};
 
 /// One camera uniform: buffer + bind-group layout + bind group, uploaded with `update`.
+///
+/// The renderer owns the one every pipeline binds. A clone is a handle to the same buffer, so a
+/// frame's one upload reaches them all.
+#[derive(Clone)]
 pub struct CameraBinding {
     buffer: Buffer,
     layout: BindGroupLayout,
@@ -12,16 +16,16 @@ pub struct CameraBinding {
 
 impl CameraBinding {
     /// Create a new camera uniform buffer and bind group.
-    pub fn new(device: &Device, label: &str) -> Self {
+    pub fn new(device: &Device) -> Self {
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(&format!("{label} Camera Uniform Buffer")),
+            label: Some("Camera Uniform Buffer"),
             size: std::mem::size_of::<CameraUniform>() as wgpu::BufferAddress,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some(&format!("{label} Camera Bind Group Layout")),
+            label: Some("Camera Bind Group Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX,
@@ -35,7 +39,7 @@ impl CameraBinding {
         });
 
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(&format!("{label} Camera Bind Group")),
+            label: Some("Camera Bind Group"),
             layout: &layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,

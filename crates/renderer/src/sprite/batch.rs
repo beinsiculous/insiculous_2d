@@ -1,6 +1,6 @@
 //! CPU-side sprite batching: grouping sprites by texture before GPU upload.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
@@ -188,7 +188,8 @@ impl SpriteBatch {
 /// stack so clipped UI regions scissor on the GPU.
 #[derive(Default)]
 pub struct SpriteBatcher {
-    batches: HashMap<(TextureHandle, Option<[u32; 4]>), SpriteBatch>,
+    /// Ordered, so that two frames of the same sprites hand their batches out alike.
+    batches: BTreeMap<(TextureHandle, Option<[u32; 4]>), SpriteBatch>,
     /// Clip applied to sprites added from now on (a cursor, not a filter).
     current_clip: Option<[u32; 4]>,
 }
@@ -261,7 +262,7 @@ impl SpriteBatcher {
     }
 
     /// Get all batches
-    pub fn batches(&self) -> &HashMap<(TextureHandle, Option<[u32; 4]>), SpriteBatch> {
+    pub fn batches(&self) -> &BTreeMap<(TextureHandle, Option<[u32; 4]>), SpriteBatch> {
         &self.batches
     }
 
@@ -387,6 +388,23 @@ mod tests {
             assert_eq!(batch.texture_handle, texture);
             assert_eq!(batch.clip, None, "game batches never carry a clip");
         }
+    }
+
+    /// Two frames of the same sprites hand their batches out in the same order, however the
+    /// sprites were added; an order that changed would swap two sprites at one depth.
+    #[test]
+    fn test_batches_come_in_one_order_whatever_order_their_sprites_were_added() {
+        let order = |textures: &[u32]| {
+            let mut batcher = SpriteBatcher::new();
+            for &id in textures {
+                batcher.add_sprite(&Sprite::new(TextureHandle { id }));
+            }
+            batcher.batches().keys().map(|(texture, _)| texture.id).collect::<Vec<_>>()
+        };
+        let forward: Vec<u32> = (1..=40).collect();
+        let backward: Vec<u32> = (1..=40).rev().collect();
+        assert_eq!(order(&backward), forward);
+        assert_eq!(order(&forward), forward);
     }
 
     /// `sort_all_batches` is what `engine_core` calls once per frame; every

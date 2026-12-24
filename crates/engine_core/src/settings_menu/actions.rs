@@ -311,10 +311,11 @@ impl SettingsMenu {
             }
             SettingsRow::ResetPlayer => {
                 let required = self.descriptor.required_actions();
-                match ctx
-                    .players
-                    .reset_player_to_defaults_for_actions(self.selected_player, &required)
-                {
+                let reset = match self.descriptor.default_bindings.get(self.selected_player.index()) {
+                    Some(defaults) => ctx.players.reset_player_to(self.selected_player, defaults.clone(), &required),
+                    None => ctx.players.reset_player_to_defaults_for_actions(self.selected_player, &required),
+                };
+                match reset {
                     Ok(_) => {
                         self.banner = Some(BannerMessage {
                             text: format!(
@@ -344,7 +345,7 @@ impl SettingsMenu {
                 false
             }
             SettingsRow::ResetAllControls => {
-                ctx.players.reset_all_to_defaults();
+                ctx.players.reset_all_to(&self.descriptor.default_bindings);
                 self.banner = Some(BannerMessage {
                     text: ctx
                         .strings

@@ -20,6 +20,7 @@ use glam::{Vec2, Vec4};
 use ui::UIContext;
 
 use crate::field_style::EditableFieldStyle;
+use crate::layout::GAP;
 use crate::row_layout::RowLayout;
 
 /// Draw one read-only row: the field's label and its value, both in the
@@ -35,6 +36,23 @@ pub(crate) fn value_row(
     muted.label_color = style.muted_color;
     muted.value_color = style.muted_color;
     crate::text_field::display_string(ui, label, value, layout, &muted);
+}
+
+/// Draw one read-only asset row: as [`value_row`], its path shortened from the front so the
+/// file name stays, as the editable slot does.
+pub(crate) fn path_row(
+    ui: &mut UIContext,
+    label: &str,
+    path: &str,
+    layout: RowLayout,
+    style: &EditableFieldStyle,
+) {
+    let mut muted = style.clone();
+    muted.label_color = style.muted_color;
+    muted.value_color = style.muted_color;
+    crate::field_widgets::draw_field_label(ui, label, &layout, &muted);
+    let slot = ui::Rect::new(layout.control_x - GAP, layout.pos.y, layout.available() + 2.0 * GAP, style.row_height);
+    crate::field_widgets::draw_slot_text(ui, path, slot, &muted);
 }
 
 /// A float as its editable field shows it (`ui::UIContext::float_input`

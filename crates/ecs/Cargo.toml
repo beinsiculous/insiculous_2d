@@ -15,7 +15,7 @@ glam = { workspace = true }
 
 [dev-dependencies]
 pollster = { workspace = true }
-criterion = "0.5"
+criterion = "0.8"
 ron = { workspace = true }
 
 [[bench]]

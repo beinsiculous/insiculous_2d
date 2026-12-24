@@ -39,6 +39,10 @@ const TITLE_BAND: f32 = 52.0;
 const HINT_BAND: f32 = 34.0;
 /// Inner padding on every side.
 const PADDING: f32 = 16.0;
+/// Padding above and below the rows of a window too short for its title.
+const COMPACT_PADDING: f32 = 4.0;
+/// Text size of a full-height row.
+const ROW_TEXT_SIZE: f32 = 16.0;
 /// Border thickness of the window frame.
 const BORDER: f32 = 2.0;
 /// Length of the corner accent ticks.
@@ -109,17 +113,52 @@ pub struct MenuPanel {
     center: Vec2,
     width: f32,
     rows: usize,
+    title_band: f32,
+    hint_band: f32,
+    vertical_padding: f32,
+    row_height: f32,
 }
 
 impl MenuPanel {
     pub fn new(title: &str, center: Vec2, width: f32, rows: usize) -> Self {
-        Self { title: title.to_string(), center, width, rows }
+        Self {
+            title: title.to_string(),
+            center,
+            width,
+            rows,
+            title_band: TITLE_BAND,
+            hint_band: HINT_BAND,
+            vertical_padding: PADDING,
+            row_height: ROW_HEIGHT,
+        }
+    }
+
+    /// This window made no taller than `max_height`: the hint goes first, then the title,
+    /// then the rows close up, so every row stays in sight and under the mouse.
+    pub(crate) fn fitted_to(mut self, max_height: f32) -> Self {
+        if self.panel_rect().height > max_height {
+            self.hint_band = 0.0;
+        }
+        if self.panel_rect().height > max_height {
+            self.title_band = 0.0;
+        }
+        if self.panel_rect().height > max_height {
+            self.vertical_padding = COMPACT_PADDING;
+            let rows_height = max_height - 2.0 * COMPACT_PADDING;
+            self.row_height = (rows_height / self.rows.max(1) as f32).clamp(0.0, ROW_HEIGHT);
+        }
+        self
+    }
+
+    /// The text size of a row, in step with its height.
+    fn row_text_size(&self) -> f32 {
+        ROW_TEXT_SIZE * self.row_height / ROW_HEIGHT
     }
 
     /// The window's bounds: title band + rows + hint band + padding,
     /// centered on `center`.
     pub fn panel_rect(&self) -> Rect {
-        let height = TITLE_BAND + self.rows as f32 * ROW_HEIGHT + HINT_BAND + 2.0 * PADDING;
+        let height = self.title_band + self.rows as f32 * self.row_height + self.hint_band + 2.0 * self.vertical_padding;
         Rect::new(
             self.center.x - self.width / 2.0,
             self.center.y - height / 2.0,
@@ -135,15 +174,19 @@ impl MenuPanel {
         let inset = PADDING + 2.0;
         Rect::new(
             rect.x + inset,
-            rect.y + PADDING + TITLE_BAND + index as f32 * ROW_HEIGHT,
+            rect.y + self.vertical_padding + self.title_band + index as f32 * self.row_height,
             rect.width - 2.0 * inset,
-            ROW_HEIGHT,
+            self.row_height,
         )
     }
 
     /// Which selectable row (if any) contains `pos` (window pixels).
-    /// The title band, hint band, and padding are not rows.
+    /// The title band, hint band, and padding are not rows, and rows closed up to nothing
+    /// take no mouse: they would all lie on one line.
     pub fn row_at(&self, pos: Vec2) -> Option<u8> {
+        if self.row_height == 0.0 {
+            return None;
+        }
         (0..self.rows).find(|&i| self.row_rect(i).contains(pos)).map(|i| i as u8)
     }
 
@@ -179,20 +222,22 @@ impl MenuPanel {
         ui.panel_styled(rect, color(style.background), color(style.border), BORDER);
 
         // Title + accent separator underneath it
-        ui.label_centered_styled(
-            &self.title,
-            Vec2::new(self.center.x, rect.y + PADDING + 14.0),
-            color(style.accent),
-            20.0,
-        );
-        let sep_y = rect.y + PADDING + TITLE_BAND - 14.0;
-        let sep_inset = PADDING + 6.0;
-        ui.panel_styled(
-            Rect::new(rect.x + sep_inset, sep_y, rect.width - 2.0 * sep_inset, 2.0),
-            color(style.accent),
-            color(style.accent),
-            0.0,
-        );
+        if self.title_band > 0.0 {
+            ui.label_centered_styled(
+                &self.title,
+                Vec2::new(self.center.x, rect.y + PADDING + 14.0),
+                color(style.accent),
+                20.0,
+            );
+            let sep_y = rect.y + PADDING + TITLE_BAND - 14.0;
+            let sep_inset = PADDING + 6.0;
+            ui.panel_styled(
+                Rect::new(rect.x + sep_inset, sep_y, rect.width - 2.0 * sep_inset, 2.0),
+                color(style.accent),
+                color(style.accent),
+                0.0,
+            );
+        }
 
         // Corner ticks: small accent L-marks just inside each corner
         for (cx, sx) in [(rect.x + 4.0, 1.0), (rect.x + rect.width - 4.0 - TICK_LEN, -1.0)] {
@@ -207,7 +252,7 @@ impl MenuPanel {
             }
         }
 
-        rect.y + PADDING + TITLE_BAND + ROW_HEIGHT / 2.0
+        rect.y + self.vertical_padding + self.title_band + self.row_height / 2.0
     }
 
     /// One selectable row at y-center `y`: the selection gets a translucent
@@ -230,12 +275,15 @@ impl MenuPanel {
         selected: bool,
         style: &MenuStyle,
     ) -> f32 {
+        if self.row_height == 0.0 {
+            return y;
+        }
         let rect = self.panel_rect();
         if selected {
             let inset = PADDING + 2.0;
             let bar = Vec4::new(style.accent.x, style.accent.y, style.accent.z, 0.18);
             ui.panel_styled(
-                Rect::new(rect.x + inset, y - ROW_HEIGHT / 2.0 + 4.0, rect.width - 2.0 * inset, ROW_HEIGHT - 8.0),
+                Rect::new(rect.x + inset, y - self.row_height * 0.37, rect.width - 2.0 * inset, self.row_height * 0.74),
                 color(bar),
                 color(bar),
                 0.0,
@@ -244,23 +292,29 @@ impl MenuPanel {
                 &format!("▶ {text}"),
                 Vec2::new(self.center.x, y),
                 color(text_color),
-                16.0,
+                self.row_text_size(),
             );
         } else {
-            ui.label_centered_styled(text, Vec2::new(self.center.x, y), color(text_color), 16.0);
+            ui.label_centered_styled(text, Vec2::new(self.center.x, y), color(text_color), self.row_text_size());
         }
-        y + ROW_HEIGHT
+        y + self.row_height
     }
 
     /// A non-selectable centered text row (status lines, prompts on
     /// game-over panels). Returns the next row's y.
     pub fn line(&self, ui: &mut UIContext, y: f32, text: &str, style: &MenuStyle) -> f32 {
-        ui.label_centered_styled(text, Vec2::new(self.center.x, y), color(style.text), 16.0);
-        y + ROW_HEIGHT
+        if self.row_height == 0.0 {
+            return y;
+        }
+        ui.label_centered_styled(text, Vec2::new(self.center.x, y), color(style.text), self.row_text_size());
+        y + self.row_height
     }
 
     /// Dim footer hint inside the bottom band of the window.
     pub fn hint(&self, ui: &mut UIContext, text: &str, style: &MenuStyle) {
+        if self.hint_band == 0.0 {
+            return;
+        }
         let rect = self.panel_rect();
         ui.label_centered_styled(
             text,

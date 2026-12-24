@@ -331,6 +331,14 @@ impl PlayerBindings {
         }
     }
 
+    /// Whether `source` drives `action`, a stick that a save from before sticks had bindings
+    /// still moves by included.
+    pub fn is_driven_by(&self, action: GameAction, source: PlayerSource) -> bool {
+        let by_an_old_save =
+            self.has_legacy_axis(action) && crate::rebind::legacy_implicit_source(action) == Some(source);
+        by_an_old_save || self.bindings(action).contains(&source)
+    }
+
     /// Remove one source from an action's bindings
     pub fn unbind(&mut self, action: GameAction, source: &PlayerSource) {
         if self.mapping.unbind(action, source) {

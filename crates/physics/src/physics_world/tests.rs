@@ -34,11 +34,22 @@ fn no_gravity_world() -> PhysicsWorld {
 fn slow_drifter_velocity(config: PhysicsConfig) -> Vec2 {
     let mut world = PhysicsWorld::new(config);
     let drifter = add_body(&mut world, Vec2::ZERO, floating_body(), Collider::circle_collider(30.0));
-    world.set_velocity(drifter, Vec2::new(35.0, 0.0), 0.3);
+    world.set_velocity(drifter, Vec2::new(35.0, 0.0), 0.1);
     for _ in 0..180 {
         world.step(DT);
     }
     world.get_body_velocity(drifter).expect("the drifter has a body").0
+}
+
+#[test]
+fn test_a_body_above_the_sleep_threshold_drifts_on() {
+    let mut world = no_gravity_world();
+    let drifter = add_body(&mut world, Vec2::ZERO, floating_body(), Collider::circle_collider(30.0));
+    world.set_velocity(drifter, Vec2::new(45.0, 0.0), 0.0);
+    for _ in 0..180 {
+        world.step(DT);
+    }
+    assert!(world.get_body_velocity(drifter).expect("the drifter has a body").0.x > 44.9);
 }
 
 #[test]
@@ -49,6 +60,28 @@ fn test_a_slow_drifter_sleeps_by_default_and_never_in_space() {
     );
     let drift = slow_drifter_velocity(PhysicsConfig::space());
     assert!((drift - Vec2::new(35.0, 0.0)).length() < 0.01, "in space it drifts on, got {drift:?}");
+}
+
+// === When a contact is reported ===
+
+/// Whether a ball `gap` px above a fixed block, falling at `speed`, touches it within one step.
+fn touches_in_one_step(gap: f32, speed: f32) -> bool {
+    let mut world = no_gravity_world();
+    add_body(&mut world, Vec2::ZERO, RigidBody::new_static(), Collider::box_collider(100.0, 20.0));
+    let ball = add_body(&mut world, Vec2::new(0.0, 20.0 + gap), floating_body(), Collider::circle_collider(10.0));
+    world.set_velocity(ball, Vec2::new(0.0, -speed), 0.0);
+    world.step(DT);
+    world.take_collision_events().iter().any(|collision| collision.event.started)
+}
+
+#[test]
+fn test_a_contact_is_reported_by_the_step_that_makes_it() {
+    assert!(touches_in_one_step(3.0, 300.0), "the ball crosses 3 px in a 5 px step");
+}
+
+#[test]
+fn test_a_ball_a_pixel_away_is_not_touching() {
+    assert!(!touches_in_one_step(1.0, 0.0));
 }
 
 // === Body lifecycle ===
@@ -96,6 +129,14 @@ fn test_invalid_pixels_per_meter_falls_back_to_the_default_and_bodies_still_fall
         (fallen - expected_fall).abs() < 0.02,
         "one 1/60 step at 980 px/s² falls about {expected_fall} px, got {fallen}"
     );
+}
+
+#[test]
+fn test_a_non_finite_gravity_falls_back_to_the_default() {
+    let world = PhysicsWorld::new(PhysicsConfig::new(Vec2::new(0.0, f32::NAN)));
+    assert_eq!(world.config().gravity, PhysicsConfig::default().gravity);
+    let world = PhysicsWorld::new(PhysicsConfig::new(Vec2::ZERO));
+    assert_eq!(world.config().gravity, Vec2::ZERO, "no gravity is a valid gravity");
 }
 
 // === Collision event state machine ===
@@ -237,7 +278,7 @@ fn test_compound_builds_one_rapier_part_per_leaf_on_the_collider_frame() {
             "a part is the leaf shape itself, not a wrapper"
         );
         assert_eq!(
-            (offset.translation.vector.x, offset.translation.vector.y),
+            (offset.translation.x, offset.translation.y),
             (0.0, 0.0),
             "parts sit on the collider's own frame: an identity offset, never re-centred"
         );

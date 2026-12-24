@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use rodio::buffer::SamplesBuffer;
-use rodio::Source;
+use rodio::{nz, Source};
 
 use super::*;
 use crate::loop_source::{LoopSlot, LoopSource};
@@ -34,16 +34,16 @@ fn wav(channels: u16, sample_rate: u32, frames: u32, level: i16) -> Vec<u8> {
     bytes
 }
 
-fn mono(samples: &[f32]) -> SamplesBuffer<f32> {
-    SamplesBuffer::new(1, 44_100, samples.to_vec())
+fn mono(samples: &[f32]) -> SamplesBuffer {
+    SamplesBuffer::new(nz!(1), nz!(44_100), samples.to_vec())
 }
 
-fn looping(samples: &[f32]) -> (LoopSource<SamplesBuffer<f32>>, LoopSlot<SamplesBuffer<f32>>) {
-    let slot: LoopSlot<SamplesBuffer<f32>> = Arc::new(Mutex::new(None));
+fn looping(samples: &[f32]) -> (LoopSource<SamplesBuffer>, LoopSlot<SamplesBuffer>) {
+    let slot: LoopSlot<SamplesBuffer> = Arc::new(Mutex::new(None));
     (LoopSource::new(mono(samples), Arc::clone(&slot)), slot)
 }
 
-fn pull(source: &mut LoopSource<SamplesBuffer<f32>>, count: usize) -> Vec<f32> {
+fn pull(source: &mut LoopSource<SamplesBuffer>, count: usize) -> Vec<f32> {
     source.by_ref().take(count).collect()
 }
 
@@ -105,7 +105,7 @@ fn a_header_with_no_body_or_bytes_that_do_not_decode_are_refused_and_the_old_byt
     let handle = manager.load_sound_from_bytes(original.clone()).expect("loads");
     let header_only = wav(1, 44_100, 1, 0)[..44].to_vec();
     assert!(
-        Decoder::new(Cursor::new(header_only.clone())).is_ok(),
+        RecordedSound::open(header_only.clone().into()).is_ok(),
         "the header alone opens a decoder, so a check that stops there would pass it"
     );
 

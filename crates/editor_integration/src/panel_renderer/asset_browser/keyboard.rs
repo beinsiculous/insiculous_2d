@@ -48,6 +48,7 @@ pub(in crate::panel_renderer) fn reveal_offset(top: f32, bottom: f32, offset: f3
 pub(super) fn mark_selected_tile(
     editor: &mut EditorContext,
     ui: &mut ui::UIContext,
+    below_header: common::Rect,
     slot_of: impl Fn(usize) -> common::Rect,
 ) {
     let state = &mut editor.asset_browser;
@@ -56,7 +57,9 @@ pub(super) fn mark_selected_tile(
         return;
     };
     let slot = slot_of(index);
+    ui.push_clip_rect(below_header);
     ui.rect_border(slot.expand(FOCUS_RING_OFFSET), editor.theme.focus_ring, 2.0, 4.0 + FOCUS_RING_OFFSET);
+    ui.pop_clip_rect();
     if std::mem::take(&mut editor.asset_browser.menu_requested) {
         super::tile::open_tile_menu(editor, Vec2::new(slot.x, slot.y + slot.height));
     }
@@ -70,11 +73,13 @@ mod tests {
 
     const SLOT: common::Rect = common::Rect::new(40.0, 40.0, TILE_SIZE, TILE_SIZE);
 
+    const GRID: common::Rect = common::Rect::new(0.0, 60.0, 400.0, 200.0);
+
     /// The focus rings drawn by one frame of [`mark_selected_tile`].
     fn rings_drawn(editor: &mut EditorContext) -> Vec<common::Rect> {
         let mut ui = ui::UIContext::new();
         ui.begin_frame(&input::InputHandler::new(), Vec2::new(800.0, 600.0));
-        mark_selected_tile(editor, &mut ui, |_| SLOT);
+        mark_selected_tile(editor, &mut ui, GRID, |_| SLOT);
         ui.end_frame();
         let ring = editor.theme.focus_ring;
         ui.draw_list()
@@ -107,6 +112,22 @@ mod tests {
         assert_eq!(rings_drawn(&mut editor), vec![SLOT.expand(FOCUS_RING_OFFSET)]);
         assert_eq!(editor.context_menu.labels(), vec!["New Folder…", "New Scene…", "New Script…", "New Sheet sidecar (loading…)", "New Song sidecar", "Rename…", "Delete…", "Open with the system default", "Open containing folder"]);
         assert!(!editor.asset_browser.menu_requested, "the request is answered once");
+    }
+
+    #[test]
+    fn test_the_focus_ring_is_clipped_below_the_header() {
+        let mut editor = EditorContext::new();
+        editor.asset_browser.apply_scan(editor::AssetScan { files: vec![], folders: vec![editor::AssetFolder { name: "sprites".into(), relative_path: "sprites".into() }] });
+        editor.asset_browser.selected = Some(editor::TileId::folder("sprites"));
+        editor.asset_browser.holds_keyboard = true;
+        let mut ui = ui::UIContext::new();
+        ui.begin_frame(&input::InputHandler::new(), Vec2::new(800.0, 600.0));
+        mark_selected_tile(&mut editor, &mut ui, GRID, |_| SLOT);
+        ui.end_frame();
+        let commands = ui.draw_list().commands();
+        let ring = commands.iter().position(|command| matches!(command, ui::DrawCommand::RectBorder { .. })).expect("a ring");
+        assert!(matches!(commands[ring - 1], ui::DrawCommand::PushClipRect { bounds } if bounds == GRID));
+        assert!(matches!(commands[ring + 1], ui::DrawCommand::PopClipRect));
     }
 
     #[test]

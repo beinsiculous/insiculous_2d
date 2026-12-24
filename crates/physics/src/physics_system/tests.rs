@@ -7,7 +7,7 @@ use glam::Vec2;
 use ecs::sprite_components::Transform2D;
 use ecs::{System, World, WorldHierarchyExt};
 
-use crate::components::{Collider, ColliderShape, RigidBody};
+use crate::components::{Collider, ColliderShape, RigidBody, RigidBodyType};
 use crate::test_support::{no_gravity_system, spawn_body};
 
 use super::{DeferredBodyOp, PhysicsSystem, MAX_STEPS_PER_UPDATE};
@@ -140,6 +140,15 @@ fn test_reset_body_and_set_velocity_apply_in_call_order_live_or_deferred() {
 }
 
 // === Fixed-timestep driver ===
+
+#[test]
+fn test_the_timing_getters_report_the_step_the_cap_and_the_time_not_yet_simulated() {
+    let mut system = PhysicsSystem::new();
+    assert_eq!(system.fixed_timestep(), 1.0 / 60.0);
+    assert_eq!(system.max_delta_time(), 0.1);
+    system.update(&mut World::new(), 1.5 / 60.0);
+    assert!((system.time_accumulator() - 0.5 / 60.0).abs() < 1e-6, "half a step waits for the next update");
+}
 
 #[test]
 fn test_catch_up_steps_are_capped_after_a_stall() {
@@ -326,27 +335,57 @@ fn test_kinematic_body_ignores_gravity_moves_to_its_target_and_is_not_pushed() {
 }
 
 #[test]
-fn test_live_rigid_body_config_edit_needs_the_body_rebuilt() {
-    // Pins the documented limitation: unlike Transform2D and Collider edits,
-    // a RigidBody config edit on a live body is not pushed into rapier.
-    // `clear()` rebuilds the body from the ECS and the edit takes effect.
+fn test_a_live_rigid_body_config_edit_applies_in_place_and_keeps_pose_and_velocity() {
     let mut world = World::new();
     let mut system = PhysicsSystem::new();
     let entity = spawn_body(&mut world, Vec2::new(0.0, 100.0), RigidBody::new_dynamic(), Collider::box_collider(32.0, 32.0));
+    system.set_velocity(entity, Vec2::new(60.0, 0.0), 1.0);
+    system.update(&mut world, DT);
+    system.update(&mut world, DT);
+    assert_eq!(system.external_edits_pushed_last_update(), 0, "the velocity writeback is no edit");
+
+    let falling = system.get_body_velocity(entity).expect("body").0;
+    let before = position_of(&world, entity);
+    let body = world.get_mut::<RigidBody>(entity).expect("body");
+    body.gravity_scale = 0.0;
+    body.can_rotate = false;
+    system.update(&mut world, DT);
+    assert_eq!(system.external_edits_pushed_last_update(), 1);
+    let (velocity, spin) = system.get_body_velocity(entity).expect("body");
+    assert!((velocity - falling).length() < 0.01, "gravity is off and the velocity kept: {falling} then {velocity}");
+    assert_eq!(spin, 0.0, "the rotation lock holds");
+    assert!((position_of(&world, entity) - before - falling * DT).length() < 0.01, "it moves on from where it was");
+
+    world.get_mut::<RigidBody>(entity).expect("body").angular_damping = f32::NAN;
+    system.update(&mut world, DT);
+    system.update(&mut world, DT);
+    assert_eq!(system.external_edits_pushed_last_update(), 0, "a value that is not a number is pushed once");
+
+    let body = world.get_mut::<RigidBody>(entity).expect("body");
+    body.angular_damping = 0.0;
+    body.linear_damping = 10.0;
+    system.update(&mut world, DT);
+    assert!(system.get_body_velocity(entity).expect("body").0.length() < falling.length() * 0.95, "the damping bites");
+}
+
+#[test]
+fn test_a_live_body_type_edit_stops_the_body_and_sets_it_falling_again() {
+    let mut world = World::new();
+    let mut system = PhysicsSystem::new();
+    let entity = spawn_body(&mut world, Vec2::ZERO, RigidBody::new_dynamic(), Collider::box_collider(32.0, 32.0));
     system.update(&mut world, DT);
 
-    world.get_mut::<RigidBody>(entity).expect("body").gravity_scale = 0.0;
-    let before = position_of(&world, entity).y;
+    world.get_mut::<RigidBody>(entity).expect("body").body_type = RigidBodyType::Static;
     system.update(&mut world, DT);
-    assert_eq!(system.external_edits_pushed_last_update(), 0, "a RigidBody edit is not detected as an external edit");
-    assert!(position_of(&world, entity).y < before, "the live body still falls under its old config");
+    let held = position_of(&world, entity);
+    assert_eq!(world.get::<RigidBody>(entity).expect("body").velocity, Vec2::ZERO, "and reports no speed");
+    system.update(&mut world, DT);
+    assert_eq!(position_of(&world, entity), held, "a static body stays");
 
-    system.clear();
-    world.get_mut::<RigidBody>(entity).expect("body").velocity = Vec2::ZERO;
+    world.get_mut::<RigidBody>(entity).expect("body").body_type = RigidBodyType::Dynamic;
     system.update(&mut world, DT);
-    let rebuilt = position_of(&world, entity).y;
     system.update(&mut world, DT);
-    assert_eq!(position_of(&world, entity).y, rebuilt, "the rebuilt body honours the edited gravity scale");
+    assert!(position_of(&world, entity).y < held.y, "a dynamic one falls");
 }
 
 #[test]

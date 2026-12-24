@@ -52,7 +52,8 @@ pub fn edit_vec2(
     .into_iter()
     .enumerate()
     {
-        ui.label_styled(badge, Vec2::new(slot.badge_x, pos.y + 4.0), color, style.axis_font);
+        let badge_bounds = Rect::new(slot.badge_x, input_y, badge_w[axis], input_height);
+        ui.label_in_bounds_styled(badge, badge_bounds, ui::TextAlign::Left, color, style.axis_font, 0.0);
         let bounds = Rect::new(slot.input_x, input_y, slot.input_width, input_height);
         let axis_value = if axis == 0 { value.x } else { value.y };
         let edited = ui.float_input(
@@ -159,12 +160,8 @@ pub fn edit_color(
     let mut new_value = value;
     let mut changed = false;
     for (badge, channel_value, subfield, slot, row_y) in channels {
-        ui.label_styled(
-            badge,
-            Vec2::new(slot.badge_x, row_y),
-            style.channel_labels[subfield],
-            style.channel_font,
-        );
+        let badge_bounds = Rect::new(slot.badge_x, row_y, 0.0, style.color_input_height);
+        ui.label_in_bounds_styled(badge, badge_bounds, ui::TextAlign::Left, style.channel_labels[subfield], style.channel_font, 0.0);
         let bounds = Rect::new(slot.input_x, row_y, slot.input_width, style.color_input_height);
         let edited = ui.float_input(
             FieldId::new(id.component_index, id.field_index, subfield),
@@ -191,5 +188,52 @@ pub fn edit_color(
         },
         swatch: preview_bounds,
         swatch_clicked,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::default_layout::INSPECTOR_MIN_WIDTH;
+    use crate::layout::PADDING;
+    use crate::row_layout::field_row;
+
+    /// The dock lets the inspector shrink this far, so every value has to stay readable
+    /// there: a channel shown as "0…" says nothing about the colour. The shipped faces
+    /// decide, since the placeholder metrics of a fontless context are narrower.
+    #[test]
+    fn test_pairs_and_colour_channels_show_whole_values_at_the_inspectors_minimum_width() {
+        for scale in [1.0, 1.5] {
+            let mut ui = UIContext::new();
+            let regular = ui.load_font(crate::fonts::EDITOR_FONT_REGULAR).expect("the shipped face");
+            let mono = ui.load_font(crate::fonts::EDITOR_FONT_MONO).expect("the shipped face");
+            ui.set_default_font(regular);
+            ui.set_theme(crate::EditorTheme::default().ui_theme());
+            ui.set_pixels_per_point(scale);
+            let mut style = crate::EditorTheme::default().editable_field_style();
+            style.numeric_font = Some(mono);
+            let width = INSPECTOR_MIN_WIDTH - 2.0 * PADDING;
+            let row = |y: f32| field_row(Vec2::new(PADDING + style.indent, y), PADDING, width, &style);
+
+            ui.begin_frame(&input::InputHandler::new(), Vec2::new(1280.0, 720.0));
+            edit_vec2(&mut ui, FieldId::new(0, 0, 0), "Ang. Velocity", Vec2::new(-100.0, -250.5), -500.0..=500.0, row(0.0), &style);
+            edit_color(&mut ui, FieldId::new(0, 1, 0), "Color", Vec4::new(0.1, 0.2, 0.3, 0.4), row(40.0), &style);
+            ui.end_frame();
+
+            let commands = ui.draw_list().commands();
+            for expected in ["Ang. Velocity", "-100.00", "-250.50", "0.10", "0.20", "0.30", "0.40"] {
+                assert!(
+                    commands.iter().any(|command| matches!(command,
+                        ui::DrawCommand::Text { data, .. } if data.text == expected)),
+                    "{expected} is drawn whole at scale {scale}"
+                );
+            }
+            for command in commands {
+                if let ui::DrawCommand::RectBorder { bounds, .. } = command {
+                    let edge = (PADDING + width) * scale;
+                    assert!(bounds.right() <= edge + 0.01, "a control ends at {}, past {edge}", bounds.right());
+                }
+            }
+        }
     }
 }

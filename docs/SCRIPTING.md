@@ -2,6 +2,15 @@
 
 Insiculous 2D provides an embedded scripting subsystem powered by [Rhai](https://rhai.rs) and native Rust descriptors. Scripts attach to entities via the `Scripts` component, providing lightweight game logic, movement controllers, collision handling, and state coordination.
 
+## Which language to write in
+
+**Games are written in Rust.** A game that wants a rule with inspector fields registers a native
+script through `Game::register_scripts` (`training.md` § Script Pattern).
+
+**Rhai is for the browser playground**, where there is no Rust compiler, and for data projects
+opened without a game crate. Its API is **frozen** (Jesse, 2026-12-23): fix bugs in the functions
+below, but add none, and do not port a Rust game to Rhai. The scripts already shipped keep working.
+
 ## Script File Structure
 
 Rhai scripts are stored as `.rhai` files within your project assets (for example `scripts/paddle.rhai`).
@@ -97,6 +106,8 @@ Read-only query methods across world state, input, and collisions:
   - `view.move_y(player_index)`: Vertical axis (-1.0 to 1.0)
   - `view.solo_move_x()`, `view.solo_move_y()`: Both players' axes as one person's, for a one-player
     mode. A key that a rebind swapped onto the other player is left out
+  - `view.solo_is_active(action_name)`, `view.solo_just_activated(action_name)`: Whether either
+    player holds or just pressed the action, for a one-player mode, by the same rule
   - `view.is_active(player_index, action_name)`: Whether button/action is held
   - `view.just_activated(player_index, action_name)`: Whether action was pressed this frame
 - **Collisions** (the `update` hook only; `early_update` runs before the physics step and sees none):
@@ -327,7 +338,9 @@ reset to the bodies.
 The authored scene sets `merge_seats: true` on the left tong (the normal single-player match) and
 `merge_seats: false` on the right. Making the right tong human is therefore an edit of its `ai`
 only: it becomes player 1's tong. A two-human match sets `merge_seats: false` on both, and each
-tong then reads its own authored player.
+tong then reads its own authored player. It sets it on the Ball and the scoreboard as well, whose serve and
+restart then answer every key bound to either player; merged, they leave out a key that one
+player's rebind moved onto the other, which one person did not ask for.
 
 The shared keys are the classic five (`left_score`, `right_score`, `last_scorer`, `serving`,
 `game_over`) plus the scoreboard-owned `winning_score` (`i32`, its `winning_score` parameter

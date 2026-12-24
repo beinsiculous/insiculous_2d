@@ -210,7 +210,9 @@ impl SoundEmitters {
 
     /// A binding emitter's stop, served in order with the triggers: ends the entity's
     /// source and counts the entity as seen, so a stop in its spawn frame is not undone
-    /// by `play_on_spawn` in the pass that follows.
+    /// by `play_on_spawn` in the pass that follows. Only a script asks for one, and
+    /// scripting sits behind `physics`.
+    #[cfg(feature = "physics")]
     pub(crate) fn stop_binding(&mut self, entity: EntityId, sources: &mut SoundSources, audio: &mut AudioManager) {
         self.seen.insert(entity);
         sources.end(entity, audio);

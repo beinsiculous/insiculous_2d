@@ -133,6 +133,14 @@ pub(crate) fn drawn_text(ui: &UIContext) -> String {
         .join(" ")
 }
 
+/// Where the last frame drew exactly `text`: a point inside it, for a click.
+pub(crate) fn text_center(ui: &UIContext, text: &str) -> Option<Vec2> {
+    ui.draw_list().commands().iter().find_map(|command| match command {
+        ui::DrawCommand::TextPlaceholder { text: drawn, position, .. } if drawn == text => Some(*position),
+        _ => None,
+    })
+}
+
 /// Run one UI frame at [`WINDOW`] around `body` and return what it returned.
 pub(crate) fn frame<T>(
     ui: &mut UIContext,

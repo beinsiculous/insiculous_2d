@@ -36,7 +36,7 @@ you introduced must be fixed properly — `#[allow(...)]` is not a fix.
 - No `#[allow(dead_code)]`, no `TODO:` left behind.
 - No tags in comments — say why, not where it was decided (`training.md`
   § Comment Policy). Run the gate and paste that it printed nothing:
-  `grep -riEn "kimi|issue #[0-9]+|GPP-[0-9]+|audit §|\(#[0-9]+\)|#[0-9]{1,4}\b|Sprint [0-9]" crates src examples --include=*.rs`
+  `grep -riEn "//.*(kimi|codex|astra|gemini|issue #[0-9]+|GPP-[0-9]+|audit §|\(#[0-9]+\)|#[0-9]{1,4}\b|Sprint [0-9])" crates src examples --include=*.rs`
 - The guides' pitfall tables still point at live tests, and the no-physics build
   still compiles: run both and paste that each printed its clean line:
   `scripts/check_guide_tests.sh` and `scripts/check_features.sh`.

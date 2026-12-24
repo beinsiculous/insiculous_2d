@@ -1,5 +1,5 @@
-//! The UI pass's draw order: every UI instance drawn back to front, in as few runs as
-//! the overlaps allow.
+//! A sprite pass's draw order: every instance drawn back to front, in as few runs as the
+//! overlaps allow.
 
 use glam::Vec2;
 
@@ -35,7 +35,7 @@ fn union(first: Bounds, second: Bounds) -> Bounds {
     (first.0.min(second.0), first.1.max(second.1))
 }
 
-/// Orders the UI pass into runs that draw strictly back to front, reusing its buffers
+/// Orders a pass into runs that draw strictly back to front, reusing its buffers
 /// from frame to frame so a steady frame allocates nothing.
 ///
 /// Batching by texture alone orders whole batches by their lowest depth, so a texture
@@ -48,9 +48,12 @@ fn union(first: Bounds, second: Bounds) -> Bounds {
 /// unless a run drawn after that one overlaps it on screen; otherwise it starts a run. So
 /// no instance is ever drawn before something it overlaps and is in front of, which is the
 /// only order a depth test can punch a hole in — while instances that overlap nothing
-/// between them still share one draw, as they did when the UI batched by texture.
+/// between them still share one draw, as when a pass batches by texture.
+///
+/// The game's sprites and the UI both need it, for one reason: a translucent texel writes
+/// depth as well, so what is behind it has to be drawn first to show through.
 #[derive(Default)]
-pub struct UiRunBuilder {
+pub struct RunBuilder {
     /// `(batch, instance)` indices of every instance, sorted into drawing order.
     order: Vec<(u32, u32)>,
     /// The runs; only the first `run_count` are this frame's. Later ones are kept for
@@ -64,12 +67,13 @@ pub struct UiRunBuilder {
     run_count: usize,
 }
 
-impl UiRunBuilder {
+impl RunBuilder {
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Build this frame's runs from `batches`, and return them in drawing order.
+    /// Build this frame's runs from `batches`, and return them in drawing order. Instances at
+    /// one depth draw in the order given: the batches', then each batch's own.
     pub fn build(&mut self, batches: &[&SpriteBatch]) -> &[SpriteBatch] {
         self.order.clear();
         for (batch_index, batch) in batches.iter().enumerate() {
@@ -81,12 +85,10 @@ impl UiRunBuilder {
         };
         // A total key, so the unstable sort (which allocates nothing) is deterministic.
         self.order.sort_unstable_by(|first, second| {
-            let ((first_batch, first_instance), (second_batch, second_instance)) = (instance(first), instance(second));
+            let ((_, first_instance), (_, second_instance)) = (instance(first), instance(second));
             first_instance
                 .depth
                 .total_cmp(&second_instance.depth)
-                .then_with(|| first_batch.texture_handle.id.cmp(&second_batch.texture_handle.id))
-                .then_with(|| first_batch.clip.cmp(&second_batch.clip))
                 .then_with(|| first.cmp(second))
         });
 
@@ -154,7 +156,7 @@ mod tests {
         batch.instances.iter().map(|instance| instance.depth).collect()
     }
 
-    // === UiRunBuilder ===
+    // === RunBuilder ===
 
     fn runs_summary(runs: &[SpriteBatch]) -> Vec<(u32, Vec<f32>)> {
         runs.iter().map(|run| (run.texture_handle.id, depths(run))).collect()
@@ -172,14 +174,14 @@ mod tests {
     /// The panel case: a glyph texture the HUD uses behind a panel and the panel's own text
     /// uses in front of it must draw in three runs, the panel's fill between its two uses.
     #[test]
-    fn test_ui_runs_draw_a_glyph_over_the_panel_it_sits_on_after_the_panel() {
+    fn test_runs_draw_a_glyph_over_the_panel_it_sits_on_after_the_panel() {
         let glyph = TextureHandle { id: 7 };
         let hud_zero = quad(0.0, 0.0, 10.0, 0.1);
         let panel_zero = quad(0.0, 0.0, 10.0, 0.9);
         let glyphs = batch_with(&[hud_zero, panel_zero], glyph);
         let fill = batch_with(&[quad(0.0, 0.0, 100.0, 0.5)], TextureHandle::WHITE);
 
-        let mut builder = UiRunBuilder::new();
+        let mut builder = RunBuilder::new();
         let runs = builder.build(&[&glyphs, &fill]);
 
         assert_eq!(
@@ -194,12 +196,12 @@ mod tests {
     /// between, so they join the first label's runs and the draw count stays at one per
     /// texture, as when the UI batched by texture alone.
     #[test]
-    fn test_ui_runs_merge_what_overlaps_nothing_in_between() {
+    fn test_runs_merge_what_overlaps_nothing_in_between() {
         let glyph = TextureHandle { id: 9 };
         let rects = batch_with(&[quad(0.0, 0.0, 20.0, 0.1), quad(100.0, 0.0, 20.0, 0.3)], TextureHandle::WHITE);
         let glyphs = batch_with(&[quad(0.0, 0.0, 5.0, 0.2), quad(100.0, 0.0, 5.0, 0.4)], glyph);
 
-        let mut builder = UiRunBuilder::new();
+        let mut builder = RunBuilder::new();
         let runs = builder.build(&[&rects, &glyphs]);
 
         assert_eq!(
@@ -209,21 +211,46 @@ mod tests {
         );
     }
 
+    /// A sheet drawn both behind and in front of another texture's sprite: the translucent one in
+    /// front waits for what it lets through, which batches ordered by lowest depth draw after it.
     #[test]
-    fn test_ui_runs_keep_a_clip_with_its_instances() {
+    fn test_runs_draw_a_translucent_sprite_after_the_other_textures_sprite_behind_it() {
+        let (sheet, crate_texture) = (TextureHandle { id: 1 }, TextureHandle { id: 2 });
+        let floor_and_ghost = batch_with(&[quad(0.0, 0.0, 50.0, -1.0), quad(0.0, 0.0, 10.0, 2.0)], sheet);
+        let crate_sprite = batch_with(&[quad(0.0, 0.0, 10.0, 1.0)], crate_texture);
+
+        let mut builder = RunBuilder::new();
+        let runs = builder.build(&[&floor_and_ghost, &crate_sprite]);
+
+        assert_eq!(runs_summary(runs), vec![(1, vec![-1.0]), (2, vec![1.0]), (1, vec![2.0])]);
+    }
+
+    /// Two sprites at one depth keep the order their batches were given in, which is how the game
+    /// pass decides between them.
+    #[test]
+    fn test_runs_keep_the_given_order_at_one_depth() {
+        let (first, second) = (TextureHandle { id: 9 }, TextureHandle { id: 3 });
+        let quads = [quad(0.0, 0.0, 10.0, 0.0)];
+        let mut builder = RunBuilder::new();
+        let runs = builder.build(&[&batch_with(&quads, first), &batch_with(&quads, second)]);
+        assert_eq!(runs_summary(runs), vec![(9, vec![0.0]), (3, vec![0.0])]);
+    }
+
+    #[test]
+    fn test_runs_keep_a_clip_with_its_instances() {
         let texture = TextureHandle { id: 4 };
         let unclipped = batch_with(&[quad(0.0, 0.0, 5.0, 0.2)], texture);
         let mut clipped = batch_with(&[quad(0.0, 0.0, 5.0, 0.3)], texture);
         clipped.clip = Some([1, 2, 3, 4]);
 
-        let mut builder = UiRunBuilder::new();
-        let runs = builder.build(&[&clipped, &unclipped]);
+        let mut builder = RunBuilder::new();
+        let runs = builder.build(&[&unclipped, &clipped]);
 
         assert_eq!(runs.iter().map(|run| run.clip).collect::<Vec<_>>(), vec![None, Some([1, 2, 3, 4])]);
     }
 
     #[test]
-    fn test_ui_runs_box_a_turned_quad_by_its_corners_and_a_turned_line_tightly() {
+    fn test_runs_box_a_turned_quad_by_its_corners_and_a_turned_line_tightly() {
         let mut turned = quad(0.0, 0.0, 10.0, 0.0);
         turned.rotation = std::f32::consts::FRAC_PI_4;
         let (min, max) = instance_bounds(&turned);
@@ -242,26 +269,26 @@ mod tests {
     /// A NaN position must not let a later quad slip past it: it is treated as covering
     /// everything, so the glyph drawn in front of it still waits for it.
     #[test]
-    fn test_ui_runs_treat_a_non_finite_quad_as_overlapping_everything() {
+    fn test_runs_treat_a_non_finite_quad_as_overlapping_everything() {
         let glyph = TextureHandle { id: 5 };
         let mut broken = quad(0.0, 0.0, 10.0, 0.5);
         broken.position = [f32::NAN, 0.0];
         let fill = batch_with(&[broken], TextureHandle::WHITE);
         let glyphs = batch_with(&[quad(500.0, 500.0, 4.0, 0.1), quad(900.0, 900.0, 4.0, 0.9)], glyph);
 
-        let mut builder = UiRunBuilder::new();
+        let mut builder = RunBuilder::new();
         let runs = builder.build(&[&glyphs, &fill]);
 
         assert_eq!(runs.len(), 3, "the front glyph does not join the run drawn before the broken quad");
     }
 
     #[test]
-    fn test_ui_runs_reuse_their_buffers_and_forget_last_frame() {
+    fn test_runs_reuse_their_buffers_and_forget_last_frame() {
         let texture = TextureHandle { id: 2 };
         let busy = batch_with(&[quad(0.0, 0.0, 5.0, 0.1), quad(0.0, 0.0, 5.0, 0.2)], texture);
         let quiet = batch_with(&[quad(0.0, 0.0, 5.0, 0.1)], texture);
 
-        let mut builder = UiRunBuilder::new();
+        let mut builder = RunBuilder::new();
         assert_eq!(builder.build(&[&busy]).len(), 1);
         assert_eq!(runs_summary(builder.build(&[&quiet])), vec![(2, vec![0.1])], "no instance left over");
         assert!(builder.build(&[]).is_empty());

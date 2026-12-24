@@ -8,17 +8,20 @@
 //! child modules.
 
 use std::collections::HashMap;
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
+use rodio::cpal;
+use rodio::mixer::Mixer;
+use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
 use common::clamp_volume;
 
 use crate::error::{AudioError, AudioResult};
 use crate::loop_source::{LoopSlot, LoopSource};
 use crate::pan_source::{PanLevel, PanSource};
+use crate::recorded_sound::RecordedSound;
 use crate::sound::{Bus, PlaybackId, SoundFormat, SoundHandle, SoundSettings};
 
 mod music;
@@ -27,6 +30,8 @@ mod playback;
 mod reload;
 pub(crate) mod song;
 
+#[cfg(test)]
+mod output_loss_tests;
 #[cfg(test)]
 mod reload_tests;
 #[cfg(test)]
@@ -46,8 +51,69 @@ fn clamp_speed(speed: f32) -> f32 {
     speed.max(0.1)
 }
 
-/// What a loaded sound plays through: a decoder over its shared bytes.
-type SoundDecoder = Decoder<Cursor<Arc<[u8]>>>;
+/// The callback a stream reports its errors to, on a thread of the audio backend: an error
+/// that ends the stream sets `lost`, which the next `update` acts on. A backend also reports
+/// errors its stream plays on after, a busy device among them, so only the two kinds that
+/// mean the stream is gone count.
+fn stream_error_callback(lost: Arc<AtomicBool>) -> impl FnMut(cpal::Error) + Clone + Send + 'static {
+    move |error| match error.kind() {
+        cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated => {
+            if !lost.swap(true, Ordering::AcqRel) {
+                log::warn!("Audio stream lost: {error}");
+            }
+        }
+        _ => log::debug!("Audio stream: {error}"),
+    }
+}
+
+/// Open the default output device, or failing that any other that opens. This is rodio's
+/// `open_default_sink`, which takes no error callback, with one.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_device(lost: Arc<AtomicBool>) -> AudioResult<MixerDeviceSink> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+
+    let on_error = stream_error_callback(lost);
+    DeviceSinkBuilder::from_default_device()
+        .and_then(|builder| builder.with_error_callback(on_error.clone()).open_stream())
+        .or_else(|default_error| {
+            let Ok(devices) = cpal::default_host().output_devices() else {
+                return Err(default_error);
+            };
+            devices
+                .filter(|device| {
+                    device
+                        .description()
+                        .is_ok_and(|description| description.driver().is_some_and(|driver| driver != "null"))
+                })
+                .find_map(|device| {
+                    DeviceSinkBuilder::from_device(device)
+                        .and_then(|builder| builder.with_error_callback(on_error.clone()).open_sink_or_fallback())
+                        .ok()
+                })
+                .ok_or(default_error)
+        })
+        .map_err(|error| AudioError::DeviceInitError(error.to_string()))
+}
+
+/// Open the browser's output. The host is asked for by name because cpal's default host
+/// panics in a browser without Web Audio, which would stop the game over its sound.
+#[cfg(target_arch = "wasm32")]
+fn open_device(lost: Arc<AtomicBool>) -> AudioResult<MixerDeviceSink> {
+    use cpal::{host_from_id, traits::HostTrait, HostId};
+
+    let host = host_from_id(HostId::WebAudio).map_err(|error| AudioError::DeviceInitError(error.to_string()))?;
+    let device = host
+        .default_output_device()
+        .ok_or_else(|| AudioError::DeviceInitError("the browser has no audio output".to_string()))?;
+    DeviceSinkBuilder::from_device(device)
+        .and_then(|builder| builder.with_error_callback(stream_error_callback(lost)).open_stream())
+        .map_err(|error| AudioError::DeviceInitError(error.to_string()))
+}
+
+/// The channel count and rate `source` reports now.
+fn sound_format(source: &impl Source) -> SoundFormat {
+    SoundFormat { channels: source.channels().get(), sample_rate: source.sample_rate().get() }
+}
 
 /// Cached sound data that can be played multiple times.
 struct SoundData {
@@ -58,7 +124,7 @@ struct SoundData {
 
 /// Active sound playback instance.
 struct ActiveSound {
-    sink: Sink,
+    sink: Player,
     /// Which playback this is (used by [`AudioManager::stop_playback`]).
     playback: PlaybackId,
     /// Which loaded sound this instance plays (used by [`AudioManager::stop`]).
@@ -70,16 +136,16 @@ struct ActiveSound {
     pan: Arc<PanLevel>,
     /// A loop's replacement, which it takes at its next boundary; `None` for a one-shot,
     /// which finishes on the bytes it started with.
-    slot: Option<LoopSlot<SoundDecoder>>,
+    slot: Option<LoopSlot<RecordedSound>>,
     /// The channels and rate of the bytes the instance plays, or of those it will take at
     /// its boundary.
     format: SoundFormat,
 }
 
 /// A caller-built source playing under a bus (see [`AudioManager::play_source`]).
-/// The sink is kept because dropping a rodio `Sink` stops its source.
+/// The sink is kept because dropping a rodio `Player` stops its source.
 struct ActiveSource {
-    sink: Sink,
+    sink: Player,
     bus: Bus,
 }
 
@@ -87,7 +153,7 @@ struct ActiveSource {
 /// replayed by [`AudioManager::enable_output`] — one slot for both kinds, so the
 /// last request wins across them. A recorded track stores the path, not the
 /// bytes: the VFS re-read is cheap (an in-memory map on the web) and
-/// `Decoder::new` only parses headers, so no full decode happens at replay
+/// `RecordedSound::open` only parses headers, so no full decode happens at replay
 /// time. A song is kept built, so nothing can refuse it once the gesture comes.
 enum PendingMusic {
     Recorded {
@@ -100,10 +166,13 @@ enum PendingMusic {
 
 /// Live connection to an audio output device.
 pub(super) struct AudioOutput {
-    /// Audio output stream (must be kept alive).
-    _stream: OutputStream,
-    /// Handle to the output stream for creating sinks.
-    handle: OutputStreamHandle,
+    /// What every player mixes into.
+    mixer: Mixer,
+    /// Set by the stream's error callback once the stream is gone.
+    lost: Arc<AtomicBool>,
+    /// The open device, held because dropping it closes the stream; `None` in a test, whose
+    /// mixer nothing plays.
+    _device: Option<MixerDeviceSink>,
 }
 
 /// Manages audio playback for the game engine.
@@ -140,7 +209,7 @@ pub struct AudioManager {
     /// Caller-built sources still playing.
     active_sources: Vec<ActiveSource>,
     /// Current background music sink.
-    music_sink: Option<Sink>,
+    music_sink: Option<Player>,
     /// Music requested while disabled, started when a device connects.
     pending_music: Option<PendingMusic>,
     /// The recorded track last asked for, for a host that stops it and asks again.
@@ -218,6 +287,7 @@ impl AudioManager {
 
     /// Whether an output device is connected. `false` means sounds and recorded
     /// music no-op; a song still runs on the virtual clock (see the type docs).
+    /// A device lost while playing reads `false` from the next `update`.
     #[must_use]
     pub fn is_enabled(&self) -> bool {
         self.output.is_some()
@@ -235,33 +305,46 @@ impl AudioManager {
     /// created outside a user gesture, so the engine calls this from the
     /// first activation gesture. Constructing the stream inside that gesture
     /// lets the browser run the context immediately.
+    ///
+    /// It is also the way back from a lost device: it opens the current default one, and
+    /// the game plays again what it wants playing.
     pub fn enable_output(&mut self) -> AudioResult<()> {
+        self.release_lost_output();
         if self.output.is_some() {
             return Ok(());
         }
 
-        #[cfg(target_arch = "wasm32")]
-        // CPAL has one browser output device. Opening it directly lets the
-        // AudioContext constructor report availability without CPAL's eval probe.
-        let output = OutputStream::try_from_device(&rodio::cpal::platform::WebAudioDevice.into());
-        #[cfg(not(target_arch = "wasm32"))]
-        let output = OutputStream::try_default();
+        let lost = Arc::new(AtomicBool::new(false));
+        let mut device = open_device(Arc::clone(&lost))?;
+        // The manager closes the device on purpose; rodio would print a warning about it.
+        device.log_on_drop(false);
+        self.connect_output(AudioOutput { mixer: device.mixer().clone(), lost, _device: Some(device) });
+        Ok(())
+    }
 
-        let (stream, stream_handle) =
-            output.map_err(|error| AudioError::DeviceInitError(error.to_string()))?;
-
-        self.output = Some(AudioOutput {
-            _stream: stream,
-            handle: stream_handle,
-        });
+    /// Play through `output` from now on, starting what waited for one.
+    fn connect_output(&mut self, output: AudioOutput) {
+        self.output = Some(output);
         log::debug!("Audio output enabled");
         self.awaits_gesture = false;
 
         self.connect_song_output();
         self.start_pending_music();
         self.start_held_loops();
+    }
 
-        Ok(())
+    /// Once the stream has reported itself lost, drop the output and everything that played
+    /// through it: nothing drains those sinks any more, so they would report playing for
+    /// ever. Loaded sounds, volumes and handles stay.
+    fn release_lost_output(&mut self) {
+        if !self.output.as_ref().is_some_and(|output| output.lost.load(Ordering::Acquire)) {
+            return;
+        }
+        self.active_sounds.clear();
+        self.active_sources.clear();
+        self.stop_music();
+        self.mark_song_output_dead();
+        self.output = None;
     }
 
     fn with_output(output: Option<AudioOutput>) -> Self {
@@ -321,9 +404,8 @@ impl AudioManager {
         let bytes: Arc<[u8]> = Arc::from(bytes);
 
         // Validate that the audio can be decoded. Cloning the Arc is cheap
-        // (reference count bump, no buffer copy). rodio's Decoder requires a
-        // `'static` reader, so a borrowed `Cursor<&[u8]>` cannot be used.
-        Decoder::new(Cursor::new(Arc::clone(&bytes)))
+        // (reference count bump, no buffer copy).
+        RecordedSound::open(Arc::clone(&bytes))
             .map_err(|e| AudioError::DecodeError(e.to_string()))?;
 
         let handle = SoundHandle::from_id(self.next_sound_id);
@@ -383,19 +465,18 @@ impl AudioManager {
         };
 
         // Decode straight from the shared cached bytes — no buffer copy.
-        let cursor = Cursor::new(Arc::clone(&sound_data.bytes));
-        let source = Decoder::new(cursor)
+        let source = RecordedSound::open(Arc::clone(&sound_data.bytes))
             .map_err(|e| AudioError::DecodeError(e.to_string()))?;
 
-        let format = SoundFormat { channels: source.channels(), sample_rate: source.sample_rate() };
+        let format = sound_format(&source);
         let base_volume = clamp_volume(held.settings.volume);
         let pan = Arc::clone(&held.pan);
         let (sink, slot) = if held.settings.looping {
-            let slot: LoopSlot<SoundDecoder> = Arc::default();
+            let slot: LoopSlot<RecordedSound> = Arc::default();
             let looped = PanSource::new(LoopSource::new(source, Arc::clone(&slot)), pan);
-            (self.start_sink(output, looped, base_volume, self.sfx_volume, false)?, Some(slot))
+            (self.start_sink(output, looped, base_volume, self.sfx_volume, false), Some(slot))
         } else {
-            (self.start_sink(output, PanSource::new(source, pan), base_volume, self.sfx_volume, false)?, None)
+            (self.start_sink(output, PanSource::new(source, pan), base_volume, self.sfx_volume, false), None)
         };
         sink.set_speed(clamp_speed(held.settings.speed));
 
@@ -423,12 +504,12 @@ impl AudioManager {
     /// playback call.
     pub fn play_source<S>(&mut self, source: S, bus: Bus) -> AudioResult<()>
     where
-        S: Source<Item = f32> + Send + 'static,
+        S: Source + Send + 'static,
     {
         let Some(output) = &self.output else {
             return Ok(());
         };
-        let sink = self.start_sink(output, source, 1.0, self.bus_volume(bus), false)?;
+        let sink = self.start_sink(output, source, 1.0, self.bus_volume(bus), false);
         self.active_sources.push(ActiveSource { sink, bus });
         Ok(())
     }
@@ -448,21 +529,18 @@ impl AudioManager {
         base: f32,
         bus: f32,
         looping: bool,
-    ) -> AudioResult<Sink>
+    ) -> Player
     where
         S: Source + Send + 'static,
-        S::Item: rodio::Sample + Send + Sync,
-        f32: rodio::cpal::FromSample<S::Item>,
     {
-        let sink = Sink::try_new(&output.handle)
-            .map_err(|e| AudioError::StreamError(e.to_string()))?;
+        let sink = Player::connect_new(&output.mixer);
         sink.set_volume(effective_volume(base, bus, self.effective_master_volume()));
         if looping {
             sink.append(source.repeat_infinite());
         } else {
             sink.append(source);
         }
-        Ok(sink)
+        sink
     }
 
     /// Stop all currently playing instances of the given sound, a loop held while
@@ -484,7 +562,8 @@ impl AudioManager {
 
     /// Clean up finished sound instances and advance the song.
     ///
-    /// Call this once per frame: it frees the sinks of sounds that have finished,
+    /// Call this once per frame: it disables a manager whose output device was lost,
+    /// ending everything it played, frees the sinks of sounds that have finished,
     /// retries song commands a full queue refused, notices a song whose output
     /// died, latches the song's beat edges and, without a device, advances a
     /// playing song by the wall time since the last call.
@@ -495,6 +574,7 @@ impl AudioManager {
     /// [`AudioManager::update`] at `now`, so a test — a host's included — drives the song's
     /// clock instead of the wall's.
     pub fn update_at(&mut self, now: common::clock::Instant) {
+        self.release_lost_output();
         self.active_sounds.retain(|active| !active.sink.empty());
         self.held_playbacks.retain(|held| held.settings.looping);
         self.active_sources.retain(|active| !active.sink.empty());

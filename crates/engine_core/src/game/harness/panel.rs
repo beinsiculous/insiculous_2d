@@ -3,14 +3,13 @@ pub(super) mod navigation;
 mod preview;
 mod project;
 use super::{
+    composer::{SIZE, STEP},
     replies::{blocks, Block},
     Harness,
 };
 use glam::Vec2;
 use ui::{Rect, UIContext, UiLayer};
 
-const SIZE: f32 = 16.0;
-const STEP: f32 = 23.0;
 pub(super) const PAD: f32 = 16.0;
 
 #[derive(Default)]
@@ -225,31 +224,32 @@ impl Harness {
         }
         self.layout.markup.visible.clear();
         self.layout.project.visible.clear();
-        let window = ui.window_size();
+        let window = self.composer.area(ui);
         let width = self.composer.width(window.x);
         let left = window.x - width;
         let bounds = Rect::new(left, 0.0, width, window.y);
         let theme = ui.theme().clone();
         let ink = theme.text.color;
-        let accent = theme.text_input.focus_ring;
+        let muted = theme.text.muted_color;
+        let hint_size = theme.text.small_font_size;
         let x = left + PAD;
         let available = (width - 2.0 * PAD).max(1.0);
         ui.begin_overlay_in(UiLayer::Modal, bounds);
         ui.push_clip_rect(bounds);
         ui.rect(bounds, theme.panel.background.with_alpha(1.0));
-        ui.rect(Rect::new(left, 0.0, 2.0, window.y), accent);
+        ui.rect(Rect::new(left, 0.0, 1.0, window.y), theme.panel.border);
         self.composer.update_pointer_space(ui);
         if self.draw_directory(ui, x, available, window.y) {
             ui.pop_clip_rect();
             ui.end_overlay();
             return;
         }
-        ui.label_styled("Harness", Vec2::new(x, 34.0), ink, 22.0);
+        ui.label_styled("Harness", Vec2::new(x, 34.0), ink, theme.text.heading_font_size);
         ui.label_styled(
             self.panel_heading(available),
-            Vec2::new(x + 120.0, 33.0),
-            ink,
-            14.0,
+            Vec2::new(x + 72.0, 34.0),
+            muted,
+            hint_size,
         );
         ui.rect(Rect::new(x, 49.0, available, 1.0), theme.panel.border);
         let hidden = self.chat.library.is_some()
@@ -259,7 +259,7 @@ impl Harness {
         if !hidden && !self.tools.active && !self.chat.pending {
             ui.rect_rounded(
                 Rect::new(left + 4.0, window.y * 0.5 - 22.0, 4.0, 44.0),
-                accent,
+                muted,
                 2.0,
             );
         }
@@ -364,7 +364,7 @@ impl Harness {
                     end,
                     lines.len()
                 );
-                ui.label_styled(&range, Vec2::new(x, field.y - 35.0), ink, 14.0);
+                ui.label_styled(&range, Vec2::new(x, field.y - 32.0), muted, hint_size);
             }
             self.layout.project.visible_rows(start, end, x, available);
             for row in start..end {
@@ -377,7 +377,7 @@ impl Harness {
                         Rect::new(x, top, available, STEP),
                         theme.text_input.background_focused,
                     );
-                    ui.rect(Rect::new(x, top, 2.0, STEP), accent);
+                    ui.rect(Rect::new(x, top, 2.0, STEP), theme.text_input.border);
                     left += PAD * 0.5;
                 }
                 self.layout.decorate(
@@ -407,9 +407,9 @@ impl Harness {
                 ui.label_styled("Ask about the project.", Vec2::new(x, 84.0), ink, SIZE);
                 ui.label_styled(
                     "F7 previews state. F10 previews this window.",
-                    Vec2::new(x, 110.0),
-                    ink,
-                    SIZE,
+                    Vec2::new(x, 84.0 + STEP),
+                    muted,
+                    hint_size,
                 );
             }
         }
@@ -508,7 +508,7 @@ impl Harness {
                     self.chat.names()
                 )
             };
-            if ui.measure_text_styled(&hint, 15.).x > available {
+            if ui.measure_text_styled(&hint, hint_size).x > available {
                 self.preview.visible = false;
                 "Widen panel to review all items"
             } else {
@@ -540,14 +540,17 @@ impl Harness {
         } else {
             "Enter send   Ctrl+P project   Ctrl+T tests   Ctrl+I context"
         };
-        ui.label_styled(status, Vec2::new(x, field.y - 14.0), ink, 15.0);
+        ui.label_styled(status, Vec2::new(x, field.y - 12.0), muted, hint_size);
         if hidden {
             ui.pop_clip_rect();
             ui.end_overlay();
             return;
         }
-        ui.rect(field, theme.text_input.background_focused);
-        ui.rect_border(field, accent, 2.0, 0.0);
+        // Cyan says where typing goes, so a field that takes none wears the quiet edge.
+        let typing = !self.chat.pending && !self.tools.active;
+        let edge = if typing { theme.text_input.focus_ring } else { theme.text_input.border };
+        ui.rect_rounded(field, theme.text_input.background_focused, theme.text_input.corner_radius);
+        ui.rect_border(field, edge, 1.0, theme.text_input.corner_radius);
         ui.push_clip_rect(field);
         self.composer
             .draw(ui, &self.draft, self.chat.pending, self.tools.active);
@@ -579,8 +582,8 @@ impl Harness {
                 "F7 state    F10 window    PgUp/Dn scroll    F9 reset"
             },
             Vec2::new(x, window.y - 16.0),
-            ink,
-            14.0,
+            muted,
+            hint_size,
         );
         ui.pop_clip_rect();
         ui.end_overlay();

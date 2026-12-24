@@ -403,3 +403,21 @@ fn test_host_focus_loss_clears_local_devices_but_preserves_remote_controllers() 
     );
     assert_eq!(settings.move_y(PlayerId::P2, &input), -1.0);
 }
+
+#[test]
+fn a_phone_aims_with_a_games_own_actions_apart_from_its_movement() {
+    let aim = [0, 1, 2, 3].map(GameAction::Custom);
+    let settings = InputSettings::default_two_player();
+    let mut input = InputHandler::new();
+    let mut hold = |action_mask| {
+        let player = PlayerId::P2;
+        step_frame(&mut input, &[InputEvent::RemotePlayerUpdated { player, action_mask, move_x: 0.0, move_y: 0.0 }], 0.016);
+        (settings.aim(player, aim, 0.4, &input), settings.move_x(player, &input))
+    };
+    let [left, right, down, up] = REMOTE_ACTION_CUSTOM;
+
+    assert_eq!(hold(REMOTE_ACTION_MOVE_LEFT | right | up), ((1.0, 1.0), -1.0));
+    assert_eq!(hold(left | down), ((-1.0, -1.0), 0.0));
+    assert_eq!(hold(REMOTE_ACTION_MOVE_LEFT), ((0.0, 0.0), -1.0));
+    assert_eq!(settings.aim(PlayerId::P1, aim, 0.4, &input), (0.0, 0.0));
+}

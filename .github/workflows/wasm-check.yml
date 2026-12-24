@@ -31,12 +31,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # No rust-toolchain file exists in this repo, so the target must be
-      # requested explicitly here.
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-          components: clippy
+      # rust-toolchain.toml names the version, the components and the wasm target.
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@v2
 

@@ -7,7 +7,7 @@ use ecs::EntityId;
 
 use crate::components::{Collider, ColliderShape, RigidBody, RigidBodyType};
 
-use super::PhysicsWorld;
+use super::{PhysicsWorld, SLEEP_THRESHOLD_METERS_PER_SECOND};
 
 impl PhysicsWorld {
     /// Add a rigid body for an entity
@@ -22,29 +22,16 @@ impl PhysicsWorld {
         // Per-body-type builder setup; shared translation/rotation applied once below.
         let builder = match body.body_type {
             RigidBodyType::Dynamic => {
-                let mut builder = RigidBodyBuilder::dynamic()
-                    .linvel(vector![velocity_meters.x, velocity_meters.y])
-                    .angvel(body.angular_velocity)
-                    .gravity_scale(body.gravity_scale)
-                    .linear_damping(body.linear_damping)
-                    .angular_damping(body.angular_damping)
-                    .ccd_enabled(body.ccd_enabled)
-                    .can_sleep(self.config.allow_sleeping);
-                if !body.can_rotate {
-                    builder = builder.lock_rotations();
-                }
-                builder
+                RigidBodyBuilder::dynamic().linvel(velocity_meters).angvel(body.angular_velocity)
             }
             RigidBodyType::Static => RigidBodyBuilder::fixed(),
             // Note: no linvel/angvel here — rapier ignores velocities on
             // position-based kinematic bodies (move them via
             // `set_kinematic_target` instead).
-            RigidBodyType::Kinematic => {
-                RigidBodyBuilder::kinematic_position_based().ccd_enabled(body.ccd_enabled)
-            }
+            RigidBodyType::Kinematic => RigidBodyBuilder::kinematic_position_based(),
         };
         let rigid_body = builder
-            .translation(vector![position_meters.x, position_meters.y])
+            .translation(position_meters)
             .rotation(rotation)
             .build();
 
@@ -53,8 +40,46 @@ impl PhysicsWorld {
 
         self.entity_to_body.insert(entity, handle);
         self.body_to_entity.insert(handle, entity);
+        self.configure_rigid_body(entity, body);
 
         log::trace!("Added rigid body for entity {:?}", entity);
+    }
+
+    /// Give `entity`'s live body the type, gravity scale, damping, rotation lock and CCD of
+    /// `body`, in place: its pose, its colliders and their contacts stay, and so does its
+    /// velocity unless it becomes static; a body that may not rotate stops turning. `body`'s own velocities are not read.
+    pub(crate) fn configure_rigid_body(&mut self, entity: EntityId, body: &RigidBody) {
+        let Some(rigid_body) = self
+            .entity_to_body
+            .get(&entity)
+            .and_then(|handle| self.rigid_body_set.get_mut(*handle))
+        else {
+            return;
+        };
+        let is_dynamic = body.body_type == RigidBodyType::Dynamic;
+        let rapier_type = match body.body_type {
+            RigidBodyType::Dynamic => rapier2d::prelude::RigidBodyType::Dynamic,
+            RigidBodyType::Static => rapier2d::prelude::RigidBodyType::Fixed,
+            RigidBodyType::Kinematic => rapier2d::prelude::RigidBodyType::KinematicPositionBased,
+        };
+        rigid_body.set_body_type(rapier_type, true);
+        rigid_body.set_gravity_scale(body.gravity_scale, true);
+        rigid_body.set_linear_damping(body.linear_damping);
+        rigid_body.set_angular_damping(body.angular_damping);
+        // A kinematic body turns to its target whatever `can_rotate` says.
+        let is_locked = is_dynamic && !body.can_rotate;
+        rigid_body.lock_rotations(is_locked, true);
+        if is_locked {
+            // The lock holds off torques; a spin the body already has would go on.
+            rigid_body.set_angvel(0.0, true);
+        }
+        rigid_body.enable_ccd(body.ccd_enabled && body.body_type != RigidBodyType::Static);
+        if is_dynamic {
+            let mut activation = RigidBodyActivation::active();
+            activation.normalized_linear_threshold = SLEEP_THRESHOLD_METERS_PER_SECOND;
+            *rigid_body.activation_mut() =
+                if self.config.allow_sleeping { activation } else { RigidBodyActivation::cannot_sleep() };
+        }
     }
 
     /// Add a collider for an entity
@@ -67,28 +92,24 @@ impl PhysicsWorld {
         // Remove existing collider if any
         self.remove_collider(entity);
 
-        // A compound with nothing left after flattening is a defect, and the
-        // only honest answer is to collide with nothing: rapier panics on an
-        // empty compound, and a stand-in box would collide where nothing is
-        // drawn. The refusal is logged once — `PhysicsSystem` records it in
+        // An invalid collider is a defect, and the only honest answer is to
+        // collide with nothing: rapier panics on an empty compound, a NaN
+        // spreads to every body touched, and a stand-in box would collide
+        // where nothing is drawn. The refusal is logged once — `PhysicsSystem` records it in
         // the entity's baseline, so the sync does not retry it every frame.
-        let shape = collider.shape.flattened();
-        if shape.is_empty_compound() {
+        if let Err(reason) = collider.validate() {
             collider.handle = None;
-            log::error!(
-                "Refusing to build a collider for entity {:?}: its compound shape has no parts",
-                entity
-            );
+            log::error!("Refusing to build a collider for entity {:?}: {reason}", entity);
             return;
         }
 
         // Create rapier shape (converting from pixels to meters)
-        let shape: SharedShape = self.shared_shape_for(&shape);
+        let shape: SharedShape = self.shared_shape_for(&collider.shape.flattened());
 
         // Build collider
         let offset = self.pixels_to_meters(collider.offset);
         let mut builder = ColliderBuilder::new(shape)
-            .translation(vector![offset.x, offset.y])
+            .translation(offset)
             .friction(collider.friction)
             .restitution(collider.restitution)
             .sensor(collider.is_sensor)
@@ -98,6 +119,7 @@ impl PhysicsWorld {
         let groups = InteractionGroups::new(
             Group::from_bits_truncate(collider.collision_groups),
             Group::from_bits_truncate(collider.collision_filter),
+            InteractionTestMode::And,
         );
         builder = builder.collision_groups(groups);
 
@@ -151,15 +173,15 @@ impl PhysicsWorld {
                 let a_meters = self.pixels_to_meters(*a);
                 let b_meters = self.pixels_to_meters(*b);
                 SharedShape::capsule(
-                    point![a_meters.x, a_meters.y],
-                    point![b_meters.x, b_meters.y],
+                    a_meters,
+                    b_meters,
                     self.pixels_to_meters_scalar(*radius),
                 )
             }
             ColliderShape::Compound(parts) => SharedShape::compound(
                 parts
                     .iter()
-                    .map(|part| (Isometry::identity(), self.shared_shape_for(part)))
+                    .map(|part| (Pose::IDENTITY, self.shared_shape_for(part)))
                     .collect(),
             ),
         }
@@ -175,6 +197,7 @@ impl PhysicsWorld {
                 &mut self.collider_set,
                 &mut self.impulse_joint_set,
                 &mut self.multibody_joint_set,
+                &mut self.soft_body_set,
                 true, // remove colliders attached to this body
             );
             log::trace!("Removed rigid body for entity {:?}", entity);
@@ -189,6 +212,7 @@ impl PhysicsWorld {
                 handle,
                 &mut self.island_manager,
                 &mut self.rigid_body_set,
+                &mut self.soft_body_set,
                 true,
             );
             log::trace!("Removed collider for entity {:?}", entity);
@@ -230,21 +254,13 @@ impl PhysicsWorld {
     /// Get the position and rotation of a rigid body
     pub fn get_body_transform(&self, entity: EntityId) -> Option<(Vec2, f32)> {
         let body = self.body(entity)?;
-        let translation = body.translation();
-        let rotation = body.rotation().angle();
-        let pos_meters = Vec2::new(translation.x, translation.y);
-
-        Some((self.meters_to_pixels(pos_meters), rotation))
+        Some((self.meters_to_pixels(body.translation()), body.rotation().angle()))
     }
 
     /// Get the velocity of a rigid body
     pub fn get_body_velocity(&self, entity: EntityId) -> Option<(Vec2, f32)> {
         let body = self.body(entity)?;
-        let linvel = body.linvel();
-        let angvel = body.angvel();
-        let vel_meters = Vec2::new(linvel.x, linvel.y);
-
-        Some((self.meters_to_pixels(vel_meters), angvel))
+        Some((self.meters_to_pixels(body.linvel()), body.angvel()))
     }
 
     /// Set the position and rotation of a rigid body
@@ -252,8 +268,8 @@ impl PhysicsWorld {
         let position_meters = self.pixels_to_meters(position);
 
         if let Some(body) = self.body_mut(entity) {
-            body.set_translation(vector![position_meters.x, position_meters.y], true);
-            body.set_rotation(nalgebra::UnitComplex::new(rotation), true);
+            body.set_translation(position_meters, true);
+            body.set_rotation(Rotation::new(rotation), true);
         }
     }
 
@@ -266,8 +282,8 @@ impl PhysicsWorld {
         let position_meters = self.pixels_to_meters(position);
 
         if let Some(body) = self.body_mut(entity) {
-            body.set_next_kinematic_translation(vector![position_meters.x, position_meters.y]);
-            body.set_next_kinematic_rotation(nalgebra::UnitComplex::new(rotation));
+            body.set_next_kinematic_translation(position_meters);
+            body.set_next_kinematic_rotation(Rotation::new(rotation));
         }
     }
 
@@ -283,7 +299,7 @@ impl PhysicsWorld {
         let velocity_meters = self.pixels_to_meters(linear);
 
         if let Some(body) = self.body_mut(entity) {
-            body.set_linvel(vector![velocity_meters.x, velocity_meters.y], true);
+            body.set_linvel(velocity_meters, true);
             body.set_angvel(angular, true);
         }
     }
@@ -293,7 +309,7 @@ impl PhysicsWorld {
         let impulse_meters = self.pixels_to_meters(impulse);
 
         if let Some(body) = self.body_mut(entity) {
-            body.apply_impulse(vector![impulse_meters.x, impulse_meters.y], true);
+            body.apply_impulse(impulse_meters, true);
         }
     }
 

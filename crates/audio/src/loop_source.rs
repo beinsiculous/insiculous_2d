@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rodio::source::Buffered;
-use rodio::{Sample, Source};
+use rodio::{ChannelCount, Sample, SampleRate, Source};
 
 /// The replacement a looping sound takes at its next boundary, shared between the frame
 /// thread that fills it and the audio thread that empties it.
@@ -32,7 +32,6 @@ pub(crate) type LoopSlot<I> = Arc<Mutex<Option<Buffered<I>>>>;
 pub(crate) struct LoopSource<I>
 where
     I: Source,
-    I::Item: Sample,
 {
     inner: Buffered<I>,
     next: Buffered<I>,
@@ -42,7 +41,6 @@ where
 impl<I> LoopSource<I>
 where
     I: Source,
-    I::Item: Sample,
 {
     /// Repeat `input` until a replacement arrives in `slot`.
     pub(crate) fn new(input: I, slot: LoopSlot<I>) -> Self {
@@ -65,11 +63,10 @@ where
 impl<I> Iterator for LoopSource<I>
 where
     I: Source,
-    I::Item: Sample,
 {
-    type Item = I::Item;
+    type Item = Sample;
 
-    fn next(&mut self) -> Option<I::Item> {
+    fn next(&mut self) -> Option<Sample> {
         if let Some(sample) = self.inner.next() {
             return Some(sample);
         }
@@ -86,24 +83,23 @@ where
 impl<I> Source for LoopSource<I>
 where
     I: Source,
-    I::Item: Sample,
 {
-    fn current_frame_len(&self) -> Option<usize> {
-        match self.inner.current_frame_len() {
-            Some(0) => self.next.current_frame_len(),
+    fn current_span_len(&self) -> Option<usize> {
+        match self.inner.current_span_len() {
+            Some(0) => self.next.current_span_len(),
             length => length,
         }
     }
 
-    fn channels(&self) -> u16 {
-        match self.inner.current_frame_len() {
+    fn channels(&self) -> ChannelCount {
+        match self.inner.current_span_len() {
             Some(0) => self.next.channels(),
             _ => self.inner.channels(),
         }
     }
 
-    fn sample_rate(&self) -> u32 {
-        match self.inner.current_frame_len() {
+    fn sample_rate(&self) -> SampleRate {
+        match self.inner.current_span_len() {
             Some(0) => self.next.sample_rate(),
             _ => self.inner.sample_rate(),
         }

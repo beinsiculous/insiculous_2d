@@ -25,6 +25,11 @@ use input::InputHandler;
 use renderer::TextureHandle;
 use winit::{event::ElementState, keyboard::KeyCode};
 
+/// Stand in for a web page whose music has not arrived, or has. Holds for this thread.
+pub fn set_files_arriving(arriving: bool) {
+    crate::deferred_assets::set_arriving(arriving);
+}
+
 /// The event type [`GameHarness::step`] and [`frame`] take. Re-exported here
 /// because a game crate depends on `engine_core` alone, and the prelude does
 /// not carry it — a game never sees raw events, only its tests do.

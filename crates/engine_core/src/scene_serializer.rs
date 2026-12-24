@@ -8,12 +8,13 @@
 use std::{fmt, path::Path};
 
 use ecs::sprite_components::Name;
-use ecs::{EntityId, World, WorldHierarchyExt};
+use ecs::{EntityId, PrefabOrigin, World, WorldHierarchyExt};
 
-use crate::scene_data::{ComponentData, EntityData, PhysicsSettings, SceneData};
+use crate::scene_data::{ComponentData, EntityData, PhysicsSettings, SceneData, ScenePrefabs};
 use crate::texture_ref::RUNTIME_RGBA_TEXTURE_REF;
 
 mod components;
+mod prefab_instance;
 use components::extract_components;
 
 /// Convert a World into SceneData suitable for RON serialization.
@@ -22,6 +23,8 @@ use components::extract_components;
 /// original path strings (e.g., `"#white"`, `"player.png"`). Callers with
 /// access to an `AssetManager` can use `assets.texture_path(handle)`;
 /// tests can provide a simple default.
+/// The scene keeps the prefab table its [`ScenePrefabs`] resource holds, and an entity with a
+/// [`PrefabOrigin`] is written as an instance naming only what differs from that prefab.
 /// NOTE: `Scripts` Entity params persist by target NAME — a caller
 /// whose world may hold scripts referencing UNNAMED entities should run
 /// `script_data::ensure_script_target_names(world)` first, or those params
@@ -45,7 +48,7 @@ pub fn world_to_scene_data(
         name: scene_name.to_string(),
         physics: physics_settings,
         editor: None,
-        prefabs: std::collections::HashMap::new(),
+        prefabs: world.resource::<ScenePrefabs>().map(|table| table.0.clone()).unwrap_or_default(),
         entities,
     }
 }
@@ -65,13 +68,35 @@ fn entity_to_entity_data(
         .map(|&child| entity_to_entity_data(world, child, texture_path_fn))
         .collect();
 
-    EntityData {
+    let written = EntityData {
         name,
         prefab: None,
         parent: None,
         overrides: Vec::new(),
-        components,
+        components: Vec::new(),
         children,
+    };
+    let origin = world.get::<PrefabOrigin>(entity).and_then(|origin| {
+        let prefab = world.resource::<ScenePrefabs>()?.0.get(&origin.prefab)?;
+        Some((origin.prefab.clone(), prefab))
+    });
+    let Some((prefab_name, prefab)) = origin else {
+        return EntityData { components, ..written };
+    };
+    match prefab_instance::layers_over(prefab, components) {
+        Ok(layers) => EntityData {
+            prefab: Some(prefab_name),
+            overrides: layers.overrides,
+            components: layers.components,
+            ..written
+        },
+        Err(components) => {
+            log::info!(
+                "Scene save: '{}' lacks a component of its prefab '{prefab_name}', so it is written on its own",
+                written.name.as_deref().unwrap_or("<unnamed>"),
+            );
+            EntityData { components, ..written }
+        }
     }
 }
 

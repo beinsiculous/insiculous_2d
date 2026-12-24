@@ -116,9 +116,13 @@ pub(super) fn render_add_component_section(
         let available_dynamic =
             editor::stored_component::available_dynamic_components(world, entity_id);
         if available.is_empty() && available_dynamic.is_empty() {
-            ui.label(
+            ui.label_in_bounds_styled(
                 "(all components added)",
-                Vec2::new(content_x + layout::PADDING, y),
+                ui::Rect::new(content_x, y, 180.0, layout::LINE_HEIGHT),
+                ui::TextAlign::Left,
+                editor.theme.text_muted,
+                editor.theme.fonts.body,
+                layout::PADDING,
             );
             y += layout::LINE_HEIGHT;
         } else {
@@ -134,7 +138,7 @@ pub(super) fn render_add_component_section(
             ui.begin_overlay(popup_bounds);
             ui.panel_styled(
                 popup_bounds,
-                editor.theme.surface_4,
+                editor.theme.surface_2,
                 editor.theme.popup_border,
                 1.0,
             );
@@ -145,11 +149,13 @@ pub(super) fn render_add_component_section(
             for row in &rows {
                 match row {
                     PopupRow::Heading(label) => {
-                        ui.label_styled(
+                        ui.label_in_bounds_styled(
                             label,
-                            Vec2::new(content_x + layout::PADDING, popup_y),
+                            ui::Rect::new(content_x, popup_y, popup_bounds.width, 18.0),
+                            ui::TextAlign::Left,
                             editor.theme.text_muted,
                             editor.theme.fonts.small,
+                            layout::PADDING,
                         );
                         popup_y += 18.0;
                     }

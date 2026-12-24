@@ -373,6 +373,8 @@ mod scale_tests;
 #[cfg(test)]
 mod dock_keys_tests;
 #[cfg(test)]
+mod rename_tests;
+#[cfg(test)]
 mod inspector_keys_tests;
 #[cfg(test)]
 mod focus_loss_tests;

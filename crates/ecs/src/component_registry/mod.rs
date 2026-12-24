@@ -345,6 +345,8 @@ fn global() -> &'static RwLock<ComponentRegistry> {
         registry.register::<crate::behavior::Behavior>();
         registry.register::<crate::behavior::EntityTag>();
         registry.register_transient::<crate::hierarchy::GlobalTransform2D>();
+        // Saved as `EntityData.prefab`, never as a component.
+        registry.register_transient::<crate::prefab_origin::PrefabOrigin>();
         // The scripting seam Stage 1: inert data, persisted through
         // its concrete ComponentData::Scripts wire arm (name-mapped Entity
         // params), so the serializer's skip list covers it like Behavior.

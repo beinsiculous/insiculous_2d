@@ -47,7 +47,7 @@ pub struct SceneData {
     #[serde(default)]
     pub editor: Option<EditorSettings>,
     /// Prefab definitions (reusable entity templates)
-    #[serde(default)]
+    #[serde(default, serialize_with = "sorted_by_name")]
     pub prefabs: HashMap<String, PrefabData>,
     /// Entity instances
     #[serde(default)]
@@ -100,6 +100,21 @@ impl Default for PhysicsSettings {
             timestep: default_timestep(),
         }
     }
+}
+
+/// The loaded scene's prefab table as a world resource, which a save writes back.
+///
+/// [`SceneLoader::instantiate`](crate::scene_loader::SceneLoader::instantiate) replaces it on
+/// every load. Whoever moves a scene's entities into another world moves this with them.
+#[derive(Debug, Clone, Default)]
+pub struct ScenePrefabs(pub HashMap<String, PrefabData>);
+
+/// A map iterates in a different order every run, and an unchanged scene must save the same bytes.
+fn sorted_by_name<S: serde::Serializer>(
+    prefabs: &HashMap<String, PrefabData>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(prefabs.iter().collect::<std::collections::BTreeMap<_, _>>())
 }
 
 /// Prefab definition - a reusable entity template

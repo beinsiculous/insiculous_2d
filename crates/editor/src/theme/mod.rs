@@ -17,12 +17,20 @@ pub struct EditorTheme {
     pub surface_0: Color,
     /// Elevation 1: panel bodies.
     pub surface_1: Color,
-    /// Elevation 2: panel headers, status bar.
+    /// Elevation 2: section heads, toolbar segments, tiles, menus.
     pub surface_2: Color,
-    /// Elevation 3: input fields, wells.
+    /// Elevation 3: buttons and toggles that are on.
     pub surface_3: Color,
-    /// Elevation 4: floating surfaces (dropdowns, popups, future modals).
+    /// Elevation 4: tooltips and badges, over everything else.
     pub surface_4: Color,
+    /// The frame around the panels — menu bar, tab strips, status bar — darker than the
+    /// panel bodies it holds, so a tab in the body's tone joins its content.
+    pub chrome: Color,
+    /// The well a value is typed into: darker than every panel, so a field reads as a
+    /// hole to fill and never as a button to press.
+    pub field_fill: Color,
+    /// The quiet edge of fields, buttons and tiles, ≥3:1 on the panel body.
+    pub control_border: Color,
     /// Border for floating surfaces — ≥3:1 against surface_4 so popups
     /// read as bounded objects.
     pub popup_border: Color,
@@ -32,21 +40,24 @@ pub struct EditorTheme {
     pub focus_ring: Color,
 
     // ── Accents ─────────────────────────────────────────────────
-    /// Selection highlights, active buttons, "+ Add Component" (`#0078d4`)
-    pub accent_blue: Color,
-    /// Panel headers, interactive highlights, gizmo labels (`#00d9ff`)
+    /// The accent as a fill: dark enough that `text_primary` reads on it at 4.5:1. The
+    /// live tool, the primary action, a drop target.
+    pub accent_fill: Color,
+    /// The accent as a line: focus and selection, and nothing else, so cyan on the
+    /// screen always answers "where am I".
     pub accent_cyan: Color,
 
     // ── Borders ─────────────────────────────────────────────────
-    /// Grid lines, separators (`#333333`)
+    /// Hairlines between regions.
     pub border_subtle: Color,
 
     // ── Text ────────────────────────────────────────────────────
-    /// Primary text (`#ffffff`)
+    /// Names, values, headings and anything selected.
     pub text_primary: Color,
-    /// Secondary text, labels (`#cccccc`)
+    /// Field labels, inactive tabs and icons at rest.
     pub text_secondary: Color,
-    /// Disabled text, placeholders (`#888888`)
+    /// Hints, counts and disabled text: still text to read, so still ≥4.5:1 on the panel,
+    /// the frame and a menu.
     pub text_muted: Color,
 
     // ── Gizmos ──────────────────────────────────────────────────
@@ -78,10 +89,13 @@ pub struct EditorTheme {
     pub selection_fill: Color,
     /// Hovered row background (hierarchy, lists)
     pub hover_fill: Color,
-    /// Active tool button background (toolbar)
+    /// The live tool's button on the toolbar strip.
     pub toolbar_active: Color,
 
     // ── Toolbar strip ───────────────────────────────────────────
+    /// A view toggle that is on: raised but neutral, so three overlays that are usually
+    /// on do not outshout the one live tool.
+    pub toggle_on: Color,
     /// Background of a segment of buttons on the toolbar strip: one ladder
     /// step above the strip's `surface_1`, so a group reads as one object.
     pub toolbar_segment: Color,
@@ -143,7 +157,7 @@ pub struct EditorTheme {
     pub grid_axis_y: Color,
 
     // ── Status bar ──────────────────────────────────────────────
-    /// Status bar background (slightly darker than panels)
+    /// Status bar background: the frame's tone
     pub status_bar_bg: Color,
 
     // ── Play-state viewport borders ─────────────────────────────
@@ -182,16 +196,20 @@ impl Default for EditorTheme {
         // the +0.05 flare term near black, so honest ≥1.35:1 steps need
         // bigger jumps than classic editor themes use — that is the point:
         // adjacent surfaces must actually be distinguishable.
-        let surface_0 = Color::from_hex(0x0a0a0a);
-        let surface_1 = Color::from_hex(0x2a2a2a);
-        let surface_2 = Color::from_hex(0x404040);
-        let surface_3 = Color::from_hex(0x545454);
-        let surface_4 = Color::from_hex(0x686868);
-        // One value for the interactive highlight: the focused field's ring
-        // and the panel headings are the same "this is live" signal, so the
-        // two tokens are defined once and cannot drift apart.
+        let surface_0 = Color::from_hex(0x08090b);
+        let surface_1 = Color::from_hex(0x26292e);
+        let surface_2 = Color::from_hex(0x393e45);
+        let surface_3 = Color::from_hex(0x4c525b);
+        let surface_4 = Color::from_hex(0x5f6672);
+        let chrome = Color::from_hex(0x17191d);
+        // One value for "where am I": the focused field's ring and the selection's
+        // outline are the same signal, so the tokens are defined once and cannot
+        // drift apart.
         let accent_cyan = Color::from_hex(0x00d9ff);
-        let text_primary = Color::WHITE;
+        let accent_fill = Color::from_hex(0x006f8a);
+        let text_primary = Color::from_hex(0xf2f4f7);
+        let text_secondary = Color::from_hex(0xc9ced6);
+        let text_muted = Color::from_hex(0xa9b0bb);
 
         Self {
             // Typography
@@ -203,20 +221,23 @@ impl Default for EditorTheme {
             surface_2,
             surface_3,
             surface_4,
-            popup_border: Color::from_hex(0xc6c6c6),
+            chrome,
+            field_fill: Color::from_hex(0x121417),
+            control_border: Color::from_hex(0x6f7783),
+            popup_border: Color::from_hex(0xc9ced6),
             focus_ring: accent_cyan,
 
             // Accents
-            accent_blue: Color::from_hex(0x0078d4),
+            accent_fill,
             accent_cyan,
 
             // Borders
-            border_subtle: Color::from_hex(0x333333),
+            border_subtle: Color::from_hex(0x3a3f47),
 
             // Text
             text_primary,
-            text_secondary: Color::from_hex(0xcccccc),
-            text_muted: Color::from_hex(0x888888),
+            text_secondary,
+            text_muted,
 
             // Gizmos — X red / Y green, the universal DCC convention (the
             // grid origin axes and the gizmo's own defaults agree; these
@@ -234,27 +255,28 @@ impl Default for EditorTheme {
             gizmo_scale_handle_hover: Color::new(0.9, 0.9, 0.4, 1.0),
 
             // Selection / rows
-            selection_fill: Color::new(0.3, 0.5, 0.8, 0.5),
-            hover_fill: Color::new(0.5, 0.5, 0.5, 0.2),
-            toolbar_active: Color::new(0.3, 0.5, 0.8, 1.0),
+            selection_fill: Color::from_hex(0x0c4f61),
+            hover_fill: text_primary.with_alpha(0.08),
+            toolbar_active: accent_fill,
 
             // Toolbar strip
+            toggle_on: surface_3,
             toolbar_segment: surface_2,
             icon_stroke: text_primary,
 
             // Menu
-            menu_open_highlight: Color::new(0.2, 0.2, 0.2, 1.0),
-            menu_separator: Color::new(0.3, 0.3, 0.3, 1.0),
-            shortcut_hint: Color::new(0.5, 0.5, 0.5, 1.0),
+            menu_open_highlight: surface_3,
+            menu_separator: surface_4,
+            shortcut_hint: text_secondary,
 
             // Inspector field labels
-            axis_x_label: Color::new(0.8, 0.4, 0.4, 1.0),
-            axis_y_label: Color::new(0.4, 0.8, 0.4, 1.0),
+            axis_x_label: Color::from_hex(0xff8a80),
+            axis_y_label: Color::from_hex(0x7fd88f),
             channel_labels: [
-                Color::new(0.9, 0.4, 0.4, 1.0), // R
-                Color::new(0.4, 0.9, 0.4, 1.0), // G
-                Color::new(0.4, 0.4, 0.9, 1.0), // B
-                Color::new(0.7, 0.7, 0.7, 1.0), // A
+                Color::from_hex(0xff8a80), // R
+                Color::from_hex(0x7fd88f), // G
+                Color::from_hex(0x8fb4ff), // B
+                text_secondary, // A
             ],
 
             // Play state
@@ -262,42 +284,42 @@ impl Default for EditorTheme {
             stop_red: Color::from_hex(0xcc3333),
 
             // Semantic
-            error_red: Color::from_hex(0xff4444),
+            error_red: Color::from_hex(0xff6b66),
             warn_yellow: Color::from_hex(0xffcc00),
             status_error: Color::from_hex(0xffb020),
 
             // Play control button backgrounds
-            play_button_bg: Color::new(0.15, 0.35, 0.15, 1.0),
-            stop_button_bg: Color::new(0.4, 0.15, 0.15, 1.0),
+            play_button_bg: Color::from_hex(0x1d5a33),
+            stop_button_bg: Color::from_hex(0x7a2b2b),
 
             // Separator
-            separator: Color::new(0.4, 0.4, 0.4, 0.6),
+            separator: surface_4.with_alpha(0.6),
 
             // Grid
-            grid_primary: Color::new(0.3, 0.3, 0.3, 0.3),
-            grid_secondary: Color::new(0.25, 0.25, 0.25, 0.15),
-            grid_axis_x: Color::new(0.8, 0.2, 0.2, 0.45),
-            grid_axis_y: Color::new(0.2, 0.8, 0.2, 0.45),
+            grid_primary: Color::new(0.4, 0.42, 0.45, 0.28),
+            grid_secondary: Color::new(0.4, 0.42, 0.45, 0.10),
+            grid_axis_x: Color::new(0.95, 0.4, 0.4, 0.55),
+            grid_axis_y: Color::new(0.4, 0.85, 0.45, 0.55),
 
             // Status bar
-            status_bar_bg: surface_2,
+            status_bar_bg: chrome,
 
             // Play-state viewport borders
-            border_editing: Color::from_hex(0x333333),
+            border_editing: Color::from_hex(0x3a3f47),
             border_playing: Color::new(0.0, 0.8, 0.27, 0.8),
             border_paused: Color::new(1.0, 0.8, 0.0, 0.8),
 
             // Collider overlay
             collider_outline: Color::new(0.2, 1.0, 0.4, 0.45),
-            collider_sensor: Color::new(0.2, 0.85, 1.0, 0.45),
+            collider_sensor: Color::new(0.75, 0.55, 1.0, 0.55),
             collider_selected: Color::new(1.0, 0.85, 0.2, 1.0),
 
             // Game-frame overlay
             game_frame: Color::new(0.8, 0.8, 0.8, 0.5),
 
-            // Selection outline — orange: distinct from the collider overlay's
-            // yellow/green and the grid's cyan
-            selection_outline: Color::new(1.0, 0.55, 0.15, 1.0),
+            // The accent itself: the row, the tile and the outline of one selection
+            // are one colour, and no collider overlay wears it.
+            selection_outline: accent_cyan,
         }
     }
 }
@@ -318,7 +340,7 @@ impl EditorTheme {
         crate::InspectorStyle {
             label_color: self.text_secondary,
             value_color: self.text_primary,
-            header_color: self.accent_cyan,
+            header_color: self.text_primary,
             ..Default::default()
         }
     }
@@ -329,12 +351,14 @@ impl EditorTheme {
             label_color: self.text_secondary,
             value_color: self.text_primary,
             muted_color: self.text_muted,
-            header_color: self.accent_cyan,
+            header_color: self.text_primary,
             axis_x_label: self.axis_x_label,
             axis_y_label: self.axis_y_label,
             channel_labels: self.channel_labels,
-            slot_bg: self.surface_3,
-            drop_highlight: self.accent_blue,
+            header_fill: self.surface_2,
+            slot_bg: self.field_fill,
+            slot_border: self.control_border,
+            drop_highlight: self.accent_cyan,
             error_color: self.error_red,
             label_font: self.fonts.body,
             header_font: self.fonts.heading,
@@ -357,7 +381,7 @@ impl EditorTheme {
         // Distinct from pressed: a disabled button must not
         // look like a held one — flatten toward the panel body instead.
         theme.button.background_disabled = self.surface_1;
-        theme.button.border = self.border_subtle;
+        theme.button.border = self.surface_4;
         theme.button.text_color = self.text_primary;
         theme.button.text_color_disabled = self.text_muted;
 
@@ -365,21 +389,24 @@ impl EditorTheme {
         theme.panel.border = self.border_subtle;
 
         theme.slider.track_background = self.surface_3;
-        theme.slider.track_fill = self.accent_blue;
+        theme.slider.track_fill = self.accent_fill;
         theme.slider.thumb_pressed = self.accent_cyan;
 
         theme.text.color = self.text_primary;
+        theme.text.muted_color = self.text_muted;
         theme.text.font_size = self.fonts.body;
+        theme.text.small_font_size = self.fonts.small;
+        theme.text.heading_font_size = self.fonts.heading;
 
-        theme.text_input.background = self.surface_3;
-        theme.text_input.background_focused = self.surface_3.lighten(0.08);
-        theme.text_input.border = self.border_subtle;
-        theme.text_input.border_focused = self.accent_blue;
+        theme.text_input.background = self.field_fill;
+        theme.text_input.background_focused = self.field_fill.lighten(0.04);
+        theme.text_input.border = self.control_border;
+        theme.text_input.border_focused = self.accent_fill;
         theme.text_input.focus_ring = self.focus_ring;
         theme.text_input.border_invalid = self.error_red;
         theme.text_input.text_color = self.text_primary;
         theme.text_input.font_size = self.fonts.body;
-        theme.text_input.selection_color = self.accent_blue.with_alpha(0.35);
+        theme.text_input.selection_color = self.accent_fill;
         theme.text_input.cursor_color = self.text_primary;
 
         // The top of the surface ladder: a tooltip floats above every panel,

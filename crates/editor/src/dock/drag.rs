@@ -242,7 +242,7 @@ impl DockArea {
         ui.begin_overlay_in(UiLayer::DragGhost, chip);
         if let Some(target) = target { draw_target(ui, theme, &frame, target); }
         ui.rect_rounded(chip, theme.surface_3, 4.0);
-        ui.rect_border(chip, theme.accent_blue, 1.0, 4.0);
+        ui.rect_border(chip, theme.accent_cyan, 1.0, 4.0);
         ui.label_in_bounds_styled(&panel.title, chip, ui::TextAlign::Center, theme.text_primary, theme.fonts.small, 0.0);
         ui.end_overlay();
     }

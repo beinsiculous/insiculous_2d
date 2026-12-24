@@ -2,25 +2,19 @@
 //! Overflow menu for the toolbar strip: renders shed tools and/or shed view toggles
 //! when the strip is too narrow to display them directly.
 
-use ui::{Rect, UIContext, WidgetState};
+use ui::{Rect, UIContext};
 
 use crate::icons::{draw_icon, Icon};
 use crate::toolbar::{EditorTool, Toolbar, ICON_BOX_SIZE, ICON_STROKE_WEIGHT, TOOL_BUTTON_SIZE};
-use crate::layout::ROW_HEIGHT;
+use crate::layout::{PADDING, ROW_HEIGHT};
+use crate::menu::{draw_check, menu_row, MARK_COLUMN};
 use crate::toolbar_strip::StripLayout;
 use crate::view_toggles::{ViewToggle, ViewToggles};
 use crate::EditorTheme;
 
 /// Width of the overflow menu: wide enough for a check mark and the item's
-/// icon in a lane of [`TOOL_BUTTON_SIZE`] at the left, then its label and
-/// shortcut.
+/// icon at the left, then its label and shortcut.
 pub const OVERFLOW_MENU_WIDTH: f32 = 140.0 + TOOL_BUTTON_SIZE;
-
-/// Side of the check square drawn on an on-toggle's row.
-const CHECK_SIZE: f32 = 6.0;
-
-/// Distance from a row's left edge to its check square.
-const CHECK_INSET: f32 = 2.0;
 
 /// Where the menu hangs: under its button, and never past the window's
 /// bottom or its right edge — a short embedded canvas would otherwise put
@@ -38,27 +32,6 @@ pub fn overflow_menu_bounds(button: Rect, total_height: f32, window: glam::Vec2,
     let y = below.min(window.y - total_height).max(floor);
     let x = button.x.min(window.x - OVERFLOW_MENU_WIDTH).max(0.0);
     Rect::new(x, y, OVERFLOW_MENU_WIDTH, total_height)
-}
-
-/// A row's button: the stock button's frame and fills from the ui theme,
-/// with no text of its own. `ui.button` draws a placeholder bar for an
-/// empty label, and the row draws its label beside the icon instead.
-/// Returns true on the click's release frame.
-fn row_button(ui: &mut UIContext, id: &str, row: Rect) -> bool {
-    let result = ui.interact(id, row, true);
-    let style = &ui.theme().button;
-    let background = match result.state {
-        WidgetState::Normal => style.background,
-        WidgetState::Hovered => style.background_hovered,
-        WidgetState::Active => style.background_pressed,
-        WidgetState::Disabled => style.background_disabled,
-    };
-    let (border, border_width, corner_radius) = (style.border, style.border_width, style.corner_radius);
-    ui.rect_rounded(row, background, corner_radius);
-    if border_width > 0.0 {
-        ui.rect_border(row, border, border_width, corner_radius);
-    }
-    result.clicked
 }
 
 /// An item selected from the overflow menu.
@@ -168,7 +141,7 @@ pub fn render_overflow_menu(
     }
 
     ui.begin_overlay_in(ui::UiLayer::Modal, menu);
-    ui.panel_styled(menu, theme.surface_4, theme.popup_border, 1.0);
+    ui.panel_styled(menu, theme.surface_2, theme.popup_border, 1.0);
 
     let mut picked = None;
     let mut current_y = menu.y + 4.0;
@@ -197,21 +170,17 @@ pub fn render_overflow_menu(
             ROW_HEIGHT,
         );
         let id = format!("toolbar_overflow_{}", item.label);
-        let clicked = row_button(ui, &id, row);
-        let label_bounds = Rect::new(row.x + TOOL_BUTTON_SIZE, row.y, row.width - TOOL_BUTTON_SIZE, row.height);
+        let clicked = menu_row(ui, theme, id.as_str(), row, true);
+        let icon_bounds = Rect::new(row.x + MARK_COLUMN, row.center().y - ICON_BOX_SIZE / 2.0, ICON_BOX_SIZE, ICON_BOX_SIZE);
+        let label_x = icon_bounds.right() + PADDING;
+        let label_bounds = Rect::new(label_x, row.y, row.right() - label_x, row.height);
         ui.label_in_bounds_styled(
             item.label,
             label_bounds,
-            ui::TextAlign::Center,
+            ui::TextAlign::Left,
             theme.text_primary,
             theme.fonts.body,
             0.0,
-        );
-        let icon_bounds = Rect::new(
-            row.x + TOOL_BUTTON_SIZE - ICON_BOX_SIZE,
-            row.center().y - ICON_BOX_SIZE / 2.0,
-            ICON_BOX_SIZE,
-            ICON_BOX_SIZE,
         );
         draw_icon(ui, item.kind.icon(), icon_bounds, theme.icon_stroke, ICON_STROKE_WEIGHT);
         if clicked {
@@ -222,14 +191,8 @@ pub fn render_overflow_menu(
             };
         }
 
-        // The same check the View menu draws: a small accent square on the
-        // row's left edge, before the icon — a primitive, so no
-        // font-coverage risk.
         if item.checked == Some(true) {
-            ui.rect(
-                Rect::new(row.x + CHECK_INSET, row.center().y - CHECK_SIZE / 2.0, CHECK_SIZE, CHECK_SIZE),
-                theme.accent_cyan,
-            );
+            draw_check(ui, theme, row);
         }
 
         if let Some(hint) = item.hint {

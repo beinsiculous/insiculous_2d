@@ -378,6 +378,21 @@ fn every_note_wraps_inside_a_narrow_sidebar_so_none_is_cut_at_its_edge() {
 }
 
 #[test]
+fn with_no_song_open_every_section_tab_says_how_to_open_one() {
+    let theme = EditorTheme::default();
+    let mut state = sidebar_state();
+    let mut ui = UIContext::new();
+    let input = input::InputHandler::new();
+    for section in SidebarSection::ALL {
+        state.sidebar_section = section;
+        frame(&mut ui, &input, |ui| render_sidebar(ui, &theme, &mut state, SIDEBAR, Some(TABS), &context(None, false, None)));
+        assert_eq!(drawn_text(&ui).matches("File → Open Song...").count(), 1, "{section:?}");
+    }
+    frame(&mut ui, &input, |ui| render_sidebar(ui, &theme, &mut state, SIDEBAR, None, &context(None, false, None)));
+    assert_eq!(drawn_text(&ui).matches("File → Open Song...").count(), 1, "side by side, once for all four");
+}
+
+#[test]
 fn walking_down_to_the_last_control_of_a_short_sidebar_rings_it_wholly_inside() {
     let song = melody();
     let theme = EditorTheme::default();

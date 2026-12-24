@@ -68,13 +68,11 @@ pub(crate) fn reconcile_recovered_input_checked(
         .enumerate()
         .rev()
         .find_map(|(index, op)| match op {
-            InputEditOp::ResetAll { persisted_count } => Some((index, *persisted_count)),
+            InputEditOp::ResetAll { persisted_count, game_defaults } => Some((index, *persisted_count, game_defaults)),
             _ => None,
         });
-    let (mut merged, ops_slice) = if let Some((reset_index, reset_count)) = last_reset_all {
-        let reset_players: Vec<PlayerBindings> = (0..reset_count.max(2))
-            .map(input::default_player_template)
-            .collect();
+    let (mut merged, ops_slice) = if let Some((reset_index, reset_count, game_defaults)) = last_reset_all {
+        let reset_players = input::reset_templates(reset_count.max(2), game_defaults);
         (InputSettings::from_players(reset_players), &raw_ops[reset_index + 1..])
     } else {
         (fresh.clone(), &raw_ops[..])

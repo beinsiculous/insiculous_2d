@@ -59,8 +59,10 @@ pub fn fixture_pcm(wav: &[u8]) -> OwnedPcm {
             }
             b"data" => {
                 samples = wav[body..body + length]
-                    .chunks_exact(2)
-                    .map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32_768.0)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 32_768.0)
                     .collect();
             }
             _ => {}

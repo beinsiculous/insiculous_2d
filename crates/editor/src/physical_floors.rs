@@ -46,7 +46,7 @@ pub fn clamp_collider(collider: &mut Collider) {
 /// A capsule's endpoints are left alone: a zero-length segment is a ball,
 /// which is a capsule rapier builds without complaint, and the endpoints are
 /// positions rather than sizes.
-fn clamp_shape(shape: ColliderShape) -> ColliderShape {
+pub fn clamp_shape(shape: ColliderShape) -> ColliderShape {
     match shape {
         ColliderShape::Box { half_extents } => ColliderShape::Box {
             half_extents: half_extents.max(Vec2::splat(COLLIDER_EXTENT_FLOOR)),

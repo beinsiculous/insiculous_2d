@@ -495,6 +495,7 @@ editor_component_registry! {
     hidden: [
         GlobalTransform2D => GlobalTransform2D,
         BehaviorState     => BehaviorState,
+        PrefabOrigin      => ecs::PrefabOrigin,
     ],
     builtin: [
         Name        => Name { edit edit_name },

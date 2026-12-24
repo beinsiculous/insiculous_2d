@@ -62,11 +62,13 @@ mod gizmo;
 mod gizmo_math;
 mod clipboard;
 mod grid;
+mod empty_state;
 mod entity_names;
 mod hierarchy;
 pub mod icons;
 mod inspector;
 mod inspector_state;
+mod inspector_toggles;
 mod menu;
 pub mod physical_floors;
 mod picking;
@@ -161,6 +163,7 @@ pub use play_controls::{PlayControlAction, PlayControls};
 pub use play_state::EditorPlayState;
 pub use scroll::ScrollState;
 pub use selection::Selection;
+pub use empty_state::draw_empty_state;
 pub use selection_outline::{
     hover_entity_at, outline_segments, render_selection_outline, SelectionOutlineColors,
 };

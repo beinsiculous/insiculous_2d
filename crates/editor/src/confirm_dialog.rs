@@ -262,12 +262,12 @@ impl ConfirmDialog {
         let full_window = Rect::new(0.0, 0.0, window_size.x, window_size.y);
         ui.begin_overlay_in(UiLayer::Modal, full_window);
 
-        // Dim scrim, then the panel (surface_4 = the floating-surface tone,
+        // Dim scrim, then the panel (surface_2 = the menus' tone,
         // popup_border keeps the ≥3:1 WCAG contract).
         ui.rect(full_window, ui::Color::new(0.0, 0.0, 0.0, 0.45));
         let DialogLayout { panel, message_lines, confirm, alt, cancel } = self.layout(ui, window_size, theme);
         let line_height = theme.fonts.body + 4.0;
-        ui.panel_styled(panel, theme.surface_4, theme.popup_border, 1.0);
+        ui.panel_styled(panel, theme.surface_2, theme.popup_border, 1.0);
 
         ui.label_styled(
             &self.title,

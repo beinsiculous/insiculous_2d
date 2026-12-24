@@ -189,7 +189,7 @@ impl<'a> SettingsWalk<'a> {
     /// as the inspector's do, so the heading keeps a gap below it too.
     pub fn heading(&mut self, text: &str) {
         self.y += ROW_GAP * 3.0;
-        self.text_row(text, self.theme.accent_cyan, self.theme.fonts.body);
+        self.text_row(text, self.theme.text_primary, self.theme.fonts.body);
         self.y += ROW_GAP * 3.0;
     }
 

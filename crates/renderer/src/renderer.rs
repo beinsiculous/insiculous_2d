@@ -7,12 +7,13 @@ pub use capture::CapturedFrame;
 
 use std::sync::Arc;
 use wgpu::{
-    Adapter, Device, Queue, Surface, SurfaceConfiguration, TextureFormat, TextureUsages,
+    Adapter, CurrentSurfaceTexture, Device, Queue, Surface, SurfaceConfiguration, TextureFormat, TextureUsages,
 };
 use winit::window::Window;
 
 use crate::bloom::{BloomConfig, BloomPipeline};
 use crate::error::RendererError;
+use crate::camera_binding::CameraBinding;
 use crate::line_pipeline::{LinePipeline, LineVertex};
 use crate::render_targets::RenderTargets;
 use crate::scissor::PassScissor;
@@ -62,6 +63,8 @@ pub struct Renderer {
     bloom_config: BloomConfig,
     /// Pipeline + buffers for line-list geometry (e.g. the spring-mass grid).
     line_pipeline: LinePipeline,
+    /// The one camera uniform, bound by every pipeline and uploaded once a frame.
+    camera_binding: CameraBinding,
     /// Number of over-sprites line vertices uploaded by the most recent
     /// `set_lines` call. Reset to 0 when no lines are drawn this frame.
     line_vertex_count: u32,
@@ -79,6 +82,8 @@ pub struct Renderer {
     /// crashed Firefox's parent-process WebGPU (its wgpu-core panics on the
     /// reclaimed queue id).
     device_lost: crate::device_status::DeviceLossLatch,
+    /// Holds the web loop to a GPU slower than the frame rate; stays empty natively.
+    unfinished_frames: crate::unfinished_frames::UnfinishedFrames,
     /// Set when a zero-size resize request was skipped: the next non-zero
     /// resize must reconfigure even at an unchanged size (hidden-canvas
     /// round trip on the web).
@@ -96,14 +101,15 @@ impl Renderer {
     /// This method properly manages the surface lifetime by:
     /// 1. Creating the instance and surface first
     /// 2. The surface gets `'static` lifetime because `Arc<Window>` is `'static`
-    /// 3. WGPU 28.0.0 supports `Arc<Window>` -> `Surface<'static>` conversion
+    /// 3. wgpu supports `Arc<Window>` -> `Surface<'static>` conversion
     pub async fn with_config(window: Arc<Window>, renderer_config: RendererConfig) -> Result<Self, RendererError> {
-        // Create a WGPU instance
-        let instance = wgpu::Instance::default();
+        // The instance needs the window's display: without it, a Wayland machine that has
+        // OpenGL but no Vulkan finds no adapter that can present to the window.
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window.clone())));
 
         // Create a surface with 'static lifetime
         // Arc<Window> implements Into<SurfaceTarget<'static>> because Arc<T> is 'static when T: 'static
-        // This is safe and doesn't require unsafe code - WGPU 28.0.0 handles this correctly
+        // This is safe and doesn't require unsafe code
         let surface: Surface<'static> = instance
             .create_surface(window.clone())
             .map_err(|e| RendererError::SurfaceCreationError(e.to_string()))?;
@@ -114,6 +120,7 @@ impl Renderer {
                 power_preference: wgpu::PowerPreference::default(),
                 force_fallback_adapter: false,
                 compatible_surface: Some(&surface),
+                apply_limit_buckets: false,
             })
             .await
             .map_err(|_e| RendererError::AdapterCreationError("No suitable adapter found".to_string()))?;
@@ -125,6 +132,7 @@ impl Renderer {
                     label: Some("Primary device"),
                     required_features: wgpu::Features::empty(),
                     required_limits: wgpu::Limits::default(),
+                    default_queue: Default::default(),
                     experimental_features: Default::default(),
                     memory_hints: Default::default(),
                     trace: Default::default(),
@@ -174,7 +182,7 @@ impl Renderer {
             .formats
             .iter()
             .copied()
-            .find(|f| f.is_srgb())
+            .find(|f| f.has_srgb_suffix())
             .unwrap_or(surface_caps.formats[0]);
 
         let usage = TextureUsages::RENDER_ATTACHMENT;
@@ -204,6 +212,7 @@ impl Renderer {
             },
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
+            color_space: wgpu::SurfaceColorSpace::Auto,
         };
 
         log::info!(
@@ -238,7 +247,8 @@ impl Renderer {
         let render_targets = RenderTargets::new(&device, size.width, size.height);
         let bloom_pipeline = BloomPipeline::new(&device, format);
         let bloom_config = BloomConfig::default();
-        let line_pipeline = LinePipeline::new(&device, LinePipeline::DEFAULT_CAPACITY);
+        let camera_binding = CameraBinding::new(&device);
+        let line_pipeline = LinePipeline::new(&device, &camera_binding, LinePipeline::DEFAULT_CAPACITY);
 
         Ok(Self {
             window,
@@ -261,10 +271,12 @@ impl Renderer {
             bloom_pipeline,
             bloom_config,
             line_pipeline,
+            camera_binding,
             line_vertex_count: 0,
             behind_line_vertex_count: 0,
             viewport_scissor: None,
             device_lost,
+            unfinished_frames: Default::default(),
             pending_reconfigure: false,
         })
     }
@@ -288,7 +300,8 @@ impl Renderer {
     /// Call every frame — vertices are not retained across frames; an empty
     /// slice (or no call at all) means that layer renders nothing.
     pub fn set_lines(&mut self, over: &[LineVertex], behind: &[LineVertex]) {
-        if self.device_lost.is_lost() {
+        // A frame that will be left out must not queue its lines either.
+        if self.device_lost.is_lost() || self.unfinished_frames.at_limit() {
             self.line_vertex_count = 0;
             self.behind_line_vertex_count = 0;
             return;
@@ -297,6 +310,11 @@ impl Renderer {
         self.behind_line_vertex_count = behind.len() as u32;
         self.line_pipeline.upload_vertices(&self.queue, over);
         self.line_pipeline.upload_behind_vertices(&self.queue, behind);
+    }
+
+    /// The camera uniform a sprite pipeline is built to bind.
+    pub fn camera_binding(&self) -> &CameraBinding {
+        &self.camera_binding
     }
 
     /// Set the clear color
@@ -323,18 +341,18 @@ impl Renderer {
             return Err(RendererError::DeviceLost);
         }
         match self.surface.get_current_texture() {
-            Ok(frame) => Ok(Some(frame)),
-            Err(wgpu::SurfaceError::Lost) => {
+            CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => Ok(Some(frame)),
+            CurrentSurfaceTexture::Lost => {
                 // Surface was lost, return error so caller can recreate it
                 Err(RendererError::SurfaceError("Surface lost".to_string()))
             }
-            Err(wgpu::SurfaceError::OutOfMemory) => {
-                // Fatal error, we can't recover
-                Err(RendererError::RenderingError("Out of memory".to_string()))
-            }
-            Err(e) => {
-                // Other errors (Timeout, Outdated) can be logged and skipped
-                log::warn!("Surface error: {:?}, skipping frame", e);
+            // A covered or minimized window stays that way for many frames; it is not a fault.
+            CurrentSurfaceTexture::Occluded => Ok(None),
+            // A validation error has already gone to the uncaptured-error handler.
+            skipped @ (CurrentSurfaceTexture::Timeout
+            | CurrentSurfaceTexture::Outdated
+            | CurrentSurfaceTexture::Validation) => {
+                log::warn!("Surface error: {:?}, skipping frame", skipped);
                 Ok(None)
             }
         }
@@ -357,6 +375,10 @@ impl Renderer {
         // parent-process wgpu once its queue id is reclaimed.
         if self.device_lost.is_lost() {
             return Err(RendererError::DeviceLost);
+        }
+        // The game has already run this frame: only its picture is left out.
+        if self.unfinished_frames.at_limit() {
+            return Ok(());
         }
 
         // Make sure the built-in white texture (for flat-colored sprites) has
@@ -388,9 +410,7 @@ impl Renderer {
                 label: Some("Render Encoder"),
             });
 
-        sprite_pipeline.update_camera(&self.queue, camera);
-        ui_pipeline.update_camera(&self.queue, camera);
-        self.line_pipeline.update_camera(&self.queue, camera);
+        self.camera_binding.update(&self.queue, camera);
 
         // Viewport scissor bounds every game-world pass; the UI pass is
         // exempt (its chrome must fill the window) but honors per-batch
@@ -442,7 +462,7 @@ impl Renderer {
             &self.render_targets,
             crate::bloom::SwapchainTarget {
                 view: &swapchain_view,
-                is_srgb: self.config.format.is_srgb(),
+                is_srgb: self.config.format.has_srgb_suffix(),
                 composite_scissor: viewport_scissor,
             },
             &self.bloom_config,
@@ -464,7 +484,10 @@ impl Renderer {
             self.copy_frame(&mut encoder, &frame.texture, sender);
         }
         self.queue.submit(std::iter::once(encoder.finish()));
-        frame.present();
+        #[cfg(target_arch = "wasm32")]
+        self.queue
+            .on_submitted_work_done(self.unfinished_frames.submitted());
+        self.queue.present(frame);
 
         Ok(())
     }

@@ -3,6 +3,7 @@
 //! This module provides configuration for game window and engine settings.
 
 use renderer::TextureFilter;
+use input::PlayerBindings;
 use serde::{Deserialize, Serialize};
 
 use crate::chaos_mode::ChaosMode;
@@ -106,6 +107,10 @@ pub struct GameConfig {
     /// there; never written.
     #[serde(default)]
     pub former_input_settings_path: Option<String>,
+    /// Each player's controls where no saved ones can be read, for a game whose defaults are not
+    /// the engine's. Code only, like the controls themselves.
+    #[serde(skip)]
+    pub default_bindings: Vec<PlayerBindings>,
     /// Starting locale id (default `"en"`). Lookup falls back to `"en"`,
     /// then to the key itself, so an unknown id is harmless.
     #[serde(default = "default_locale")]
@@ -172,6 +177,7 @@ impl Default for GameConfig {
             former_achievement_save_path: None,
             former_score_save_path: None,
             former_input_settings_path: None,
+            default_bindings: Vec::new(),
             locale: default_locale(),
             locales_dir: default_locales_dir(),
             texture_filter: TextureFilter::Linear,
@@ -314,6 +320,14 @@ impl GameConfig {
     /// never written.
     pub fn with_former_input_settings_path(mut self, path: impl Into<String>) -> Self {
         self.former_input_settings_path = Some(path.into());
+        self
+    }
+
+    /// Boot with a game's own default controls, one entry for each player, where no saved ones
+    /// can be read. Starting there rather than editing them in afterwards keeps them from
+    /// counting as the player's edits when an unreadable save comes back.
+    pub fn with_default_bindings(mut self, defaults: Vec<PlayerBindings>) -> Self {
+        self.default_bindings = defaults;
         self
     }
 

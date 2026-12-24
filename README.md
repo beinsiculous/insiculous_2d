@@ -176,7 +176,7 @@ editable in the inspector with full undo support.
 insiculous_2d/
 ├── crates/
 │   ├── engine_core/        # Game trait, lifecycle managers, scenes, behaviors, achievements
-│   ├── renderer/           # WGPU 28.0 sprite rendering with instancing and batching
+│   ├── renderer/           # WGPU 31 sprite rendering with instancing and batching
 │   ├── ecs/                # Entity Component System (HashMap-based per-type storage)
 │   ├── ecs_macros/         # #[derive(ComponentMeta)] for editor/scene-aware components
 │   ├── input/              # Keyboard, mouse, gamepad with generic action mapping
@@ -497,7 +497,7 @@ This codebase implements patterns from [Robert Nystrom's Game Programming Patter
 
 ## Requirements
 
-- Recent stable Rust toolchain
+- Rust, through `rustup`: `rust-toolchain.toml` names the version and rustup installs it on the first build
 - Cargo
 - GPU with Vulkan, Metal, or DX12 support (games/editor only — tests run headless)
 

@@ -155,16 +155,16 @@ impl Iterator for CountingSource {
 }
 
 impl Source for CountingSource {
-    fn current_frame_len(&self) -> Option<usize> {
+    fn current_span_len(&self) -> Option<usize> {
         None
     }
 
-    fn channels(&self) -> u16 {
-        2
+    fn channels(&self) -> rodio::ChannelCount {
+        rodio::nz!(2)
     }
 
-    fn sample_rate(&self) -> u32 {
-        44100
+    fn sample_rate(&self) -> rodio::SampleRate {
+        rodio::nz!(44_100)
     }
 
     fn total_duration(&self) -> Option<std::time::Duration> {

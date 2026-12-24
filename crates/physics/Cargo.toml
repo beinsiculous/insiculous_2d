@@ -8,5 +8,5 @@ description = "2D physics system for the insiculous_2d game engine using rapier2
 log = { workspace = true }
 glam = { workspace = true }
 serde = { workspace = true }
-rapier2d = "0.23"
+rapier2d = "0.36"
 ecs = { path = "../ecs" }

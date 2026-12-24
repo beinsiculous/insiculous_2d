@@ -591,3 +591,27 @@ fn superseded_pad_replacement_rejects_unusable_slot_and_reset_replays_committed_
     let p1_dc = out_def_confirm.settings.player(PlayerId::P1).expect("P1").bindings(GameAction::MoveUp);
     assert!(p1_dc.contains(&PlayerSource::Keyboard(KeyCode::KeyW)) && p1_dc.contains(&PlayerSource::Keyboard(KeyCode::KeyQ)), "W and deferred Q both survive");
 }
+
+/// Tong's kind of defaults: player one aims with the arrows, so player two moves up with I.
+fn game_defaults() -> Vec<PlayerBindings> {
+    let mut players = InputSettings::default_two_player();
+    players.player_mut(PlayerId::P2).expect("P2").unbind(GameAction::MoveUp, &PlayerSource::Keyboard(KeyCode::ArrowUp));
+    players.player_mut(PlayerId::P2).expect("P2").bind(GameAction::MoveUp, PlayerSource::Keyboard(KeyCode::KeyI));
+    players.player_mut(PlayerId::P1).expect("P1").bind(GameAction::Custom(3), PlayerSource::Keyboard(KeyCode::ArrowUp));
+    [PlayerId::P1, PlayerId::P2].map(|player| players.player(player).expect("a slot").clone()).to_vec()
+}
+
+#[test]
+fn a_reset_to_a_games_defaults_survives_recovery_of_a_save_with_exchanged_keys() {
+    let mut saved = InputSettings::from_players(game_defaults());
+    saved.rebind_with_swap(PlayerId::P1, GameAction::Action1, PlayerSource::Keyboard(KeyCode::Enter)).expect("swap");
+    let baseline = InputSettings::default_two_player();
+    let mut local = baseline.clone();
+    local.reset_all_to(&game_defaults());
+
+    let recovered = reconcile_recovered_input_checked(saved, &local, &baseline).settings;
+    assert_eq!(recovered.prompt_label(PlayerId::P1, GameAction::Action1), "SPACE");
+    assert_eq!(recovered.prompt_label(PlayerId::P2, GameAction::Action1), "ENTER");
+    assert_eq!(recovered.prompt_label(PlayerId::P2, GameAction::MoveUp), "I");
+    assert_eq!(recovered.prompt_label(PlayerId::P1, GameAction::Custom(3)), "UP");
+}

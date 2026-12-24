@@ -7,7 +7,7 @@ use wgpu::util::DeviceExt;
 use crate::camera_binding::CameraBinding;
 use crate::render_targets::{HDR_FORMAT, RenderTargets};
 use crate::sprite::SpriteBatch;
-use crate::sprite_data::{Camera, DynamicBuffer, SpriteInstance, SpriteVertex, TextureResource};
+use crate::sprite_data::{DynamicBuffer, SpriteInstance, SpriteVertex, TextureResource};
 use crate::texture::TextureHandle;
 
 /// Enhanced sprite pipeline with camera support and proper batching
@@ -86,10 +86,13 @@ impl SpritePipeline {
     /// Create a new sprite pipeline targeting the HDR offscreen buffer
     /// (game sprites; the bloom composite tonemaps + encodes afterwards).
     ///
+    /// `camera` must be [`Renderer::camera_binding`](crate::Renderer::camera_binding), the one the
+    /// renderer uploads to each frame: a pipeline built on another draws nothing.
+    ///
     /// `initial_sprite_capacity` sizes the instance buffer; it grows
     /// automatically if more sprites are submitted in a frame.
-    pub fn new(device: &Device, initial_sprite_capacity: usize) -> Self {
-        Self::new_with_target(device, initial_sprite_capacity, HDR_FORMAT, "fs_main")
+    pub fn new(device: &Device, camera: &CameraBinding, initial_sprite_capacity: usize) -> Self {
+        Self::new_with_target(device, camera, initial_sprite_capacity, HDR_FORMAT, "fs_main")
     }
 
     /// Create a sprite pipeline for the post-tonemap UI pass:
@@ -98,29 +101,30 @@ impl SpritePipeline {
     /// encodes sRGB in hardware.
     pub fn new_ui(
         device: &Device,
+        camera: &CameraBinding,
         initial_sprite_capacity: usize,
         surface_format: wgpu::TextureFormat,
     ) -> Self {
-        let entry = if surface_format.is_srgb() {
+        let entry = if surface_format.has_srgb_suffix() {
             "fs_ui_srgb_target"
         } else {
             "fs_ui_raw_target"
         };
-        Self::new_with_target(device, initial_sprite_capacity, surface_format, entry)
+        Self::new_with_target(device, camera, initial_sprite_capacity, surface_format, entry)
     }
 
     fn new_with_target(
         device: &Device,
+        camera: &CameraBinding,
         initial_sprite_capacity: usize,
         target_format: wgpu::TextureFormat,
         fragment_entry: &str,
     ) -> Self {
         let texture_bind_group_layout = texture_bind_group_layout(device);
-        let camera = CameraBinding::new(device, "Sprite");
 
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Sprite Pipeline Layout"),
-            bind_group_layouts: &[camera.layout(), &texture_bind_group_layout],
+            bind_group_layouts: &[Some(camera.layout()), Some(&texture_bind_group_layout)],
             ..Default::default()
         });
 
@@ -145,8 +149,8 @@ impl SpritePipeline {
                 vertex_entry: "vs_main",
                 fragment_entry,
                 buffers: &[
-                    SpriteVertex::desc(),
-                    SpriteInstance::desc(),
+                    Some(SpriteVertex::desc()),
+                    Some(SpriteInstance::desc()),
                 ],
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 target: wgpu::ColorTargetState {
@@ -163,17 +167,12 @@ impl SpritePipeline {
             vertex_buffer,
             instance_buffer,
             index_buffer,
-            camera,
+            camera: camera.clone(),
             texture_bind_group_layout,
             texture_bind_group_cache: HashMap::new(),
             instance_cache: super::InstanceCache::new(),
             device: device.clone(),
         }
-    }
-
-    /// Update camera uniform
-    pub fn update_camera(&self, queue: &Queue, camera: &Camera) {
-        self.camera.update(queue, camera);
     }
 
     /// Update texture bind group cache for new textures
@@ -228,7 +227,7 @@ impl SpritePipeline {
     /// pass owns the frame's clear, and this pass reads its result.
     ///
     /// The camera uniform is uploaded separately via
-    /// [`update_camera`](Self::update_camera) before this call; the caller is
+    /// [`CameraBinding::update`] before this call; the caller is
     /// responsible for that.
     ///
     /// Uses cached bind groups for improved performance. Call

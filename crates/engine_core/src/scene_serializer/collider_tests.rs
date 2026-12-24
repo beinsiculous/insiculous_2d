@@ -81,3 +81,21 @@ fn a_saved_empty_compound_collider_fails_with_a_dedicated_error() {
         );
     }
 }
+
+#[test]
+fn a_scene_with_a_collider_physics_would_refuse_fails_to_load_and_says_why() {
+    let mut slippery = Collider::box_collider(16.0, 16.0);
+    slippery.friction = -0.5;
+    for (collider, reason) in [(Collider::circle_collider(0.0), "above zero"), (slippery, "friction")] {
+        let mut world = World::new();
+        let entity = world.create_entity();
+        world.add_component(&entity, Name::new("Ice")).ok();
+        world.add_component(&entity, collider).ok();
+        let parsed = SceneLoader::parse(&save_to_ron(&world)).expect("the collider is writable and parseable");
+
+        let error = SceneLoader::instantiate(&parsed, &mut World::new(), &mut StubResolver::default())
+            .expect_err("an invalid collider refuses to load");
+        let message = error.to_string();
+        assert!(message.contains("entity 'Ice'") && message.contains(reason), "{message}");
+    }
+}

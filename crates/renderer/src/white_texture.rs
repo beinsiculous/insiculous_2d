@@ -12,6 +12,8 @@ pub(crate) fn create_white_texture_resource(device: &Device, queue: &Queue) -> T
 
     log::info!("Creating white texture resource for colored sprites");
 
+    // Not `Send` on wasm, where the build is single-threaded; `Renderer` has the reason in full.
+    #[allow(clippy::arc_with_non_send_sync)]
     let texture = Arc::new(device.create_texture(&wgpu::TextureDescriptor {
         label: Some("White Texture"),
         size: wgpu::Extent3d {
@@ -25,6 +27,7 @@ pub(crate) fn create_white_texture_resource(device: &Device, queue: &Queue) -> T
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     }));
 
     let white_pixel: [u8; 4] = [255, 255, 255, 255];

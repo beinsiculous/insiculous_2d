@@ -171,13 +171,15 @@ impl UIContext {
         let id = id.into();
         let result = self.interact(id, bounds, true);
         let style = self.theme.button.clone();
-        let background = self.widget_background_color(result.state);
-
-        // Draw checkbox background
+        let field = self.theme.text_input;
+        // An input's well at rest, never a button's fill: an empty box in a button's tone
+        // reads as a solid square, which is what "on" looks like.
+        let background = match result.state {
+            WidgetState::Normal => field.background,
+            state => self.widget_background_color(state),
+        };
         self.rect_rounded(bounds, background, style.corner_radius);
-
-        // Draw border
-        self.rect_border(bounds, style.border, style.border_width, style.corner_radius);
+        self.rect_border(bounds, field.border, field.border_width, style.corner_radius);
 
         // Draw check mark if checked
         if checked {

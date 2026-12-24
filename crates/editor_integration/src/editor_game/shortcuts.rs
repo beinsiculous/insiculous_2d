@@ -227,15 +227,16 @@ impl<G: Game> EditorGame<G> {
     }
 
     fn begin_rename_of_primary(&mut self, world: &ecs::World, ui: &mut ui::UIContext) {
-        // Inline-rename the primary selection in the hierarchy.
-        // The field opens pre-focused with the current name selected;
-        // an entity without a Name opens empty and only materializes
-        // one on a non-empty commit (Escape stays a true no-op).
+        // Inline-rename the primary selection in the hierarchy, shown first if it is not:
+        // a field nobody can see would take the keyboard.
+        // An entity without a Name opens empty and only materializes one on a
+        // non-empty commit (Escape stays a true no-op).
         if let Some(entity) = self.editor.selection.primary() {
             let initial = world
                 .get::<ecs::Name>(entity)
                 .map(|name| name.as_str().to_string())
                 .unwrap_or_default();
+            self.editor.dock_area.reveal(editor::PanelId::HIERARCHY);
             self.editor.hierarchy.begin_rename(entity);
             ui.focus_text_input(
                 editor::HierarchyPanel::rename_widget_id(entity).as_str(),

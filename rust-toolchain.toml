@@ -1,0 +1,7 @@
+# The working set's Rust version, the same file in every Rust repository.
+# rustup looks for it from the directory cargo runs in and upwards, so the engine's copy
+# does not reach the games. scripts/check-toolchain-sync.sh in the working set compares them.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+targets = ["wasm32-unknown-unknown"]

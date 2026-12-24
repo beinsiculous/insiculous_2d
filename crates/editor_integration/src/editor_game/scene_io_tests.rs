@@ -431,3 +431,40 @@ fn test_resolve_asset_path_joins_relative_path_under_base() {
     assert_eq!(editor.resolve_asset_path(&already_under_base), already_under_base);
 }
 
+/// A prefab with two instances, one of them moved, and a prefab nothing uses yet.
+const PREFAB_SCENE: &str = r#"SceneData(
+    name: "Prefabs",
+    prefabs: {
+        "Spare": PrefabData(components: [Transform2D()]),
+        "Crate": PrefabData(components: [Transform2D(scale: (2.0, 2.0)), EntityTag(tag: "crate")]),
+    },
+    entities: [
+        EntityData(name: Some("still"), prefab: Some("Crate")),
+        EntityData(name: Some("moved"), prefab: Some("Crate"), overrides: [Transform2D(position: (5.0, 6.0))]),
+    ],
+)"#;
+
+#[test]
+fn prefab_instances_keep_their_prefab_through_open_play_stop_and_save() -> std::io::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("prefabs.scene.ron");
+    std::fs::write(&path, PREFAB_SCENE)?;
+    let mut editor = editor_game();
+    let mut world = World::new();
+    editor.load_scene(&mut world, &mut StubResolver::default(), &path).expect("the scene opens");
+    editor::world_snapshot::WorldSnapshot::capture(&world).restore(&mut world);
+
+    let preview = editor.scene_snapshot(&world, &test_texture_path).expect("the preview reads the world").ron;
+    editor.save_scene_with(&mut world, &test_texture_path, path.clone()).expect("the scene saves");
+    let saved = std::fs::read_to_string(&path)?;
+
+    assert_eq!(preview.matches("prefab: Some(\"Crate\")").count(), 2, "{preview}");
+    assert_eq!(saved.matches("prefab: Some(\"Crate\")").count(), 2, "{saved}");
+    assert!(saved.contains("Transform2D(position: (5.0, 6.0))"), "only the moved field: {saved}");
+    assert!(saved.contains("\"Spare\""), "a prefab nothing uses stays: {saved}");
+
+    editor.new_scene(&mut world);
+    editor.save_scene_with(&mut world, &test_texture_path, path.clone()).expect("the new scene saves");
+    assert!(!std::fs::read_to_string(&path)?.contains("Crate"), "a new scene starts with no prefabs");
+    Ok(())
+}

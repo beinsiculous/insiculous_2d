@@ -8,10 +8,10 @@
 
 use std::ops::RangeInclusive;
 
-use glam::Vec2;
 use ui::{Rect, UIContext};
 
 use crate::field_style::{EditResult, EditableFieldStyle, FieldEdit, FieldId};
+use crate::layout::GAP;
 use crate::row_layout::{scrub_step, RowLayout};
 
 /// Gap kept between the end of a label and its control column.
@@ -31,7 +31,23 @@ pub(crate) fn draw_field_label(
     let budget = (layout.control_x - pos.x - LABEL_GAP).max(0.0);
     let shown =
         crate::row_layout::ellipsize(label, budget, |s| ui.measure_text_styled(s, style.label_font).x);
-    ui.label_styled(&shown, Vec2::new(pos.x, pos.y + 4.0), style.label_color, style.label_font);
+    let bounds = Rect::new(pos.x, pos.y, budget, style.row_height);
+    ui.label_in_bounds_styled(&shown, bounds, ui::TextAlign::Left, style.label_color, style.label_font, 0.0);
+    if shown != label {
+        ui.tooltip(bounds, label);
+    }
+}
+
+/// Draw an asset slot's path inside `slot`, shortened from its front, the whole of it in
+/// the tooltip.
+pub(crate) fn draw_slot_text(ui: &mut UIContext, text: &str, slot: Rect, style: &EditableFieldStyle) {
+    let shown = crate::row_layout::ellipsize_path(text, slot.width - 2.0 * GAP, |s| {
+        ui.measure_text_styled(s, style.label_font).x
+    });
+    ui.label_in_bounds_styled(&shown, slot, ui::TextAlign::Left, style.value_color, style.label_font, GAP);
+    if shown != text {
+        ui.tooltip(slot, text);
+    }
 }
 
 /// Render an editable f32 value with a text input box (drag-scrub,
@@ -149,8 +165,9 @@ pub fn component_header(
     y: f32,
     style: &EditableFieldStyle,
 ) -> f32 {
-    ui.label_styled(type_name, glam::Vec2::new(x, y), style.header_color, style.header_font);
-    y + style.row_height + 4.0
+    let row = Rect::new(x, y, 0.0, style.row_height);
+    ui.label_in_bounds_styled(type_name, row, ui::TextAlign::Left, style.header_color, style.header_font, style.indent);
+    y + style.row_height + GAP
 }
 
 
@@ -196,14 +213,10 @@ pub fn edit_cycle(
         let shown_value = crate::row_layout::ellipsize(value_name, value_width, |s| {
             ui.measure_text_styled(s, label_font).x
         });
-        ui.label_styled(
-            &shown_value,
-            glam::Vec2::new(prev_x + button_size + LABEL_GAP, pos.y + 4.0),
-            value_color,
-            label_font,
-        );
-
         let next_x = (prev_x + button_size + value_width).min(layout.right - button_size);
+        let value_x = prev_x + button_size;
+        let value_bounds = Rect::new(value_x, pos.y, next_x - value_x, row_height);
+        ui.label_in_bounds_styled(&shown_value, value_bounds, ui::TextAlign::Center, value_color, label_font, 0.0);
         let next_bounds = Rect::new(next_x, button_y, button_size, button_size);
         let next_clicked = ui.button(
             FieldId::new(id.component_index, id.field_index, 1),
@@ -212,6 +225,8 @@ pub fn edit_cycle(
         );
 
     if prev_clicked || next_clicked {
+        // Each click is a whole gesture, so each is an undo step of its own.
+        ui.note_edit_commit(id);
         EditResult::Changed(cycle_step(index, count, next_clicked))
     } else {
         EditResult::Unchanged

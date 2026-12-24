@@ -300,6 +300,12 @@ native descriptors through the defaulted `Game::register_scripts`, which
 `EditorGame` forwards; `beinsiculous/game-template` is the game that runs an
 exported playground scene natively.
 
+**Rhai is frozen (Jesse, 2026-12-23).** Games are written in Rust, with native scripts where the
+inspector needs fields. Agents write the Rust, so an easier language no longer pays for a second
+copy of each game's rules. Rhai stays for the browser playground, which has no Rust compiler, and
+for data projects: bug fixes only, no new API. This reverses the 2026-10-17 plan to port every game
+to the playground; #108, #109 and #163–#167 are parked.
+
 
 ## Technical Debt
 

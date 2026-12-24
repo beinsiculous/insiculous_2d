@@ -49,10 +49,12 @@ pub(crate) enum ButtonLook {
     Plain,
     /// A fill of its own: Play's and Stop's tints.
     Tinted(Color),
-    /// On — the live tool, an on toggle, the open overflow menu: filled in
-    /// `toolbar_active` and ringed in `accent_blue`, so the state is never
+    /// On — the live tool, the open overflow menu, Follow: filled in
+    /// `toolbar_active` and ringed in `accent_cyan`, so the state is never
     /// told by colour alone.
     On,
+    /// A view toggle that is on: raised and ringed like [`Self::On`], in neutral tones.
+    Raised,
 }
 
 /// Draw a segment's background behind `buttons` — one row, left to right —
@@ -92,7 +94,11 @@ pub(crate) fn segment_button(
     match look {
         ButtonLook::On => {
             ui.rect_rounded(bounds, theme.toolbar_active, corner_radius);
-            ui.rect_border(bounds, theme.accent_blue, 1.0, corner_radius);
+            ui.rect_border(bounds, theme.accent_cyan, 1.0, corner_radius);
+        }
+        ButtonLook::Raised => {
+            ui.rect_rounded(bounds, theme.toggle_on, corner_radius);
+            ui.rect_border(bounds, theme.text_muted, 1.0, corner_radius);
         }
         _ if hovered => ui.rect_rounded(bounds, theme.menu_open_highlight, corner_radius),
         ButtonLook::Tinted(fill) => ui.rect_rounded(bounds, fill, corner_radius),
@@ -412,7 +418,7 @@ mod tests {
         assert_eq!(filled, vec![rotate], "exactly one fill, on the live tool");
         let ringed = commands.iter().any(|command| {
             matches!(command, ui::DrawCommand::RectBorder { bounds, color, .. }
-                if *bounds == rotate && *color == theme.accent_blue)
+                if *bounds == rotate && *color == theme.accent_cyan)
         });
         assert!(ringed, "the live tool is ringed too");
     }

@@ -48,6 +48,13 @@ player-aware settings layer (the universal mapping games consume).
 
 ## Design Notes
 - `InputMapping::new()` is **empty** — no implicit default bindings
+- `InputSettings::aim(player, [left, right, down, up], dead_zone, input)` reads a game's own four
+  `GameAction::Custom` actions as a second stick, so aim is an ordinary binding. The stick and the
+  keys never add up: a stick resting off centre would turn what a key aims. Only this machine's devices reach it: a Party Room phone sends no custom action.
+- `reset_player_to` / `reset_all_to` restore a game's own defaults. The
+  first is recorded as `ReplacePlayer`, because recovery replays `ResetPlayer` from the engine's
+  defaults. The second carries its defaults in `ResetAll`: replayed one player at a time, two
+  players who had exchanged keys would each block the other's.
 - Gamepads auto-register on first event; `InputEvent::GamepadConnected/
   Disconnected` also register/drop state (disconnect = sources read released,
   no just-released edge). The hardware backend is engine_core's

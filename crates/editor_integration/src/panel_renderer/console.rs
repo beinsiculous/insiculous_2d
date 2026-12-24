@@ -51,6 +51,9 @@ pub(super) fn render_console(editor: &mut EditorContext, ui: &mut ui::UIContext,
     console.scrolled_up = scroll + list.height < content_height - 0.5;
 
     ui.push_clip_rect(list);
+    if editor.console.log.is_empty() {
+        editor::draw_empty_state(ui, &editor.theme, list, "Nothing logged yet", "Script errors and the files you open are listed here; click a linked line to jump to it.");
+    }
     let mut clicked = None;
     for (index, entry) in editor.console.log.entries().iter().enumerate() {
         let row = common::Rect::new(list.x, list.y + index as f32 * ROW_HEIGHT - scroll, list.width, ROW_HEIGHT);

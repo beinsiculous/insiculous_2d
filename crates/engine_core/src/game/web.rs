@@ -55,7 +55,11 @@ impl<G: Game> GameRunner<G> {
             return;
         }
         match self.audio_manager.enable_output() {
-            Ok(()) => log::info!("Web audio enabled after user gesture"),
+            Ok(()) => {
+                // A device lost later gets every attempt again.
+                self.audio_gesture_attempts = 0;
+                log::info!("Web audio enabled after user gesture");
+            }
             Err(e) => {
                 self.audio_gesture_attempts += 1;
                 // Log the first failure and the give-up, not the retries.
@@ -123,6 +127,7 @@ impl<G: Game> GameRunner<G> {
                 self.resize_for_shown_box(self.config.width, self.config.height);
                 // The game draws its own frames from here on.
                 crate::web::set_boot_status("");
+                crate::web::fetch_deferred_assets();
             }
             Some(Err(e)) => {
                 log::error!("Renderer init failed: {e}");

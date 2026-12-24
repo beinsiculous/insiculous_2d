@@ -2,6 +2,10 @@
 
 use crate::{DockArea, DockPanel, DockPosition, PanelId};
 
+/// The narrowest the inspector is dragged: a pair of `-100.00` values and the colour grid
+/// beside its swatch still show whole.
+pub(crate) const INSPECTOR_MIN_WIDTH: f32 = 280.0;
+
 /// The editor's default panel layout: Hierarchy left, Inspector right,
 /// Scene center, Asset browser bottom.
 pub(super) fn default_dock_area() -> DockArea {
@@ -15,7 +19,7 @@ pub(super) fn default_dock_area() -> DockArea {
     dock_area.add_panel(
         DockPanel::new(PanelId::INSPECTOR, "Inspector", DockPosition::Right)
             .with_size(280.0)
-            .with_min_size(200.0)
+            .with_min_size(INSPECTOR_MIN_WIDTH)
             .with_hint("The fields of the selected entity; every edit is undoable."),
     );
     dock_area.add_panel(

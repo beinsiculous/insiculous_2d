@@ -299,13 +299,15 @@ impl StatusBar {
             Rect::new(version_left - padding - width, bar.y + 2.0, width, bar.height - 4.0)
         });
         let message_right = copy_bounds.as_ref().map_or(version_left, |bounds| bounds.x) - padding;
+        let stats_width = measure(&stats_text);
+        let stats_bounds = Rect::new(message_right - padding - stats_width, bar.y, stats_width, bar.height);
         // An error cut short loses the words that say what to do, so the stats step aside
         // while a long one shows, and only a message longer than its room is shortened.
+        let stats_fit = bar.x + 2.0 * padding + measure(status_text) <= stats_bounds.x;
+        let message_right = if stats_fit { stats_bounds.x } else { message_right };
         let message_room = (message_right - bar.x - 2.0 * padding).max(0.0);
         let shown = crate::row_layout::ellipsize(status_text, message_room, measure);
-        let stats_left = bar.center().x - measure(&stats_text) / 2.0;
         let shown_width = measure(&shown);
-        let stats_fit = padding + shown_width + padding <= stats_left;
         let message_bounds = Rect::new(bar.x, bar.y, message_room + padding, bar.height);
         ui.label_in_bounds_styled(&shown, message_bounds, ui::TextAlign::Left, status_color, font_size, padding);
         // The text's own rect, not the message's room, which runs under the stats: the
@@ -326,9 +328,9 @@ impl StatusBar {
             ui.tooltip(text_bounds, &tooltip);
         }
         if stats_fit {
-            ui.label_in_bounds_styled(&stats_text, bar, ui::TextAlign::Center, theme.text_muted, font_size, padding);
+            ui.label_in_bounds_styled(&stats_text, stats_bounds, ui::TextAlign::Left, theme.text_secondary, font_size, 0.0);
         }
-        ui.label_in_bounds_styled(&self.version, bar, ui::TextAlign::Right, theme.accent_cyan, font_size, padding);
+        ui.label_in_bounds_styled(&self.version, bar, ui::TextAlign::Right, theme.text_muted, font_size, padding);
 
         if copy_clicked {
             shown_message.map(StatusBarAction::Copy)
@@ -399,7 +401,7 @@ mod tests {
     fn test_a_long_message_moves_the_stats_aside_and_a_short_one_keeps_them() {
         let theme = EditorTheme::default();
         let input = input::InputHandler::new();
-        let window = Vec2::new(1280.0, 720.0);
+        let window = Vec2::new(900.0, 720.0);
         for (message, stats_drawn) in [
             ("Saved", true),
             ("Song save failed: the song has no provenance: a song needs its author and license before it is saved", false),

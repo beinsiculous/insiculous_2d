@@ -23,7 +23,6 @@ gilrs = { workspace = true }
 glam = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-toml = { workspace = true }
 ron = { workspace = true }
 image = { workspace = true }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
@@ -48,10 +47,14 @@ pollster = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # wasm-bindgen CLI must match this crate version EXACTLY — keep the `=` pin
 # in sync with scripts/build_wasm.sh's version assert.
-wasm-bindgen = "=0.2.126"
+wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
+    "AbortController",
+    "AbortSignal",
+    "Headers",
+    "RequestInit",
     "Window",
     "Document",
     "Element",
@@ -72,6 +75,11 @@ console_log = "1.0"
 console_error_panic_hook = "0.1"
 
 [dev-dependencies]
+criterion = "0.8"
 tempfile = "3"
 # The crate's own `tests/` see `test_support` through this self-dependency.
 engine_core = { path = ".", features = ["test-support"] }
+
+[[bench]]
+name = "script_phase"
+harness = false

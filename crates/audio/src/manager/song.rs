@@ -33,7 +33,7 @@ use music_midi::{
     BindingIndex, CommandRejected, ConductorCommand, ConductorHandle, PositionSnapshot, Song,
     SongData, SongFile, SourceId, TempoMap, TransportState,
 };
-use rodio::Sink;
+use rodio::Player;
 
 use crate::conductor_source::{BusLevels, ConductorSource, SourceMeters, SourceReadings};
 use crate::error::{AudioError, AudioResult};
@@ -114,7 +114,7 @@ impl SongDeck {
     }
 
     /// The song's sink, for master volume changes.
-    pub(super) fn sink(&self) -> Option<&Sink> {
+    pub(super) fn sink(&self) -> Option<&Player> {
         match &self.playback.as_ref()?.output {
             SongOutput::Device(sink) => Some(sink),
             _ => None,
@@ -123,7 +123,7 @@ impl SongDeck {
 }
 
 enum SongOutput {
-    Device(Sink),
+    Device(Player),
     Virtual {
         source: Box<ConductorSource>,
         last_update: Instant,
@@ -406,13 +406,7 @@ impl AudioManager {
                 carried: Duration::ZERO,
             };
         };
-        match self.start_sink(output, source, 1.0, 1.0, false) {
-            Ok(sink) => SongOutput::Device(sink),
-            Err(error) => {
-                log::warn!("The song cannot reach the device: {error}");
-                SongOutput::Gone
-            }
-        }
+        SongOutput::Device(self.start_sink(output, source, 1.0, 1.0, false))
     }
 
     /// Hand a song playing on the virtual clock to the device that just connected.
@@ -564,7 +558,7 @@ impl AudioManager {
 
     /// The song's output died — the device dropped its source, or its conductor is gone:
     /// the song stops, a parked replacement is dropped, and the first time a warning says so.
-    fn mark_song_output_dead(&mut self) {
+    pub(super) fn mark_song_output_dead(&mut self) {
         self.songs.drop_pending_replacement();
         let Some(playback) = self.songs.playback.as_mut() else {
             return;

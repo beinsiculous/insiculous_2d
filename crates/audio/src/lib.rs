@@ -50,6 +50,7 @@ mod error;
 mod loop_source;
 mod manager;
 mod pan_source;
+mod recorded_sound;
 mod sample_loader;
 mod sound;
 #[cfg(test)]

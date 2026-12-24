@@ -116,8 +116,12 @@ pub struct EditableFieldStyle {
     pub axis_y_label: Color,
     /// "R", "G", "B", "A" channel label colors in color fields
     pub channel_labels: [Color; 4],
+    /// Background of a component's header row
+    pub header_fill: Color,
     /// Background of asset slot fields (texture references)
     pub slot_bg: Color,
+    /// Edge of asset slot fields, the same as a typed field's
+    pub slot_border: Color,
     /// Border highlight while a compatible drag hovers a drop target
     pub drop_highlight: Color,
     /// Text colour for a value the editor cannot resolve, such as an unknown script id
@@ -156,16 +160,16 @@ impl Default for EditableFieldStyle {
     fn default() -> Self {
         Self {
             row_height: crate::layout::ROW_HEIGHT,
-            label_width: 120.0,
+            label_width: 96.0,
             padding: crate::layout::PADDING,
             checkbox_size: 16.0,
             color_preview_size: 20.0,
-            indent: 16.0,
+            indent: 8.0,
             input_width: 100.0,
-            vec2_input_width: 70.0,
+            vec2_input_width: 84.0,
             input_gap: 8.0,
             color_input_width: 48.0,
-            color_input_height: 16.0,
+            color_input_height: 20.0,
             color_input_gap: 4.0,
             label_color: Color::new(0.7, 0.7, 0.7, 1.0),
             value_color: Color::new(1.0, 1.0, 1.0, 1.0),
@@ -179,7 +183,9 @@ impl Default for EditableFieldStyle {
                 Color::new(0.4, 0.4, 0.9, 1.0), // B
                 Color::new(0.7, 0.7, 0.7, 1.0), // A
             ],
+            header_fill: Color::new(0.24, 0.24, 0.24, 1.0),
             slot_bg: Color::new(0.18, 0.18, 0.18, 1.0),
+            slot_border: Color::new(0.45, 0.45, 0.45, 1.0),
             drop_highlight: Color::new(0.0, 0.47, 0.83, 1.0),
             error_color: Color::new(1.0, 0.27, 0.27, 1.0),
             label_font: 14.0,

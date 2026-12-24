@@ -143,7 +143,7 @@ impl BloomPipeline {
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
             // Bloom textures are single-mip so this is academic, but keep it
-            // explicit to match the field's type in wgpu 28.
+            // explicit to match the field's type.
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
@@ -523,7 +523,7 @@ fn build_fullscreen_pipeline(
 ) -> RenderPipeline {
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(label),
-        bind_group_layouts: &[bind_layout],
+        bind_group_layouts: &[Some(bind_layout)],
         ..Default::default()
     });
 

@@ -443,3 +443,52 @@ fn test_inspector_first_row_glyph_tops_stay_inside_content_bounds_at_100_and_200
         }
     }
 }
+
+/// A jaw of two arms: one is bent, a third is added and taken away, all undone a step at a time,
+/// and the shape that stands is the one a saved scene brings back.
+#[test]
+fn test_a_compounds_arm_is_edited_undone_and_reloaded() {
+    use input::prelude::KeyCode;
+    use physics::components::{Collider, ColliderShape};
+
+    let arm = |x: f32| ColliderShape::capsule(Vec2::ZERO, Vec2::new(x, 20.0), 4.0);
+    let jaw = |far_ends: &[f32]| ColliderShape::compound(far_ends.iter().copied().map(arm).collect());
+    let mut editor = EditorContext::new();
+    let mut world = World::new();
+    let entity = world.create_entity();
+    world.add_component(&entity, Collider::new(jaw(&[-30.0, 30.0]))).expect("a fresh entity");
+    editor.selection.select(entity);
+    let shape = |world: &World| world.get::<Collider>(entity).expect("the collider").shape.clone();
+    let mut ui = UIContext::new();
+    let mut input = input::InputHandler::new();
+    let mut history = CommandHistory::new();
+
+    input.keyboard_mut().handle_key_press(KeyCode::Enter);
+    inspector_frame_on(&mut ui, &mut editor, &mut world, &input, &mut history, |ui| {
+        // The second part's far end, by its place in the list.
+        ui.focus_text_input(editor::FieldId::new(2_000, 2, 0), "45");
+    });
+    input.keyboard_mut().handle_key_release(KeyCode::Enter);
+    assert_eq!(shape(&world), jaw(&[-30.0, 45.0]));
+
+    let (reloaded, scene) = engine_core::test_support::load_ron(&engine_core::test_support::save_to_ron(&world));
+    let loaded = reloaded.get::<Collider>(scene.entities[0]).expect("the saved collider");
+    assert_eq!(loaded.shape, jaw(&[-30.0, 45.0]));
+
+    for _ in 0..2 {
+        inspector_frame_on(&mut ui, &mut editor, &mut world, &input, &mut history, |_| {});
+        let add = position_of(&ui, "+ Add Part").expect("the add button");
+        click_at(&mut ui, &mut editor, &mut world, &mut input, &mut history, add);
+    }
+    let parts = |world: &World| match shape(world) {
+        ColliderShape::Compound(parts) => parts.len(),
+        _ => 0,
+    };
+    assert_eq!(parts(&world), 4);
+    assert!(history.undo(&mut world));
+    assert_eq!(parts(&world), 3, "each click is a step of its own");
+    assert!(history.undo(&mut world) && history.undo(&mut world));
+    assert_eq!(shape(&world), jaw(&[-30.0, 30.0]));
+    assert!(history.redo(&mut world));
+    assert_eq!(shape(&world), jaw(&[-30.0, 45.0]));
+}

@@ -19,6 +19,10 @@ const LABEL_WIDTH: f32 = 84.0;
 const INSET: f32 = 6.0;
 
 /// Center a label within its button and expose any text lost to truncation on hover.
+/// The widest a control grows: across a full-width bottom panel a button would run a
+/// thousand points away from its own label.
+const MAX_ROW_WIDTH: f32 = 480.0;
+
 pub(super) fn fitted_button(
     ui: &mut UIContext,
     id: impl Into<WidgetId>,
@@ -118,7 +122,7 @@ impl<'a> SidebarWalk<'a> {
     }
 
     fn row(&mut self, height: f32) -> Rect {
-        let row = Rect::new(self.area.x + INSET, self.y, (self.area.width - 2.0 * INSET).max(0.0), height);
+        let row = Rect::new(self.area.x + INSET, self.y, (self.area.width - 2.0 * INSET).clamp(0.0, MAX_ROW_WIDTH), height);
         self.y += height + ROW_GAP;
         row
     }
@@ -142,7 +146,7 @@ impl<'a> SidebarWalk<'a> {
 
     pub fn heading(&mut self, text: &str) {
         self.y += ROW_GAP * 2.0;
-        self.text_row(text, self.theme.accent_cyan, self.theme.fonts.body);
+        self.text_row(text, self.theme.text_primary, self.theme.fonts.body);
     }
 
     pub fn note(&mut self, text: &str) {

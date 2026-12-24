@@ -2,11 +2,11 @@
 //!
 //! # Version contract
 //! `ASSET_BASE` and `BUNDLE_VERSION` are tied to deployment routes:
-//! 1. `ASSET_BASE` = `"/playground/v9/assets"`
-//! 2. `BUNDLE_VERSION` = `"v9"`
-//! 3. Deployed assets live at `insiculous_web/public/playground/v9/assets/`
-//! 4. Projects metadata served from `/playground/v9/assets/projects.json`
-//! 5. `scripts/build_wasm.sh` produces `playground/v9/`
+//! 1. `ASSET_BASE` = `"/playground/v10/assets"`
+//! 2. `BUNDLE_VERSION` = `"v10"`
+//! 3. Deployed assets live at `insiculous_web/public/playground/v10/assets/`
+//! 4. Projects metadata served from `/playground/v10/assets/projects.json`
+//! 5. `scripts/build_wasm.sh` produces `playground/v10/`
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -29,9 +29,9 @@ use crate::store::memory::MemoryStore;
 use crate::store::ProjectStore;
 
 /// Canonical asset base path for the deployed playground.
-pub const ASSET_BASE: &str = "/playground/v9/assets";
+pub const ASSET_BASE: &str = "/playground/v10/assets";
 /// Bundle version contract string.
-pub const BUNDLE_VERSION: &str = "v9";
+pub const BUNDLE_VERSION: &str = "v10";
 
 thread_local! {
     static ACTIVE_STORE: RefCell<Option<Arc<dyn ProjectStore>>> = const { RefCell::new(None) };

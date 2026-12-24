@@ -28,8 +28,8 @@ encode lessons already learned here — following them is cheaper than re-learni
    reviewer tags, audit sections or sprint names in source. The gate is a grep,
    part of `/finish-task` Gate 3 and of every batch gate — nothing runs it at commit
    time, so run it yourself:
-   `grep -riEn "kimi|codex|astra|gemini|issue #[0-9]+|GPP-[0-9]+|audit §|\(#[0-9]+\)|#[0-9]{1,4}\b|Sprint [0-9]" crates src examples --include=*.rs`
-   must print nothing (a match inside a hex literal or a string is inspected by hand). No abbreviations, loop variables included; a value in
+   `grep -riEn "//.*(kimi|codex|astra|gemini|issue #[0-9]+|GPP-[0-9]+|audit §|\(#[0-9]+\)|#[0-9]{1,4}\b|Sprint [0-9])" crates src examples --include=*.rs`
+   must print nothing. It reads comments only, so a string may name a tool or a `#7`. No abbreviations, loop variables included; a value in
    converted units says so (`position_meters`). Too many parameters means a
    context struct, never a tuple parameter or an `#[allow]`.
 6. **When stuck after 2 attempts, stop thrashing.** Consult the Godot oracle (below),
@@ -72,11 +72,11 @@ encode lessons already learned here — following them is cheaper than re-learni
   the shape and offset around the body. A compound that is empty after
   flattening has nothing to collide with: the scene loader refuses it with a dedicated error and
   the builder attaches no collider rather than a default box.
-- **Live physics edits now apply (GPP-09):** editing `Transform2D` on a live physics
+- **Live physics edits apply:** editing `Transform2D` on a live physics
   entity teleports the body (velocity preserved) and editing `Collider` rebuilds its
   rapier collider — detected by value-compare against a last-pushed baseline.
-  Exception: `RigidBody` config edits (body_type, damping, gravity_scale) still
-  require the body to be recreated.
+  A `RigidBody` config edit (body_type, damping, gravity_scale, can_rotate, ccd)
+  reconfigures the body in place; writing its `velocity` on a live body does nothing.
 - **`Box<dyn Component>` + blanket `Any` impl:** call `.as_ref().as_any()` /
   `.as_mut().as_any_mut()` before downcasting. Bare `.as_any()` on the Box resolves to
   the Box's own TypeId and every downcast fails (bit us in `ecs/component.rs`).
@@ -228,7 +228,7 @@ Use `WebFetch` on `https://github.com/godotengine/godot/blob/master/<path>`
 
 ### Core Systems Complete
 - **ECS**: HashMap-based per-type storage, type-safe queries, data-driven UI components (UiLabel/UiPanel/UiButton + UiAnchor), named-clip `SpriteAnimation` over `SheetGrid` (`play`/`ensure_playing` by clip name; `SpriteAnimationSystem` writes `Sprite.tex_region`)
-- **Renderer**: WGPU 28.0.0, instanced sprites, SDF shapes (rounded rects/circles/borders in the sprite shader), nearest/linear `TextureFilter`, device-loss fail-stop (`DeviceLossLatch` in `device_status.rs` — wgpu lost/uncaptured-error callbacks, every render-path entry guards; same-size/zero-size surface reconfigures deduped)
+- **Renderer**: WGPU 31, instanced sprites, SDF shapes (rounded rects/circles/borders in the sprite shader), nearest/linear `TextureFilter`, device-loss fail-stop (`DeviceLossLatch` in `device_status.rs` — wgpu lost/uncaptured-error callbacks, every render-path entry guards; same-size/zero-size surface reconfigures deduped)
 - **Physics**: Rapier2d integration, presets, editor-facing enum helpers (`RigidBodyType::ALL/label/index`, `ColliderShape` variant cycling with dimension carry-across)
 - **UI**: Immediate-mode, `UiLayer` z-bands (per-layer draw collection flushed in enum order at end_frame — Content/PanelChrome/Floating/Modal/Tooltip/DragGhost; `begin_overlay` = Floating sugar), fontdue integration, real text editing (cursor/selection/key-repeat; numeric `float_input` with drag-scrub/arrow-nudge/soft-range + red invalid state (`FloatFieldOpts`/`FloatInputResult`) + free-form `text_input`, full A–Z/space typing; `focus_text_input` programmatic focus; widget-keyed `take_edit_commit_for`/`take_edit_commits_since` commit queries and `is_scrubbing(id)` scrub query), hover tooltips (`UIContext::tooltip(anchor, text)` on a rest-to-show timer, one per frame, drawn on `UiLayer::Tooltip`), the pointer-shape request (`CursorIcon` + `request_cursor`/`requested_cursor`, mapped to the platform by the host), Image draw command
 - **Input**: Event-based, generic action mapping (`InputMapping<A>`) + player-aware `InputSettings` layer (P1/P2 device routing, axis-as-button, serde bindings) + gilrs hardware backend in engine_core (GAP-001 closed Jul 2026)

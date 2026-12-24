@@ -9,16 +9,16 @@
 //! playback id, volume, pan and speed. A loop held while disabled decodes the bytes current
 //! when the device arrives, so it needs nothing.
 
-use std::io::Cursor;
 use std::sync::Arc;
 
-use rodio::{Decoder, Source};
+use rodio::Source;
 
 use crate::error::{AudioError, AudioResult};
+use crate::recorded_sound::RecordedSound;
 use crate::sound::{PlaybackId, SoundFormat, SoundFormatChange, SoundHandle, SoundSettings};
 
 use super::playback::HeldPlayback;
-use super::AudioManager;
+use super::{sound_format, AudioManager};
 
 impl AudioManager {
     /// Replace the bytes behind `handle` with `bytes`, decoded once here, on the calling
@@ -37,9 +37,9 @@ impl AudioManager {
             return Err(AudioError::InvalidHandle(handle.id));
         };
         let bytes: Arc<[u8]> = Arc::from(bytes);
-        let decoder = Decoder::new(Cursor::new(Arc::clone(&bytes)))
+        let decoder = RecordedSound::open(Arc::clone(&bytes))
             .map_err(|error| AudioError::DecodeError(error.to_string()))?;
-        let after = SoundFormat { channels: decoder.channels(), sample_rate: decoder.sample_rate() };
+        let after = sound_format(&decoder);
         let before = header_format(&sound.bytes);
 
         let mut waiting_slots = Vec::new();
@@ -107,7 +107,7 @@ impl AudioManager {
     }
 }
 
-/// A header with no body behind it: `Decoder::new` reads the header alone, so the samples
+/// A header with no body behind it: `RecordedSound::open` reads the header alone, so the samples
 /// are pulled before the bytes are taken.
 fn no_sample() -> AudioError {
     AudioError::DecodeError("the stream holds no sample".to_string())
@@ -116,6 +116,6 @@ fn no_sample() -> AudioError {
 /// The format the header of bytes already loaded declares; `None` only if they no longer
 /// open, which their load ruled out.
 fn header_format(bytes: &Arc<[u8]>) -> Option<SoundFormat> {
-    let decoder = Decoder::new(Cursor::new(Arc::clone(bytes))).ok()?;
-    Some(SoundFormat { channels: decoder.channels(), sample_rate: decoder.sample_rate() })
+    let decoder = RecordedSound::open(Arc::clone(bytes)).ok()?;
+    Some(sound_format(&decoder))
 }

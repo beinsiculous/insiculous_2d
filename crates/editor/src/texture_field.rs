@@ -5,6 +5,7 @@ use ui::UIContext;
 
 use crate::drag_drop::{DragDropState, DragPayload};
 use crate::editable_inspector::draw_field_label;
+use crate::field_widgets::draw_slot_text;
 use crate::field_style::{EditResult, EditableFieldStyle};
 use crate::row_layout::RowLayout;
 
@@ -80,20 +81,14 @@ pub fn edit_texture_field(
     let dragging_texture = matches!(drag_drop.dragging_payload(), Some(DragPayload::Texture { .. }));
     let hovered = ui.is_pointer_over(slot_bounds);
     ui.rect_rounded(slot_bounds, style.slot_bg, 2.0);
+    ui.rect_border(slot_bounds, style.slot_border, 1.0, 2.0);
     if dragging_texture && hovered {
         ui.rect_border(slot_bounds, style.drop_highlight, 2.0, 2.0);
     }
 
     let fallback = if handle == 0 { "#white".to_string() } else { format!("handle {handle}") };
     let text = display.unwrap_or(&fallback);
-    ui.label_in_bounds_styled(
-        text,
-        slot_bounds,
-        ui::TextAlign::Left,
-        style.value_color,
-        style.label_font,
-        4.0,
-    );
+    draw_slot_text(ui, text, slot_bounds, style);
 
     let drop_bounds = common::Rect::new(
         slot_bounds.x,

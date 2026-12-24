@@ -50,7 +50,7 @@ pub enum ArchiveError {
     /// A `.rhai` script failed the syntax or header check.
     InvalidScript { entry: String, reason: String },
     /// A song's final file is not what it says: a sidecar that does not parse or has no
-    /// `.mid` beside it, a `.mid` that is not MIDI.
+    /// MIDI file beside it, a `.mid` or `.midi` that is not MIDI.
     InvalidSong(String),
     /// Input/output error while reading or writing archive bytes.
     Io(String),
@@ -265,7 +265,10 @@ pub fn import_project(
             .map_err(|error| ArchiveError::Zip(error.to_string()))?;
 
         // Windows archivers write backslashes; `zip -r x.zip .` writes `./` first.
-        let raw_name = entry.name().replace('\\', "/");
+        let raw_name = entry
+            .name()
+            .map_err(|error| ArchiveError::Zip(error.to_string()))?
+            .replace('\\', "/");
         let mut normalized_slice = raw_name.as_str();
         while let Some(stripped) = normalized_slice.strip_prefix("./") {
             normalized_slice = stripped;
