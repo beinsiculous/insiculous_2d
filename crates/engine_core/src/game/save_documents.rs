@@ -54,6 +54,13 @@ pub(super) fn open_save_documents(config: &GameConfig) -> SaveDocuments {
         (Some(path), None) => Scores::with_save_path(path),
         (None, _) => Scores::in_memory(),
     };
+    let default_input = || {
+        if config.default_bindings.is_empty() {
+            InputSettings::default_two_player()
+        } else {
+            InputSettings::from_players(config.default_bindings.clone())
+        }
+    };
     let (mut player_input, input_status, queue_initial_input_write) =
         match &config.input_settings_path {
             Some(path) => {
@@ -62,9 +69,10 @@ pub(super) fn open_save_documents(config: &GameConfig) -> SaveDocuments {
                 // Keep loading side-effect-free while queuing first-run creation
                 // (or former-slot migration) when the primary file is absent.
                 let queue_write = status == LoadStatus::Clean && presence != InputPresence::Primary;
-                (loaded, status, queue_write)
+                let is_saved = status == LoadStatus::Clean && presence != InputPresence::Default;
+                (if is_saved { loaded } else { default_input() }, status, queue_write)
             }
-            None => (InputSettings::default_two_player(), LoadStatus::Clean, false),
+            None => (default_input(), LoadStatus::Clean, false),
         };
     if config.input_settings_path.is_none() {
         let _ = player_input.take_dirty();
@@ -114,6 +122,39 @@ mod tests {
 
     fn path_string(path: &Path) -> String {
         path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn a_games_own_default_controls_stand_in_for_a_save_and_never_over_one() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let fire = |key| input::PlayerSource::Keyboard(key);
+        let mut defaults = input::default_player_template(0);
+        defaults.bind(input::GameAction::Custom(0), fire(winit::keyboard::KeyCode::KeyF));
+        let boot = |path: &Path| {
+            open_save_documents(
+                &GameConfig::new("Test")
+                    .with_input_settings_path(path_string(path))
+                    .with_default_bindings(vec![defaults.clone(), input::default_player_template(1)]),
+            )
+        };
+        let label = |documents: &SaveDocuments| documents.player_input.prompt_label(PlayerId::P1, input::GameAction::Custom(0));
+
+        let absent = boot(&dir.path().join("absent.json"));
+        assert_eq!(label(&absent), "F");
+
+        let unreadable = dir.path().join("a_directory.json");
+        std::fs::create_dir(&unreadable)?;
+        let unreadable = boot(&unreadable);
+        assert_eq!(label(&unreadable), "F");
+        let baseline = unreadable.settings.input_boot_baseline().expect("recovery compares with the boot");
+        assert_eq!(baseline.prompt_label(PlayerId::P1, input::GameAction::Custom(0)), "F");
+
+        let saved = dir.path().join("saved.json");
+        let mut chosen = InputSettings::from_players(vec![defaults.clone()]);
+        chosen.rebind_with_swap(PlayerId::P1, input::GameAction::Custom(0), fire(winit::keyboard::KeyCode::KeyU)).expect("free");
+        crate::input_settings_io::save(&saved, &chosen)?;
+        assert_eq!(label(&boot(&saved)), "U");
+        Ok(())
     }
 
     #[test]

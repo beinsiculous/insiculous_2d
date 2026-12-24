@@ -5,7 +5,7 @@
 //! and English fallbacks), whether per-game audio/visual overrides are shown,
 //! and any optional game-specific Gameplay rows.
 
-use input::{is_reserved_action, GameAction, PlayerSource};
+use input::{is_reserved_action, GameAction, PlayerBindings, PlayerSource};
 
 /// The four top-level tabs of the shared Settings Menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -228,7 +228,7 @@ pub struct FixedControl {
 }
 
 /// Game-provided configuration describing what the shared Settings Menu shows.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct SettingsDescriptor {
     /// Number of local player slots editable in the Controls tab (`1..=4`).
     pub player_count: usize,
@@ -241,6 +241,8 @@ pub struct SettingsDescriptor {
     pub custom_settings: Vec<CustomSettingSpec>,
     /// Controls the game reads directly, refused as a binding in the Controls tab.
     pub fixed_controls: Vec<FixedControl>,
+    /// What each player's controls reset to, when the game's defaults are not the engine's.
+    pub default_bindings: Vec<PlayerBindings>,
 }
 
 impl Default for SettingsDescriptor {
@@ -259,6 +261,7 @@ impl SettingsDescriptor {
             actions: Vec::new(),
             custom_settings: Vec::new(),
             fixed_controls: Vec::new(),
+            default_bindings: Vec::new(),
         }
     }
 
@@ -317,6 +320,14 @@ impl SettingsDescriptor {
             label_key: label_key.into(),
             default_label: default_label.into(),
         });
+        self
+    }
+
+    /// The game's own default controls, one for each player: both of the Controls tab's resets
+    /// restore these instead of the engine's.
+    #[must_use]
+    pub fn with_default_bindings(mut self, defaults: Vec<PlayerBindings>) -> Self {
+        self.default_bindings = defaults;
         self
     }
 

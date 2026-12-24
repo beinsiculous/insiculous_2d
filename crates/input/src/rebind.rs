@@ -6,7 +6,7 @@ mod types;
 
 pub use pad::{legacy_implicit_owner, legacy_implicit_source};
 pub use types::{
-    default_player_template, is_reserved_action, is_reserved_source, PhysicalControl, RebindError,
+    default_player_template, is_reserved_action, is_reserved_source, reset_templates, PhysicalControl, RebindError,
     RebindOutcome, ResetConflict, ResetOutcome, SourceClass,
 };
 pub(crate) use types::collision_adjusted_template;
@@ -14,7 +14,7 @@ pub(crate) use types::collision_adjusted_template;
 use pad::{assign_pad_swap_validated, resolve_legacy_conflicts, validate_swapped_source_conflicts};
 
 use crate::input_mapping::GameAction;
-use crate::player::{mark_cross_player_swap, InputEditOp, InputSettings, PlayerBindings, PlayerId, PlayerSource};
+use crate::player::{mark_cross_player_swap, InputEditOp, InputSettings, PlayerBindings, PlayerId, PlayerSource, SlotDefaults};
 
 impl InputSettings {
     /// Enforce single-owner gamepad assignment transactionally:
@@ -215,23 +215,29 @@ impl InputSettings {
     /// keeping untouched materialized slots beyond `persisted_player_count().max(2)`
     /// clean and unpersisted.
     pub fn reset_all_to_defaults(&mut self) {
+        self.reset_all_to(&[]);
+    }
+
+    /// Like [`Self::reset_all_to_defaults`], with a game's own defaults for the first players and
+    /// the engine's for any after them.
+    pub fn reset_all_to(&mut self, game_defaults: &[PlayerBindings]) {
         self.drain_direct_edits();
-        let count = self.players_slice().len().max(2);
-        let persisted = self.persisted_player_count().max(2).min(count);
-        let reset_players: Vec<PlayerBindings> = (0..count)
-            .map(|slot_index| {
-                let mut template = default_player_template(slot_index);
-                if slot_index >= persisted {
-                    template.mark_clean_local_template();
-                }
-                template
+        let game_defaults: Vec<SlotDefaults> = game_defaults
+            .iter()
+            .map(|slot| {
+                let bindings = slot.all_bindings().map(|(action, sources)| (action, sources.to_vec()));
+                (slot.pad(), bindings.collect())
             })
             .collect();
+        let count = self.players_slice().len().max(2).max(game_defaults.len());
+        let persisted = self.persisted_player_count().max(2).max(game_defaults.len()).min(count);
+        let mut reset_players = reset_templates(count, &game_defaults);
+        for template in reset_players.iter_mut().skip(persisted) {
+            template.mark_clean_local_template();
+        }
         let touched: Vec<usize> = (0..persisted).collect();
         self.replace_players_dirty(reset_players, &touched);
-        self.record_edit_op(InputEditOp::ResetAll {
-            persisted_count: persisted,
-        });
+        self.record_edit_op(InputEditOp::ResetAll { persisted_count: persisted, game_defaults });
     }
 
     /// Transactionally reset a single player to its default bindings and pad:
@@ -242,7 +248,7 @@ impl InputSettings {
         &mut self,
         player: PlayerId,
     ) -> Result<ResetOutcome, ResetConflict> {
-        self.reset_player_to_defaults_internal(player, None)
+        self.reset_player_internal(player, None, None)
     }
 
     /// Like [`Self::reset_player_to_defaults`], validating cleared pads against
@@ -252,12 +258,24 @@ impl InputSettings {
         player: PlayerId,
         required_actions: &[GameAction],
     ) -> Result<ResetOutcome, ResetConflict> {
-        self.reset_player_to_defaults_internal(player, Some(required_actions))
+        self.reset_player_internal(player, None, Some(required_actions))
     }
 
-    fn reset_player_to_defaults_internal(
+    /// Like [`Self::reset_player_to_defaults_for_actions`], to a game's own defaults for that
+    /// player rather than the engine's.
+    pub fn reset_player_to(
         &mut self,
         player: PlayerId,
+        defaults: PlayerBindings,
+        required_actions: &[GameAction],
+    ) -> Result<ResetOutcome, ResetConflict> {
+        self.reset_player_internal(player, Some(defaults), Some(required_actions))
+    }
+
+    fn reset_player_internal(
+        &mut self,
+        player: PlayerId,
+        game_defaults: Option<PlayerBindings>,
         required_actions: Option<&[GameAction]>,
     ) -> Result<ResetOutcome, ResetConflict> {
         let index = player.index();
@@ -266,7 +284,8 @@ impl InputSettings {
         }
         self.drain_direct_edits();
         let mut candidate = self.players_slice().to_vec();
-        let template = default_player_template(index);
+        let is_the_games = game_defaults.is_some();
+        let template = game_defaults.unwrap_or_else(|| default_player_template(index));
         let desired_pad = template.pad();
         let (pad_swapped_with, pad_touched) =
             assign_pad_swap_validated(&mut candidate, index, desired_pad, required_actions)
@@ -354,13 +373,18 @@ impl InputSettings {
             self.record_required_actions_policy(policy);
         }
         self.replace_players_dirty(candidate, &touched);
-        self.record_edit_op(InputEditOp::ResetPlayer {
-            player,
-            policy: required_actions
-                .filter(|actions| !actions.is_empty())
-                .map(|actions| actions.to_vec()),
-            swapped_with: pad_swapped_with,
-        });
+        if is_the_games {
+            // A reset is replayed from the engine's defaults, so this one records what it left.
+            self.record_replacement(player);
+        } else {
+            self.record_edit_op(InputEditOp::ResetPlayer {
+                player,
+                policy: required_actions
+                    .filter(|actions| !actions.is_empty())
+                    .map(|actions| actions.to_vec()),
+                swapped_with: pad_swapped_with,
+            });
+        }
         Ok(ResetOutcome { pad_swapped_with })
     }
 }

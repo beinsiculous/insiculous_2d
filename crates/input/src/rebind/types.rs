@@ -5,7 +5,7 @@ use winit::keyboard::KeyCode;
 use crate::gamepad::{AxisDirection, GamepadAxis, GamepadButton};
 use crate::input_mapping::GameAction;
 use crate::pad_layout::STANDARD_PAD_LAYOUT;
-use crate::player::{PlayerBindings, PlayerId, PlayerSource};
+use crate::player::{PlayerBindings, PlayerId, PlayerSource, SlotDefaults};
 
 /// Broad binding slot class used when replacing an action's existing binding
 /// and checking whether stealing a source would strand another action.
@@ -145,6 +145,24 @@ pub fn default_player_template(slot_index: usize) -> PlayerBindings {
         bindings.bind(action, source);
     }
     bindings
+}
+
+/// Defaults for the first `count` players: the game's own where it has them, then the engine's.
+#[must_use]
+pub fn reset_templates(count: usize, game_defaults: &[SlotDefaults]) -> Vec<PlayerBindings> {
+    (0..count)
+        .map(|slot_index| {
+            let Some((pad, controls)) = game_defaults.get(slot_index) else {
+                return default_player_template(slot_index);
+            };
+            let mut template = PlayerBindings::new();
+            template.set_pad(*pad);
+            for (action, sources) in controls {
+                sources.iter().for_each(|&source| template.bind(*action, source));
+            }
+            template
+        })
+        .collect()
 }
 
 /// Build a collision-adjusted default template for `slot_index` that omits any
