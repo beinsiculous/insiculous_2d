@@ -7,7 +7,7 @@ mod render;
 mod tab;
 mod wardrobe;
 pub use tab::{route_page_tab, TabUse};
-pub use wardrobe::{Wardrobe, WardrobeUpdate};
+pub use wardrobe::{SheetLook, Wardrobe, WardrobeUpdate};
 #[cfg(test)]
 mod tests;
 use crate::{

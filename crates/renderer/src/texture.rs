@@ -119,14 +119,18 @@ struct GpuUpload {
     queue: Arc<Queue>,
 }
 
+/// These properties must survive a headless load as well as an upload.
+#[derive(PartialEq)]
+struct TextureInfo {
+    size: (u32, u32),
+    filters: (wgpu::FilterMode, wgpu::FilterMode, wgpu::MipmapFilterMode),
+}
+
 /// Texture manager for loading and caching textures
 pub struct TextureManager {
     gpu: Option<GpuUpload>,
     textures: HashMap<TextureHandle, TextureResource>,
-    /// The width and height of every handle issued and not yet removed. The existence and
-    /// size queries read this rather than `textures`, so a headless manager — which holds
-    /// no resource — answers them as a device does.
-    live: HashMap<TextureHandle, (u32, u32)>,
+    live: HashMap<TextureHandle, TextureInfo>,
     next_handle: u32,
     max_texture_dimension: u32,
 }
@@ -240,7 +244,11 @@ impl TextureManager {
             let texture = Self::create_texture_from_rgba(gpu, width, height, data, format, sampler);
             self.textures.insert(handle, texture);
         }
-        self.live.insert(handle, (width, height));
+        let sampling = config.sampler_config;
+        self.live.insert(handle, TextureInfo {
+            size: (width, height),
+            filters: (sampling.mag_filter, sampling.min_filter, sampling.mipmap_filter),
+        });
         Ok(handle)
     }
 
@@ -272,8 +280,8 @@ impl TextureManager {
         data: &[u8],
     ) -> Result<bool, TextureError> {
         self.validate_rgba(width, height, data)?;
-        let size = self.live.get_mut(&handle).ok_or(TextureError::NotLoaded(handle.id))?;
-        *size = (width, height);
+        let info = self.live.get_mut(&handle).ok_or(TextureError::NotLoaded(handle.id))?;
+        info.size = (width, height);
         let Some(gpu) = &self.gpu else { return Ok(false) };
         let resource = self.textures.get_mut(&handle).ok_or(TextureError::NotLoaded(handle.id))?;
         if (width, height) == (resource.width, resource.height) {
@@ -371,7 +379,12 @@ impl TextureManager {
 
     /// The width and height in pixels of a loaded texture, on a device or without one.
     pub fn texture_size(&self, handle: TextureHandle) -> Option<(u32, u32)> {
-        self.live.get(&handle).copied()
+        self.live.get(&handle).map(|info| info.size)
+    }
+
+    /// Whether two loaded textures have the same dimensions and sampling filters.
+    pub fn same_size_and_filters(&self, first: TextureHandle, second: TextureHandle) -> bool {
+        self.live.get(&first).is_some_and(|info| self.live.get(&second) == Some(info))
     }
 
     /// Get all texture handles
@@ -441,6 +454,24 @@ impl TextureManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filter_comparison_survives_replacement_and_rejects_missing_handles() {
+        let mut manager = TextureManager::headless();
+        let first = manager.create_solid_color(1, 1, [255; 4]).unwrap();
+        let second = manager.create_solid_color(1, 1, [0; 4]).unwrap();
+        let config = TextureLoadConfig {
+            sampler_config: crate::TextureFilter::Nearest.into(),
+            ..Default::default()
+        };
+        let crisp = manager.load_texture_from_rgba(2, 1, &[0; 8], config).unwrap();
+        assert!(manager.same_size_and_filters(first, second));
+        manager.replace_rgba(crisp, 1, 1, &[0; 4]).unwrap();
+        assert!(!manager.same_size_and_filters(first, crisp));
+        manager.remove_texture(first);
+        manager.remove_texture(second);
+        assert!(!manager.same_size_and_filters(first, second));
+    }
 
     #[test]
     fn headless_dimensions_follow_successful_replacement_and_removal() {

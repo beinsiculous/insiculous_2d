@@ -104,17 +104,14 @@ impl Catalog {
     }
 }
 
-/// Only admit a texture with exactly the reference sheet's dimensions and timeline.
+/// Only admit a texture with exactly the reference sheet's sampling, dimensions and timeline.
 /// A shared grid implies identical normalized rectangles for every frame.
 pub fn matching_sheet(
     assets: &AssetManager,
     reference: &SpriteSheet,
     candidate: &SpriteSheet,
 ) -> bool {
-    let Some(size) = assets.texture_size(reference.texture) else {
-        return false;
-    };
-    assets.texture_size(candidate.texture) == Some(size)
+    assets.same_size_and_filters(reference.texture, candidate.texture)
         && reference.grid == candidate.grid
         && reference.clips == candidate.clips
 }

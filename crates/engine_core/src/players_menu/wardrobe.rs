@@ -6,6 +6,9 @@ use crate::{
 };
 use ui::UIContext;
 
+mod sheets;
+pub use sheets::SheetLook;
+
 /// An outfit can be one sheet, a pair of roles, or a game's own composite.
 pub struct Wardrobe<Art> {
     menu: PlayersMenu,
