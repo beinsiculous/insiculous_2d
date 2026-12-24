@@ -598,7 +598,7 @@ measurement this row is for.
 
 ### The slowest connection a page is built for
 
-**1 Mbit/s**, proposed on 2026-12-23 and awaiting Jesse's ruling. A file's download is given up and
+**1 Mbit/s**, ruled by Jesse on 2026-12-23. A file's download is given up and
 tried again when it takes longer than its size at that speed, and never sooner than 30 seconds. It
 is one constant, `SLOWEST_BYTES_PER_SECOND` in `crates/engine_core/src/fetch_retry.rs`. On a slower
 connection the largest files fail after three attempts and the page says which.
