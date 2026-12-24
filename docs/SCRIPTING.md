@@ -2,6 +2,15 @@
 
 Insiculous 2D provides an embedded scripting subsystem powered by [Rhai](https://rhai.rs) and native Rust descriptors. Scripts attach to entities via the `Scripts` component, providing lightweight game logic, movement controllers, collision handling, and state coordination.
 
+## Which language to write in
+
+**Games are written in Rust.** A game that wants a rule with inspector fields registers a native
+script through `Game::register_scripts` (`training.md` § Script Pattern).
+
+**Rhai is for the browser playground**, where there is no Rust compiler, and for data projects
+opened without a game crate. Its API is **frozen** (Jesse, 2026-12-23): fix bugs in the functions
+below, but add none, and do not port a Rust game to Rhai. The scripts already shipped keep working.
+
 ## Script File Structure
 
 Rhai scripts are stored as `.rhai` files within your project assets (for example `scripts/paddle.rhai`).

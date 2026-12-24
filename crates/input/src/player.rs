@@ -557,19 +557,24 @@ impl InputSettings {
 
     /// The direction a game's own four actions (left, right, down, up) hold, as a second stick
     /// beside movement: the bound stick once it is past `dead_zone`, and otherwise the keys and
-    /// buttons. The two never add up, so a drifting stick cannot turn what a key aims. A Party
-    /// Room phone sends no such action, so this reads this machine's devices.
+    /// buttons. The two never add up, so a drifting stick cannot turn what a key aims. A
+    /// Party Room phone's buttons count as keys.
     pub fn aim(&self, player: PlayerId, actions: [GameAction; 4], dead_zone: f32, input: &InputHandler) -> (f32, f32) {
-        let Some(bindings) = self.player(player) else { return (0.0, 0.0) };
         let direction = |amount: &dyn Fn(GameAction) -> f32| {
             let [left, right, down, up] = actions.map(amount);
             (right - left, up - down)
         };
-        let stick = direction(&|action| bindings.bound_axis_magnitude(action, input));
+        let bindings = self.player(player);
+        let remote = input.remote_players().player(player);
+        let stick = direction(&|action| bindings.map_or(0.0, |own| own.bound_axis_magnitude(action, input)));
         if stick.0.hypot(stick.1) > dead_zone {
             return stick;
         }
-        direction(&|action| if bindings.is_active_digital(action, input) { 1.0 } else { 0.0 })
+        direction(&|action| {
+            let held = bindings.is_some_and(|own| own.is_active_digital(action, input))
+                || remote.is_some_and(|phone| phone.is_action_active(action));
+            if held { 1.0 } else { 0.0 }
+        })
     }
 
     /// Digital direction (−1/0/+1 from non-axis sources) plus the analog

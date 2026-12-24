@@ -90,7 +90,7 @@ pub use input::prelude::{
     remote_action_bit, AxisDirection, GameAction, GamepadAxis, GamepadButton, InputSettings,
     KeyCode, MouseButton, PlayerId, PlayerBindings, PlayerSource, RemotePlayerManager, RemotePlayerState,
     DEFAULT_REMOTE_INPUT_TIMEOUT_SECONDS, REMOTE_ACTION_1, REMOTE_ACTION_2, REMOTE_ACTION_3,
-    REMOTE_ACTION_4, REMOTE_ACTION_CANCEL, REMOTE_ACTION_KNOWN_MASK, REMOTE_ACTION_MENU,
+    REMOTE_ACTION_4, REMOTE_ACTION_CANCEL, REMOTE_ACTION_CUSTOM, REMOTE_ACTION_KNOWN_MASK, REMOTE_ACTION_MENU,
     REMOTE_ACTION_MOVE_DOWN, REMOTE_ACTION_MOVE_LEFT, REMOTE_ACTION_MOVE_RIGHT,
     REMOTE_ACTION_MOVE_UP, REMOTE_ACTION_SELECT,
 };
@@ -109,7 +109,7 @@ pub use crate::sound_sources::SoundSources;
 pub use crate::game_music::{BeatPulse, GameMusic};
 
 // Re-export UI types (UIRect and UIColor are aliases to common types for backwards compatibility)
-pub use ui::{TextAlign, UIContext, Theme as UITheme, WidgetId};
+pub use ui::{FontHandle, TextAlign, UIContext, Theme as UITheme, WidgetId};
 pub use common::Rect as UIRect;
 pub use common::Color as UIColor;
 

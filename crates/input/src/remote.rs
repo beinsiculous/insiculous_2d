@@ -38,15 +38,20 @@ pub const REMOTE_ACTION_CANCEL: u32 = 1 << 9;
 /// Bit position for [`GameAction::Select`] in a remote action bitmask.
 pub const REMOTE_ACTION_SELECT: u32 = 1 << 10;
 
+/// Bit positions for a game's own first four actions, [`GameAction::Custom`] 0 to 3. A phone pad
+/// draws them as a second set of directions: left, right, down and up, the order
+/// [`InputSettings::aim`](crate::InputSettings::aim) takes.
+pub const REMOTE_ACTION_CUSTOM: [u32; 4] = [1 << 11, 1 << 12, 1 << 13, 1 << 14];
+
 /// Mask of every defined bit in the remote action wire vocabulary.
-pub const REMOTE_ACTION_KNOWN_MASK: u32 = (1 << 11) - 1;
+pub const REMOTE_ACTION_KNOWN_MASK: u32 = (1 << 15) - 1;
 
 /// Default silence window before a remote player's held inputs are auto-released.
 pub const DEFAULT_REMOTE_INPUT_TIMEOUT_SECONDS: f32 = 0.5;
 
 /// Map a built-in [`GameAction`] to its wire bit in a remote action bitmask.
 ///
-/// [`GameAction::Custom`] has no fixed wire bit and returns `None`.
+/// Only a game's own first four [`GameAction::Custom`] actions have a bit; the rest return `None`.
 pub fn remote_action_bit(action: GameAction) -> Option<u32> {
     match action {
         GameAction::MoveUp => Some(REMOTE_ACTION_MOVE_UP),
@@ -60,7 +65,7 @@ pub fn remote_action_bit(action: GameAction) -> Option<u32> {
         GameAction::Menu => Some(REMOTE_ACTION_MENU),
         GameAction::Cancel => Some(REMOTE_ACTION_CANCEL),
         GameAction::Select => Some(REMOTE_ACTION_SELECT),
-        GameAction::Custom(_) => None,
+        GameAction::Custom(index) => REMOTE_ACTION_CUSTOM.get(index as usize).copied(),
     }
 }
 
