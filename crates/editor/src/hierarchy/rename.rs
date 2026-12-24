@@ -46,29 +46,33 @@ impl HierarchyPanel {
     /// panel the dock did not render at all — ends, and its keyboard focus
     /// is dropped. `render` runs it first; a frame that does not render the
     /// panel runs it instead, so a hidden panel cannot keep the keyboard.
-    pub fn settle_rename_focus(&mut self, ui: &mut ui::UIContext) {
+    ///
+    /// Returns whether it ended a rename nobody had cancelled, whose typed text is lost.
+    pub fn settle_rename_focus(&mut self, ui: &mut ui::UIContext) -> bool {
         let drawn_last_frame = std::mem::take(&mut self.rename_field_drawn);
         let any_row_drawn = std::mem::take(&mut self.rows_drawn) > 0;
         let Some(last) = self.last_rename else {
-            return;
+            return false;
         };
         if self.renaming == Some(last) {
             if drawn_last_frame {
                 self.empty_passes = 0;
-                return;
+                return false;
             }
             if !any_row_drawn && self.empty_passes < EMPTY_PASS_GRACE {
                 self.empty_passes += 1;
-                return;
+                return false;
             }
         }
         self.empty_passes = 0;
         if ui.is_focused(Self::rename_widget_id(last).as_str()) {
             ui.clear_text_focus();
         }
-        if self.renaming == Some(last) {
+        self.last_rename = None;
+        let was_open = self.renaming == Some(last);
+        if was_open {
             self.renaming = None;
         }
-        self.last_rename = None;
+        was_open
     }
 }

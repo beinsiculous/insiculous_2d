@@ -124,8 +124,10 @@ impl<G: Game> EditorGame<G> {
         // A panel the dock leaves out — a narrow-mode tab, a hidden panel —
         // never renders, so its rename bookkeeping runs from here instead;
         // an undrawn rename field would otherwise keep the keyboard.
-        if !content_areas.iter().any(|(panel_id, _)| *panel_id == editor::PanelId::HIERARCHY) {
-            self.editor.hierarchy.settle_rename_focus(ctx.ui);
+        if !content_areas.iter().any(|(panel_id, _)| *panel_id == editor::PanelId::HIERARCHY)
+            && self.editor.hierarchy.settle_rename_focus(ctx.ui)
+        {
+            self.editor.status_bar.show_message("Rename cancelled: the Hierarchy was hidden before Enter");
         }
 
         for (panel_id, bounds) in content_areas {
