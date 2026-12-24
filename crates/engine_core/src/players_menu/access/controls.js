@@ -23,14 +23,20 @@ export function page_tab(enabled) {
 
 function keepFocus(event) {
     if (dialog?.contains(event.target)) return;
-    // Pointer clicks on the drawn rows focus the canvas before the next game tick.
-    focused?.focus({preventScroll:true});
+    // Restoring focus after a canvas click must not queue the old row over the hit target.
+    const previous = syncing;
+    syncing = true;
+    try {
+        focused?.focus({preventScroll:true});
+    } finally {
+        syncing = previous;
+    }
 }
 
 export function clear_player_input() { commands = []; }
 export function next_player_command() { return JSON.stringify(commands.shift()); }
 function enqueue(command) {
-    if (syncing) return;
+    if (syncing && command.Focus !== undefined) return;
     // One browser frame can contain several edits. Only the last complete value matters.
     if (command.Replace !== undefined && commands.at(-1)?.Replace !== undefined) commands.pop();
     commands.push(command);

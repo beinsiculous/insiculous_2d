@@ -334,3 +334,22 @@ fn interchangeable_sheets_require_live_equal_pixel_sizes_even_without_a_gpu() {
     lid.texture = assets.create_solid_color(64, 32, [255; 4]).unwrap();
     assert!(!matching_sheet(&assets, &body, &lid));
 }
+
+#[test]
+fn clicking_cancel_overrides_confirm_focused_in_the_same_frame() {
+    let mut harness = start(Entry::Title);
+    press(&mut harness, Row::New);
+    harness.game_mut().0.append("Dill");
+    press(&mut harness, Row::Done);
+    press(&mut harness, Row::Remove);
+    harness.step(0.016, &[]);
+    harness.context(|game, ctx| {
+        let menu = &mut game.0;
+        let rows = menu.rows();
+        assert_eq!(rows, [Row::Cancel, Row::Confirm]);
+        menu.handle_input(ctx, &rows, Some(0), Some(access::Command::Focus(1)));
+        assert!(menu.screen == Screen::Main);
+        let draft = menu.draft.as_ref().unwrap();
+        assert_eq!(draft.selected(Seat::One).unwrap().name(), "Dill");
+    });
+}

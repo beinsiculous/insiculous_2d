@@ -1,0 +1,65 @@
+// Run with node scripts/check_player_focus.mjs [chromium|firefox] using the site's Playwright.
+// Outside the working set, set PLAYWRIGHT_FROM to the absolute path of a package.json
+// whose project has Playwright and both browser binaries installed.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+
+const require = createRequire(process.env.PLAYWRIGHT_FROM ?? new URL("../../insiculous_web/package.json", import.meta.url));
+const browsers = require("playwright");
+const name = process.argv[2] ?? "chromium";
+const source = await readFile(new URL("../crates/engine_core/src/players_menu/access/controls.js", import.meta.url), "utf8");
+const browser = await browsers[name].launch();
+try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.setContent('<canvas id="game-canvas" tabindex="0"></canvas><button>Outside</button>');
+    await page.evaluate(async code => {
+        window.controls = await import("data:text/javascript," + encodeURIComponent(code));
+    }, source);
+    const show = (focus, name = null) => page.evaluate(({ focus, name }) => {
+        window.controls.present_players(JSON.stringify({
+            heading: name === null ? "Delete player?" : "Name",
+            labels: name === null ? ["Cancel", "Confirm"] : ["Name", "Use name"],
+            name, focus, message: "",
+        }));
+    }, { focus, name });
+    const active = () => page.evaluate(() => document.activeElement.value || document.activeElement.textContent);
+    const read = () => page.evaluate(() => window.controls.next_player_command());
+    const canvas = page.locator("canvas");
+    for (const [index, label] of ["Cancel", "Confirm", "Clover"].entries()) {
+        await show(index % 2, index === 2 ? label : null);
+        assert.equal(await active(), label);
+        await canvas.click();
+        assert.equal(await active(), label);
+        // The engine hit-tests the canvas itself. A queued row here would redirect that click.
+        assert.equal(await read(), undefined);
+    }
+    await show(0);
+    await page.getByRole("button", { name: "Confirm" }).focus();
+    await canvas.click();
+    assert.equal(await active(), "Cancel");
+    assert.deepEqual(JSON.parse(await read()), { Focus: 1 });
+    assert.equal(await read(), undefined);
+    await show(1);
+    await page.keyboard.press("Enter");
+    assert.deepEqual(JSON.parse(await read()), { Press: 1 });
+    await show(0, "Clove");
+    await page.getByRole("textbox").evaluate(field => {
+        field.addEventListener("focus", () => {
+            field.value = "Clover";
+            field.dispatchEvent(new CompositionEvent("compositionend"));
+        }, { once: true });
+    });
+    await canvas.click();
+    assert.deepEqual(JSON.parse(await read()), { Replace: "Clover" });
+    assert.equal(await read(), undefined);
+    await page.evaluate(() => window.controls.close_players());
+    assert.equal(await page.evaluate(() => document.activeElement.id), "game-canvas");
+    assert.equal(await page.getByRole("button", { name: "Outside" }).evaluate(button => button.inert), false);
+    assert.deepEqual(errors, []);
+    console.log(name, "passed canvas focus restoration, field entry, keyboard activation and close");
+} finally {
+    await browser.close();
+}

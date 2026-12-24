@@ -229,6 +229,20 @@ impl PlayersMenu {
                 });
         }
         let rows = self.rows();
+        // Hit-test the list that was drawn, before navigation can scroll it.
+        let clicked = self.pointer(ctx, &rows).filter(|_| self.armed);
+        let command = ctx.player_access.command();
+        self.handle_input(ctx, &rows, clicked, command)
+    }
+
+    fn handle_input(
+        &mut self,
+        ctx: &mut GameContext,
+        rows: &[Row],
+        clicked: Option<usize>,
+        command: Option<access::Command>,
+    ) -> Outcome {
+        let input = ctx.input;
         let nav = MenuInput::read_local(input);
         let naming = matches!(self.screen, Screen::Name(_));
         let mut activate = false;
@@ -245,6 +259,7 @@ impl PlayersMenu {
                 self.error = None;
             }
             if self.armed
+                && clicked.is_none()
                 && self.focus == 0
                 && (input.is_key_just_pressed(KeyCode::Enter)
                     || input.is_key_just_pressed(KeyCode::NumpadEnter))
@@ -273,11 +288,7 @@ impl PlayersMenu {
             activate = self.armed && nav.confirm;
         }
         self.focus = cycle(self.focus, movement, rows.len());
-        if let Some(clicked) = self.pointer(ctx, &rows).filter(|_| self.armed) {
-            self.focus = clicked;
-            activate = true;
-        }
-        if let Some(command) = ctx.player_access.command() {
+        if let Some(command) = command {
             match command {
                 access::Command::Press(index) if index < rows.len() => {
                     self.focus = index;
@@ -287,7 +298,9 @@ impl PlayersMenu {
                 access::Command::Back => back = true,
                 access::Command::Navigate(step) => self.focus = cycle(self.focus, step, rows.len()),
                 access::Command::Adjust(step) => change = step,
-                access::Command::Done if naming => return self.activate(ctx, Row::Done, 1),
+                access::Command::Done if naming && clicked.is_none() => {
+                    return self.activate(ctx, Row::Done, 1);
+                }
                 access::Command::Replace(text) if naming => {
                     let old = std::mem::take(&mut self.name);
                     self.append(&text);
@@ -300,6 +313,11 @@ impl PlayersMenu {
         }
         if back {
             return self.activate(ctx, Row::Cancel, 1);
+        }
+        // A pending focus change must never turn a click on Cancel into Confirm.
+        if let Some(index) = clicked {
+            self.focus = index;
+            return self.activate(ctx, rows[index], 1);
         }
         if let Some(&row) = rows.get(self.focus) {
             if activate || (change != 0 && row.cycles()) {
