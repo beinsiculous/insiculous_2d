@@ -1,11 +1,15 @@
 // @param speed: f32 = 250.0
 // @param max_vertical: f32 = 500.0
+// @param merge_seats: bool = true
 
 fn early_update(me, view, params, cmd, dt) {
     let serving = view.blackboard_bool("serving", true);
     let game_over = view.blackboard_bool("game_over", false);
 
-    if (view.just_activated(0, "action1") || view.just_activated(1, "action1")) && serving && !game_over {
+    let pressed = if params.merge_seats { view.solo_just_activated("action1") } else {
+        view.just_activated(0, "action1") || view.just_activated(1, "action1")
+    };
+    if pressed && serving && !game_over {
         let last_scorer = view.blackboard_str("last_scorer", "right");
         let dir_x = if last_scorer == "left" { -1.0 } else { 1.0 };
         let hash = (view.frame * 2654435761) % 4294967296;

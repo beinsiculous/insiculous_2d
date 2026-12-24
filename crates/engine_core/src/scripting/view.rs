@@ -9,13 +9,47 @@ use ecs::clip_state_machine::ClipStateMachine;
 use ecs::script::ScriptValue;
 use ecs::sprite_components::SpriteAnimation;
 use ecs::{EntityId, World};
-use input::{InputHandler, InputSettings, PlayerId};
+use input::{GameAction, InputHandler, InputSettings, PlayerId};
 
 /// Both slots' movement as one person's: what a one-player mode moves by.
 pub(super) fn solo_axes(players: &InputSettings, input: &InputHandler) -> Vec2 {
     let bindings = players.solo();
     let slot = |player| Vec2::new(bindings.move_x(player, input), bindings.move_y(player, input));
     (slot(PlayerId::P1) + slot(PlayerId::P2)).clamp(Vec2::NEG_ONE, Vec2::ONE)
+}
+
+/// Every action a script can ask about, by the name it asks with.
+const ACTION_NAMES: [(&str, GameAction); 11] = [
+    ("action1", GameAction::Action1),
+    ("action2", GameAction::Action2),
+    ("action3", GameAction::Action3),
+    ("action4", GameAction::Action4),
+    ("moveup", GameAction::MoveUp),
+    ("movedown", GameAction::MoveDown),
+    ("moveleft", GameAction::MoveLeft),
+    ("moveright", GameAction::MoveRight),
+    ("menu", GameAction::Menu),
+    ("cancel", GameAction::Cancel),
+    ("select", GameAction::Select),
+];
+
+/// The actions any of `slots` holds, and those one of them pressed this frame.
+pub(super) fn action_names(
+    players: &InputSettings,
+    slots: &[PlayerId],
+    input: &InputHandler,
+) -> (HashSet<String>, HashSet<String>) {
+    let named = |asked: &dyn Fn(PlayerId, GameAction) -> bool| {
+        ACTION_NAMES
+            .iter()
+            .filter(|(_, action)| slots.iter().any(|&slot| asked(slot, *action)))
+            .map(|(name, _)| name.to_string())
+            .collect()
+    };
+    (
+        named(&|slot, action| players.is_active(slot, action, input)),
+        named(&|slot, action| players.just_activated(slot, action, input)),
+    )
 }
 
 /// Per-instance view handed to scripts as `me`.
@@ -158,6 +192,9 @@ pub struct ScriptView {
     pub solo_axes: Vec2,
     pub player_actions_active: Vec<HashSet<String>>,
     pub player_actions_just_activated: Vec<HashSet<String>>,
+    /// Both slots' actions as one person's, by the same rule as `solo_axes`.
+    pub solo_actions_active: HashSet<String>,
+    pub solo_actions_just_activated: HashSet<String>,
     /// Keyed by entity id; a lookup by name goes through `entities`.
     pub clip_snapshots: BTreeMap<EntityId, ClipSnapshot>,
 }
@@ -261,6 +298,16 @@ impl ScriptView {
             .get(player)
             .map(|set| set.contains(&action.to_ascii_lowercase()))
             .unwrap_or(false)
+    }
+
+    /// Whether an action is held in a one-player mode, on either slot's controls.
+    pub fn solo_is_active(&self, action: &str) -> bool {
+        self.solo_actions_active.contains(&action.to_ascii_lowercase())
+    }
+
+    /// Whether an action was pressed this frame in a one-player mode, on either slot's controls.
+    pub fn solo_just_activated(&self, action: &str) -> bool {
+        self.solo_actions_just_activated.contains(&action.to_ascii_lowercase())
     }
 
     /// Whether a contact between two named entities STARTED this frame. The view carries
@@ -431,7 +478,7 @@ impl ScriptView {
 
 #[cfg(test)]
 mod tests {
-    use input::{GameAction, InputEvent, PlayerSource};
+    use input::{InputEvent, PlayerSource};
     use winit::keyboard::KeyCode;
 
     use super::*;
@@ -443,6 +490,28 @@ mod tests {
         }
         input.process_queued_events();
         solo_axes(players, &input)
+    }
+
+    /// A rebind that takes the other slot's fire key hands that slot the old one. One person
+    /// alone must not find the key they gave up still firing.
+    #[test]
+    fn one_player_acts_by_either_slot_but_not_by_a_key_a_swap_left_there() {
+        let fires = |players: &InputSettings, key: KeyCode| {
+            let mut input = InputHandler::new();
+            input.queue_event(InputEvent::KeyPressed(key));
+            input.process_queued_events();
+            let (active, just_activated) =
+                action_names(&players.solo(), &[PlayerId::P1, PlayerId::P2], &input);
+            assert_eq!(active, just_activated, "a key pressed this frame is both");
+            active.contains("action1")
+        };
+        let mut players = InputSettings::default_two_player();
+        assert!(fires(&players, KeyCode::Space) && fires(&players, KeyCode::Enter));
+        players
+            .rebind_with_swap(PlayerId::P1, GameAction::Action1, PlayerSource::Keyboard(KeyCode::Enter))
+            .expect("the swap is taken");
+        assert!(fires(&players, KeyCode::Enter));
+        assert!(!fires(&players, KeyCode::Space), "the key given up");
     }
 
     #[test]

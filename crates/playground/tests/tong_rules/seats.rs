@@ -25,6 +25,8 @@ fn two_human_seats() -> Loaded {
     set_param(&mut loaded, "Left Tong", "merge_seats", ScriptValue::Bool(false));
     set_param(&mut loaded, "Right Tong", "merge_seats", ScriptValue::Bool(false));
     set_param(&mut loaded, "Right Tong", "ai", ScriptValue::Bool(false));
+    set_param(&mut loaded, "Ball", "merge_seats", ScriptValue::Bool(false));
+    set_param(&mut loaded, "Scoreboard", "merge_seats", ScriptValue::Bool(false));
     loaded
 }
 
@@ -90,4 +92,33 @@ fn the_authored_single_player_tong_still_hears_both_seats() {
 
     assert_eq!(loaded.position("Left Tong").y, 45.0, "the lone human's player-2 keys move it");
     assert_eq!(loaded.position("Right Tong").y, 0.0, "the CPU tong follows the ball, not the stick");
+}
+
+/// Player one takes Enter for Action1, which moves Space onto player two.
+fn swap_the_serve_keys(loaded: &mut Loaded) {
+    loaded
+        .players
+        .rebind_with_swap(PlayerId::P1, GameAction::Action1, PlayerSource::Keyboard(KeyCode::Enter))
+        .expect("the swap is taken");
+}
+
+#[test]
+fn a_swapped_key_serves_for_the_second_human_and_not_for_one_player() {
+    for (mut loaded, serves) in [(two_human_seats(), true), (Loaded::new(), false)] {
+        swap_the_serve_keys(&mut loaded);
+        loaded.input_frame(&[InputEvent::KeyPressed(KeyCode::Space)]);
+        loaded.early(DELTA);
+        assert_eq!(!loaded.boolean("serving", true), serves);
+    }
+}
+
+#[test]
+fn a_swapped_key_restarts_for_the_second_human_and_not_for_one_player() {
+    for (mut loaded, restarts) in [(two_human_seats(), true), (Loaded::new(), false)] {
+        swap_the_serve_keys(&mut loaded);
+        loaded.set_blackboard("game_over", ScriptValue::Bool(true));
+        loaded.input_frame(&[InputEvent::KeyPressed(KeyCode::Space)]);
+        loaded.update(DELTA, &[]);
+        assert_eq!(!loaded.boolean("game_over", false), restarts);
+    }
 }

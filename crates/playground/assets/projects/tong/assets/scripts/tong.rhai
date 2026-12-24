@@ -169,16 +169,15 @@ fn early_update(me, view, params, cmd, dt) {
     let body_y = me.position.y;
     let held_facing = view.blackboard_str(facing_key, if side == "left" { "up" } else { "down" });
 
-    let other_player = if params.player == 0 { 1 } else { 0 };
     // The lone single-player human hears both seats; a tong with its own seat
     // reads only that player.
     let axis_x = if params.merge_seats {
-        view.move_x(params.player) + view.move_x(other_player)
+        view.solo_move_x()
     } else {
         view.move_x(params.player)
     };
     let axis_y = if params.merge_seats {
-        view.move_y(params.player) + view.move_y(other_player)
+        view.solo_move_y()
     } else {
         view.move_y(params.player)
     };
