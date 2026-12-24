@@ -395,6 +395,8 @@ impl TextureManager {
         format: TextureFormat,
         sampler: Sampler,
     ) -> TextureResource {
+        // Not `Send` on wasm, where the build is single-threaded; `Renderer` has the reason in full.
+        #[allow(clippy::arc_with_non_send_sync)]
         let texture = Arc::new(gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Dynamic Texture"),
             size: Extent3d {
@@ -408,6 +410,7 @@ impl TextureManager {
             format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         }));
 
         Self::write_rgba(&gpu.queue, &texture, data);

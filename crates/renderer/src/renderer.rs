@@ -7,7 +7,7 @@ pub use capture::CapturedFrame;
 
 use std::sync::Arc;
 use wgpu::{
-    Adapter, Device, Queue, Surface, SurfaceConfiguration, TextureFormat, TextureUsages,
+    Adapter, CurrentSurfaceTexture, Device, Queue, Surface, SurfaceConfiguration, TextureFormat, TextureUsages,
 };
 use winit::window::Window;
 
@@ -96,14 +96,15 @@ impl Renderer {
     /// This method properly manages the surface lifetime by:
     /// 1. Creating the instance and surface first
     /// 2. The surface gets `'static` lifetime because `Arc<Window>` is `'static`
-    /// 3. WGPU 28.0.0 supports `Arc<Window>` -> `Surface<'static>` conversion
+    /// 3. wgpu supports `Arc<Window>` -> `Surface<'static>` conversion
     pub async fn with_config(window: Arc<Window>, renderer_config: RendererConfig) -> Result<Self, RendererError> {
-        // Create a WGPU instance
-        let instance = wgpu::Instance::default();
+        // The instance needs the window's display: without it, a Wayland machine that has
+        // OpenGL but no Vulkan finds no adapter that can present to the window.
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window.clone())));
 
         // Create a surface with 'static lifetime
         // Arc<Window> implements Into<SurfaceTarget<'static>> because Arc<T> is 'static when T: 'static
-        // This is safe and doesn't require unsafe code - WGPU 28.0.0 handles this correctly
+        // This is safe and doesn't require unsafe code
         let surface: Surface<'static> = instance
             .create_surface(window.clone())
             .map_err(|e| RendererError::SurfaceCreationError(e.to_string()))?;
@@ -114,6 +115,7 @@ impl Renderer {
                 power_preference: wgpu::PowerPreference::default(),
                 force_fallback_adapter: false,
                 compatible_surface: Some(&surface),
+                apply_limit_buckets: false,
             })
             .await
             .map_err(|_e| RendererError::AdapterCreationError("No suitable adapter found".to_string()))?;
@@ -125,6 +127,7 @@ impl Renderer {
                     label: Some("Primary device"),
                     required_features: wgpu::Features::empty(),
                     required_limits: wgpu::Limits::default(),
+                    default_queue: Default::default(),
                     experimental_features: Default::default(),
                     memory_hints: Default::default(),
                     trace: Default::default(),
@@ -174,7 +177,7 @@ impl Renderer {
             .formats
             .iter()
             .copied()
-            .find(|f| f.is_srgb())
+            .find(|f| f.has_srgb_suffix())
             .unwrap_or(surface_caps.formats[0]);
 
         let usage = TextureUsages::RENDER_ATTACHMENT;
@@ -204,6 +207,7 @@ impl Renderer {
             },
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
+            color_space: wgpu::SurfaceColorSpace::Auto,
         };
 
         log::info!(
@@ -323,18 +327,18 @@ impl Renderer {
             return Err(RendererError::DeviceLost);
         }
         match self.surface.get_current_texture() {
-            Ok(frame) => Ok(Some(frame)),
-            Err(wgpu::SurfaceError::Lost) => {
+            CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => Ok(Some(frame)),
+            CurrentSurfaceTexture::Lost => {
                 // Surface was lost, return error so caller can recreate it
                 Err(RendererError::SurfaceError("Surface lost".to_string()))
             }
-            Err(wgpu::SurfaceError::OutOfMemory) => {
-                // Fatal error, we can't recover
-                Err(RendererError::RenderingError("Out of memory".to_string()))
-            }
-            Err(e) => {
-                // Other errors (Timeout, Outdated) can be logged and skipped
-                log::warn!("Surface error: {:?}, skipping frame", e);
+            // A covered or minimized window stays that way for many frames; it is not a fault.
+            CurrentSurfaceTexture::Occluded => Ok(None),
+            // A validation error has already gone to the uncaptured-error handler.
+            skipped @ (CurrentSurfaceTexture::Timeout
+            | CurrentSurfaceTexture::Outdated
+            | CurrentSurfaceTexture::Validation) => {
+                log::warn!("Surface error: {:?}, skipping frame", skipped);
                 Ok(None)
             }
         }
@@ -442,7 +446,7 @@ impl Renderer {
             &self.render_targets,
             crate::bloom::SwapchainTarget {
                 view: &swapchain_view,
-                is_srgb: self.config.format.is_srgb(),
+                is_srgb: self.config.format.has_srgb_suffix(),
                 composite_scissor: viewport_scissor,
             },
             &self.bloom_config,
@@ -464,7 +468,7 @@ impl Renderer {
             self.copy_frame(&mut encoder, &frame.texture, sender);
         }
         self.queue.submit(std::iter::once(encoder.finish()));
-        frame.present();
+        self.queue.present(frame);
 
         Ok(())
     }

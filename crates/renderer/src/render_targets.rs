@@ -110,6 +110,7 @@ fn create_hdr_color(device: &Device, width: u32, height: u32) -> (Texture, Textu
         // RENDER_ATTACHMENT to draw into, TEXTURE_BINDING so bloom can sample it.
         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = texture.create_view(&TextureViewDescriptor::default());
     (texture, view)
@@ -125,6 +126,7 @@ fn create_depth(device: &Device, width: u32, height: u32) -> (Texture, TextureVi
         format: DEPTH_FORMAT,
         usage: TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = texture.create_view(&TextureViewDescriptor::default());
     (texture, view)
@@ -140,6 +142,7 @@ fn create_bloom_tex(device: &Device, width: u32, height: u32, label: &str) -> (T
         format: HDR_FORMAT,
         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = texture.create_view(&TextureViewDescriptor::default());
     (texture, view)

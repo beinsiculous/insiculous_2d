@@ -13,7 +13,7 @@ pub(crate) struct PipelineSpec<'a> {
     pub shader: &'a ShaderModule,
     pub vertex_entry: &'a str,
     pub fragment_entry: &'a str,
-    pub buffers: &'a [VertexBufferLayout<'a>],
+    pub buffers: &'a [Option<VertexBufferLayout<'a>>],
     pub topology: PrimitiveTopology,
     pub target: ColorTargetState,
     pub depth: Option<DepthStencilState>,
@@ -57,8 +57,8 @@ pub(crate) fn build_render_pipeline(device: &Device, spec: &PipelineSpec<'_>) ->
 pub(crate) fn depth_state(write: bool) -> DepthStencilState {
     DepthStencilState {
         format: DEPTH_FORMAT,
-        depth_write_enabled: write,
-        depth_compare: wgpu::CompareFunction::LessEqual,
+        depth_write_enabled: Some(write),
+        depth_compare: Some(wgpu::CompareFunction::LessEqual),
         stencil: wgpu::StencilState::default(),
         bias: wgpu::DepthBiasState::default(),
     }

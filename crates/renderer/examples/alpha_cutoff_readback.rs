@@ -23,7 +23,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 
 async fn check_pixels() -> Result<(), Box<dyn Error>> {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions::default())
         .await?;
@@ -120,11 +120,11 @@ async fn check_pixels() -> Result<(), Box<dyn Error>> {
         });
     let timeout = Duration::from_secs(10);
     device.poll(wgpu::PollType::Wait {
-        submission_index: Some(submission),
+        submission_index: submission,
         timeout: Some(timeout),
     })?;
     mapped.recv_timeout(timeout)??;
-    let readback = buffer.slice(..).get_mapped_range();
+    let readback = buffer.slice(..).get_mapped_range().expect("the readback buffer is mapped");
     let pixel = |column, row| {
         let offset = row * ROW_BYTES as usize + column * PIXEL_BYTES;
         std::array::from_fn(|channel| {
@@ -179,6 +179,7 @@ fn readback_targets(device: &wgpu::Device) -> RenderTargets {
         format: HDR_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     targets.hdr_view = targets
         .hdr_color

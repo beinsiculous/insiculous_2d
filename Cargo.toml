@@ -36,7 +36,7 @@ common = { path = "crates/common" }
 # Common dependencies
 log = "0.4"
 env_logger = "0.11"
-wgpu = "28.0"
+wgpu = "31.0"
 winit = { version = "0.30", features = ["serde"] }
 gilrs = "0.11"
 thiserror = "2.0"

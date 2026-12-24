@@ -101,7 +101,7 @@ impl SpritePipeline {
         initial_sprite_capacity: usize,
         surface_format: wgpu::TextureFormat,
     ) -> Self {
-        let entry = if surface_format.is_srgb() {
+        let entry = if surface_format.has_srgb_suffix() {
             "fs_ui_srgb_target"
         } else {
             "fs_ui_raw_target"
@@ -120,7 +120,7 @@ impl SpritePipeline {
 
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Sprite Pipeline Layout"),
-            bind_group_layouts: &[camera.layout(), &texture_bind_group_layout],
+            bind_group_layouts: &[Some(camera.layout()), Some(&texture_bind_group_layout)],
             ..Default::default()
         });
 
@@ -145,8 +145,8 @@ impl SpritePipeline {
                 vertex_entry: "vs_main",
                 fragment_entry,
                 buffers: &[
-                    SpriteVertex::desc(),
-                    SpriteInstance::desc(),
+                    Some(SpriteVertex::desc()),
+                    Some(SpriteInstance::desc()),
                 ],
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 target: wgpu::ColorTargetState {

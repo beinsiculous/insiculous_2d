@@ -16,7 +16,7 @@ pub struct CapturedFrame {
 impl CapturedFrame {
     /// Strip GPU alignment padding, normalize channel order and discard surface alpha.
     pub fn into_image(self) -> Option<image::RgbaImage> {
-        let mapped = self.buffer.slice(..).get_mapped_range();
+        let mapped = self.buffer.slice(..).get_mapped_range().ok()?;
         let pixels = unpack(&mapped, self.width as usize, self.stride, self.blue_first);
         image::RgbaImage::from_raw(self.width, self.height, pixels)
     }

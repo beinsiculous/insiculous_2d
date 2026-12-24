@@ -86,7 +86,7 @@ impl LinePipeline {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Line Pipeline Layout"),
-            bind_group_layouts: &[camera.layout()],
+            bind_group_layouts: &[Some(camera.layout())],
             ..Default::default()
         });
 
@@ -106,7 +106,7 @@ impl LinePipeline {
                 shader: &shader,
                 vertex_entry: "vs_main",
                 fragment_entry: "fs_main",
-                buffers: &[LineVertex::desc()],
+                buffers: &[Some(LineVertex::desc())],
                 topology: wgpu::PrimitiveTopology::LineList,
                 target: wgpu::ColorTargetState {
                     format: HDR_FORMAT,

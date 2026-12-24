@@ -1,6 +1,6 @@
 # Renderer Crate — Agent Context
 
-You are working in the rendering crate. WGPU 28.0.0 backend with instanced sprite rendering, HDR + bloom post-processing.
+You are working in the rendering crate. WGPU 31 backend with instanced sprite rendering, HDR + bloom post-processing.
 
 ## Architecture
 ```
