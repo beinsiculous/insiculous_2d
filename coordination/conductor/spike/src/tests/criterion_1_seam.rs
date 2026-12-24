@@ -34,7 +34,7 @@ fn test_note_events_from_the_game_thread_land_on_the_next_block_boundary() {
     let bank = sine_bank();
     let mixer = Mixer::new(None, vec![sine_slot(&bank, 24, 128)], None);
     let (mut source, sender) = spike_channel(mixer, SAMPLE_RATE);
-    assert_eq!((source.channels(), source.sample_rate()), (2, SAMPLE_RATE));
+    assert_eq!((source.channels().get(), source.sample_rate().get()), (2, SAMPLE_RATE));
 
     assert!(pull(&mut source, BLOCK_FRAMES * 2).iter().all(|sample| *sample == 0.0), "silence before any note");
     let half_block = pull(&mut source, BLOCK_FRAMES);

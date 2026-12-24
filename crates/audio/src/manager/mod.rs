@@ -8,17 +8,17 @@
 //! child modules.
 
 use std::collections::HashMap;
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
+use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
 use common::clamp_volume;
 
 use crate::error::{AudioError, AudioResult};
 use crate::loop_source::{LoopSlot, LoopSource};
 use crate::pan_source::{PanLevel, PanSource};
+use crate::recorded_sound::RecordedSound;
 use crate::sound::{Bus, PlaybackId, SoundFormat, SoundHandle, SoundSettings};
 
 mod music;
@@ -46,8 +46,31 @@ fn clamp_speed(speed: f32) -> f32 {
     speed.max(0.1)
 }
 
-/// What a loaded sound plays through: a decoder over its shared bytes.
-type SoundDecoder = Decoder<Cursor<Arc<[u8]>>>;
+/// Open the default output device.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_device() -> AudioResult<MixerDeviceSink> {
+    DeviceSinkBuilder::open_default_sink().map_err(|error| AudioError::DeviceInitError(error.to_string()))
+}
+
+/// Open the browser's output. The host is asked for by name because cpal's default host
+/// panics in a browser without Web Audio, which would stop the game over its sound.
+#[cfg(target_arch = "wasm32")]
+fn open_device() -> AudioResult<MixerDeviceSink> {
+    use rodio::cpal::{host_from_id, traits::HostTrait, HostId};
+
+    let host = host_from_id(HostId::WebAudio).map_err(|error| AudioError::DeviceInitError(error.to_string()))?;
+    let device = host
+        .default_output_device()
+        .ok_or_else(|| AudioError::DeviceInitError("the browser has no audio output".to_string()))?;
+    DeviceSinkBuilder::from_device(device)
+        .and_then(DeviceSinkBuilder::open_stream)
+        .map_err(|error| AudioError::DeviceInitError(error.to_string()))
+}
+
+/// The channel count and rate `source` reports now.
+fn sound_format(source: &impl Source) -> SoundFormat {
+    SoundFormat { channels: source.channels().get(), sample_rate: source.sample_rate().get() }
+}
 
 /// Cached sound data that can be played multiple times.
 struct SoundData {
@@ -58,7 +81,7 @@ struct SoundData {
 
 /// Active sound playback instance.
 struct ActiveSound {
-    sink: Sink,
+    sink: Player,
     /// Which playback this is (used by [`AudioManager::stop_playback`]).
     playback: PlaybackId,
     /// Which loaded sound this instance plays (used by [`AudioManager::stop`]).
@@ -70,16 +93,16 @@ struct ActiveSound {
     pan: Arc<PanLevel>,
     /// A loop's replacement, which it takes at its next boundary; `None` for a one-shot,
     /// which finishes on the bytes it started with.
-    slot: Option<LoopSlot<SoundDecoder>>,
+    slot: Option<LoopSlot<RecordedSound>>,
     /// The channels and rate of the bytes the instance plays, or of those it will take at
     /// its boundary.
     format: SoundFormat,
 }
 
 /// A caller-built source playing under a bus (see [`AudioManager::play_source`]).
-/// The sink is kept because dropping a rodio `Sink` stops its source.
+/// The sink is kept because dropping a rodio `Player` stops its source.
 struct ActiveSource {
-    sink: Sink,
+    sink: Player,
     bus: Bus,
 }
 
@@ -87,7 +110,7 @@ struct ActiveSource {
 /// replayed by [`AudioManager::enable_output`] — one slot for both kinds, so the
 /// last request wins across them. A recorded track stores the path, not the
 /// bytes: the VFS re-read is cheap (an in-memory map on the web) and
-/// `Decoder::new` only parses headers, so no full decode happens at replay
+/// `RecordedSound::open` only parses headers, so no full decode happens at replay
 /// time. A song is kept built, so nothing can refuse it once the gesture comes.
 enum PendingMusic {
     Recorded {
@@ -100,10 +123,8 @@ enum PendingMusic {
 
 /// Live connection to an audio output device.
 pub(super) struct AudioOutput {
-    /// Audio output stream (must be kept alive).
-    _stream: OutputStream,
-    /// Handle to the output stream for creating sinks.
-    handle: OutputStreamHandle,
+    /// The open device: every player mixes into it, and dropping it closes the stream.
+    device: MixerDeviceSink,
 }
 
 /// Manages audio playback for the game engine.
@@ -140,7 +161,7 @@ pub struct AudioManager {
     /// Caller-built sources still playing.
     active_sources: Vec<ActiveSource>,
     /// Current background music sink.
-    music_sink: Option<Sink>,
+    music_sink: Option<Player>,
     /// Music requested while disabled, started when a device connects.
     pending_music: Option<PendingMusic>,
     /// The recorded track last asked for, for a host that stops it and asks again.
@@ -240,20 +261,11 @@ impl AudioManager {
             return Ok(());
         }
 
-        #[cfg(target_arch = "wasm32")]
-        // CPAL has one browser output device. Opening it directly lets the
-        // AudioContext constructor report availability without CPAL's eval probe.
-        let output = OutputStream::try_from_device(&rodio::cpal::platform::WebAudioDevice.into());
-        #[cfg(not(target_arch = "wasm32"))]
-        let output = OutputStream::try_default();
+        let mut device = open_device()?;
+        // The manager closes the device on purpose; rodio would print a warning about it.
+        device.log_on_drop(false);
 
-        let (stream, stream_handle) =
-            output.map_err(|error| AudioError::DeviceInitError(error.to_string()))?;
-
-        self.output = Some(AudioOutput {
-            _stream: stream,
-            handle: stream_handle,
-        });
+        self.output = Some(AudioOutput { device });
         log::debug!("Audio output enabled");
         self.awaits_gesture = false;
 
@@ -321,9 +333,8 @@ impl AudioManager {
         let bytes: Arc<[u8]> = Arc::from(bytes);
 
         // Validate that the audio can be decoded. Cloning the Arc is cheap
-        // (reference count bump, no buffer copy). rodio's Decoder requires a
-        // `'static` reader, so a borrowed `Cursor<&[u8]>` cannot be used.
-        Decoder::new(Cursor::new(Arc::clone(&bytes)))
+        // (reference count bump, no buffer copy).
+        RecordedSound::open(Arc::clone(&bytes))
             .map_err(|e| AudioError::DecodeError(e.to_string()))?;
 
         let handle = SoundHandle::from_id(self.next_sound_id);
@@ -383,19 +394,18 @@ impl AudioManager {
         };
 
         // Decode straight from the shared cached bytes — no buffer copy.
-        let cursor = Cursor::new(Arc::clone(&sound_data.bytes));
-        let source = Decoder::new(cursor)
+        let source = RecordedSound::open(Arc::clone(&sound_data.bytes))
             .map_err(|e| AudioError::DecodeError(e.to_string()))?;
 
-        let format = SoundFormat { channels: source.channels(), sample_rate: source.sample_rate() };
+        let format = sound_format(&source);
         let base_volume = clamp_volume(held.settings.volume);
         let pan = Arc::clone(&held.pan);
         let (sink, slot) = if held.settings.looping {
-            let slot: LoopSlot<SoundDecoder> = Arc::default();
+            let slot: LoopSlot<RecordedSound> = Arc::default();
             let looped = PanSource::new(LoopSource::new(source, Arc::clone(&slot)), pan);
-            (self.start_sink(output, looped, base_volume, self.sfx_volume, false)?, Some(slot))
+            (self.start_sink(output, looped, base_volume, self.sfx_volume, false), Some(slot))
         } else {
-            (self.start_sink(output, PanSource::new(source, pan), base_volume, self.sfx_volume, false)?, None)
+            (self.start_sink(output, PanSource::new(source, pan), base_volume, self.sfx_volume, false), None)
         };
         sink.set_speed(clamp_speed(held.settings.speed));
 
@@ -423,12 +433,12 @@ impl AudioManager {
     /// playback call.
     pub fn play_source<S>(&mut self, source: S, bus: Bus) -> AudioResult<()>
     where
-        S: Source<Item = f32> + Send + 'static,
+        S: Source + Send + 'static,
     {
         let Some(output) = &self.output else {
             return Ok(());
         };
-        let sink = self.start_sink(output, source, 1.0, self.bus_volume(bus), false)?;
+        let sink = self.start_sink(output, source, 1.0, self.bus_volume(bus), false);
         self.active_sources.push(ActiveSource { sink, bus });
         Ok(())
     }
@@ -448,21 +458,18 @@ impl AudioManager {
         base: f32,
         bus: f32,
         looping: bool,
-    ) -> AudioResult<Sink>
+    ) -> Player
     where
         S: Source + Send + 'static,
-        S::Item: rodio::Sample + Send + Sync,
-        f32: rodio::cpal::FromSample<S::Item>,
     {
-        let sink = Sink::try_new(&output.handle)
-            .map_err(|e| AudioError::StreamError(e.to_string()))?;
+        let sink = Player::connect_new(output.device.mixer());
         sink.set_volume(effective_volume(base, bus, self.effective_master_volume()));
         if looping {
             sink.append(source.repeat_infinite());
         } else {
             sink.append(source);
         }
-        Ok(sink)
+        sink
     }
 
     /// Stop all currently playing instances of the given sound, a loop held while

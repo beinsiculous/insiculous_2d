@@ -225,7 +225,7 @@ fn a_wav_outside_the_sample_limits_is_refused_naming_the_limit() {
 }
 
 #[test]
-fn a_float_wav_carrying_nan_decodes_finite_because_the_decoder_yields_sixteen_bit_integers() {
+fn a_float_wav_carrying_nan_decodes_finite() {
     let values: Vec<f32> = (0..4_410)
         .map(|frame| if frame == 100 { f32::NAN } else { 0.25 })
         .collect();
@@ -235,7 +235,7 @@ fn a_float_wav_carrying_nan_decodes_finite_because_the_decoder_yields_sixteen_bi
         .collect();
 
     let pcm = decode_sample_pcm(wav(FLOAT_FORMAT, 1, 44_100, 32, &data))
-        .expect("the decoder hands over integers, so the NaN arrives as a finite value");
+        .expect("a recorded sound hands a NaN over as silence");
 
     assert!(pcm.samples().iter().all(|value| value.is_finite()));
     assert_eq!(pcm.frame_count(), 4_410);

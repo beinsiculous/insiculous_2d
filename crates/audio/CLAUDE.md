@@ -10,10 +10,9 @@ on its own. **The crate knows no scene and no space**: the scene's `SoundEmitter
 (`ecs`) and its spatial mix — distance attenuation and pan from the main camera — live in
 `engine_core`'s `sound_emitters.rs`, which plays through this crate's instance API.
 
-Browser output opens CPAL's Web Audio device directly at the first activation
-gesture. This bypasses its JavaScript eval availability probe. The fallible
-AudioContext constructor reports unavailable browser output through the existing
-device-initialization error. Native output uses rodio's default-device search.
+Browser output asks CPAL for its Web Audio host by name at the first activation
+gesture: CPAL's default host panics in a browser without Web Audio, the named one
+returns the existing device-initialization error. Native output uses rodio's default-device search.
 
 ## Files
 - `manager/mod.rs` — **the device**: `AudioManager`, its output (`enable_output`, the
@@ -33,6 +32,9 @@ device-initialization error. Native output uses rodio's default-device search.
   never silence under a trusted id — and the returned `SoundFormatChange` says so; a
   one-shot finishes on the old bytes. Tests in
   `manager/reload_tests.rs`.
+- `recorded_sound.rs` — `RecordedSound`, the one way a file's bytes become samples: rodio's
+  decoder with NaN silenced and every sample clamped to −1..=1, since a float WAV can hold
+  either and one NaN breaks everything mixed with it.
 - `loop_source.rs` — `LoopSource`, a looping recorded sound that can be handed new bytes:
   rodio's `Repeat` shape (two `Buffered` clones of one decode) plus a `LoopSlot` the frame
   thread fills, `try_lock`ed only when a pass runs out — a replacement there becomes the pass
@@ -138,7 +140,7 @@ device-initialization error. Native output uses rodio's default-device search.
 ## Pitfalls and their guard tests
 | Pitfall | Guard Test |
 |---|---|
-| `_stream: OutputStream` on `AudioManager` must be kept alive; dropping it kills all audio playback | — none |
+| `AudioOutput`'s `device: MixerDeviceSink` must be kept alive; dropping it kills all audio playback | — none |
 | `AudioManager` on wasm32 must start disabled because browsers gate audio behind a user gesture, enabling on first user interaction | `src/manager/tests.rs test_enable_output_keeps_handles_ids_buses_and_pending_music_whatever_the_outcome` |
 | Clamping volume and speed at point of use: `SoundSettings` fields are public, so out-of-range volume or speed must be clamped before reaching sinks | `src/manager/tests.rs test_sound_settings_clamp_volume_to_unit_range_and_floor_speed_at_a_tenth` |
 | A pan inside the loop freezes at the first pass's value, because the loop buffers its input's samples: a looping play wraps `LoopSource` in the pan, never the reverse | — none |
@@ -149,7 +151,7 @@ device-initialization error. Native output uses rodio's default-device search.
 | Missing audio files produce IO errors while corrupt data produces decode errors naming the file | `src/manager/tests.rs test_missing_files_are_io_errors_and_undecodable_data_is_a_decode_error_naming_the_file` |
 | A sample file's byte limit is checked by its size before it is read, the decoder's rate and channels before its samples, and the decode stops one frame past 10 s, so nothing oversized is read or built only to be refused | `src/sample_loader/tests.rs a_file_over_four_mebibytes_is_refused_by_its_size_before_it_is_read` `src/sample_loader/tests.rs a_file_over_four_mebibytes_is_refused_before_it_is_decoded` `src/sample_loader/tests.rs a_wav_outside_the_sample_limits_is_refused_naming_the_limit` |
 | WAV is the only pitched-sample import, told by its RIFF header and never by its name: a file called `.wav` may hold anything, and rodio decodes more formats than the import supports | `src/sample_loader/tests.rs a_stream_that_is_not_wav_is_refused_naming_wav_whatever_the_file_is_called` |
-| rodio 0.20's decoder yields 16-bit integers, so a float WAV's NaN arrives finite; the non-finite refusal is `OwnedPcm::new`'s, for any other producer | `src/sample_loader/tests.rs a_float_wav_carrying_nan_decodes_finite_because_the_decoder_yields_sixteen_bit_integers` |
+| rodio hands on a float WAV's NaN and over-full samples as it finds them; `RecordedSound` silences or clamps them, for playback and for a sample instrument alike | `src/sample_loader/tests.rs a_float_wav_carrying_nan_decodes_finite`, `src/recorded_sound.rs a_sample_no_speaker_can_play_is_silenced_or_clamped_and_the_rest_pass_untouched` |
 | Every sample-loader error names the path, an unreadable file included (unlike `IoError`) | `src/sample_loader/tests.rs a_file_that_cannot_be_read_is_an_error_naming_its_path` |
 | A host that silences a game's music at boot needs what was asked for to ask again: `music_request` is the track's path and volume while it is pending or sounding, `None` after `stop_music`, after a song took the slot, or once its sink emptied — a song's counterpart is `song_request`, the path it was asked for by, `None` for one built in memory | `src/manager/tests.rs the_request_names_a_pending_or_playing_track_and_nothing_once_stopped_or_replaced_by_a_song` `src/manager/song/tests.rs a_song_taking_the_slot_clears_the_recorded_tracks_request` `src/manager/song/tests/telemetry.rs the_request_is_the_path_a_song_was_asked_for_by_and_nothing_for_one_built_in_memory` |
 | A song and a recorded track share one music slot: playing either stops the other, and before the web's gesture the last request of either kind is the one pending; a pending song is not playing and has no position | `src/manager/song/tests.rs a_song_and_a_recorded_track_share_one_pending_slot_the_last_request_winning_through_the_gesture` |
@@ -191,7 +193,7 @@ device-initialization error. Native output uses rodio's default-device search.
   On wasm32 it ALWAYS starts disabled and gesture-gated (browsers gate audio
   behind a user gesture).
 - `enable_output()` (H7, Aug 2026) — upgrades a disabled manager to a real
-  `OutputStream`; no-op `Ok` when already enabled, `Err` leaves it disabled
+  output device; no-op `Ok` when already enabled, `Err` leaves it disabled
   and fully functional. Sounds loaded while disabled keep their handles/ids;
   bus volumes carry over; music issued while disabled — a recorded track or a
   song — is remembered (`pending_music`, one slot, last request of either kind

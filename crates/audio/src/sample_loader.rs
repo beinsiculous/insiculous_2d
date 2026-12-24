@@ -11,13 +11,14 @@
 //! Decoding happens here, once per unique sample, off the audio thread; the conductor's
 //! `music_midi` crate never decodes.
 
-use std::io::{self, Cursor};
+use std::io;
 use std::path::Path;
 
 use music_midi::{OwnedPcm, PcmError};
-use rodio::{Decoder, Source};
+use rodio::Source;
 
 use crate::error::{AudioError, AudioResult};
+use crate::recorded_sound::RecordedSound;
 
 #[cfg(test)]
 mod tests;
@@ -73,14 +74,13 @@ pub fn decode_sample_pcm(bytes: Vec<u8>) -> Result<OwnedPcm, SampleProblem> {
         return Err(SampleProblem::NotWav);
     }
     let decoder =
-        Decoder::new_wav(Cursor::new(bytes)).map_err(|error| SampleProblem::Undecodable {
+        RecordedSound::open_wav(bytes.into()).map_err(|error| SampleProblem::Undecodable {
             reason: error.to_string(),
         })?;
-    let (channels, sample_rate) = (decoder.channels(), decoder.sample_rate());
+    let (channels, sample_rate) = (decoder.channels().get(), decoder.sample_rate().get());
     OwnedPcm::check_format(sample_rate, channels)?;
     let most_samples = OwnedPcm::maximum_frames(sample_rate) * usize::from(channels);
     let samples: Vec<f32> = decoder
-        .convert_samples::<f32>()
         .take(most_samples + usize::from(channels))
         .collect();
     if samples.len() > most_samples {

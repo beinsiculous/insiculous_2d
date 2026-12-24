@@ -16,7 +16,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use rodio::{Sample, Source};
+use rodio::{ChannelCount, Sample, SampleRate, Source};
+
+/// The fewest channels a panned sound has.
+const STEREO: ChannelCount = ChannelCount::new(2).expect("two channels");
 
 /// A pan shared between the game thread and a playing source: −1 is hard left, 1 hard
 /// right. Stored as written; clamped where it is read.
@@ -56,27 +59,17 @@ fn pan_gains(pan: f32) -> (f32, f32) {
     ((1.0 - pan).min(1.0), (1.0 + pan).min(1.0))
 }
 
-/// A gain of exactly one leaves the sample as it was, whatever its type.
-fn apply_gain<S: Sample>(sample: S, gain: f32) -> S {
-    if gain == 1.0 {
-        sample
-    } else {
-        sample.amplify(gain)
-    }
-}
-
 /// See the module docs.
 pub(crate) struct PanSource<I>
 where
     I: Source,
-    I::Item: Sample,
 {
     input: I,
     pan: Arc<PanLevel>,
     /// The frame's gains, read when its left sample is.
     gains: (f32, f32),
     /// A mono sample's right copy, emitted after its left.
-    pending_right: Option<I::Item>,
+    pending_right: Option<Sample>,
     /// Whether a stereo input's next sample is the right channel's.
     on_right: bool,
 }
@@ -84,7 +77,6 @@ where
 impl<I> PanSource<I>
 where
     I: Source,
-    I::Item: Sample,
 {
     pub(crate) fn new(input: I, pan: Arc<PanLevel>) -> Self {
         Self {
@@ -100,20 +92,19 @@ where
 impl<I> Iterator for PanSource<I>
 where
     I: Source,
-    I::Item: Sample,
 {
-    type Item = I::Item;
+    type Item = Sample;
 
-    fn next(&mut self) -> Option<I::Item> {
+    fn next(&mut self) -> Option<Sample> {
         if let Some(right) = self.pending_right.take() {
             return Some(right);
         }
-        match self.input.channels() {
+        match self.input.channels().get() {
             1 => {
                 let sample = self.input.next()?;
                 let (left, right) = pan_gains(self.pan.get());
-                self.pending_right = Some(apply_gain(sample, right));
-                Some(apply_gain(sample, left))
+                self.pending_right = Some(sample * right);
+                Some(sample * left)
             }
             2 => {
                 let sample = self.input.next()?;
@@ -124,7 +115,7 @@ where
                     self.gains.0
                 };
                 self.on_right = !self.on_right;
-                Some(apply_gain(sample, gain))
+                Some(sample * gain)
             }
             _ => self.input.next(),
         }
@@ -134,23 +125,22 @@ where
 impl<I> Source for PanSource<I>
 where
     I: Source,
-    I::Item: Sample,
 {
-    fn current_frame_len(&self) -> Option<usize> {
+    fn current_span_len(&self) -> Option<usize> {
         let pending = usize::from(self.pending_right.is_some());
-        let input_length = self.input.current_frame_len()?;
-        if self.input.channels() == 1 {
+        let input_length = self.input.current_span_len()?;
+        if self.input.channels().get() == 1 {
             Some(input_length * 2 + pending)
         } else {
             Some(input_length + pending)
         }
     }
 
-    fn channels(&self) -> u16 {
-        self.input.channels().max(2)
+    fn channels(&self) -> ChannelCount {
+        self.input.channels().max(STEREO)
     }
 
-    fn sample_rate(&self) -> u32 {
+    fn sample_rate(&self) -> SampleRate {
         self.input.sample_rate()
     }
 
@@ -162,12 +152,14 @@ where
 #[cfg(test)]
 mod tests {
     use rodio::buffer::SamplesBuffer;
+    use rodio::nz;
 
     use super::*;
 
-    fn panned<S: Sample + Send + 'static>(channels: u16, samples: Vec<S>, pan: f32) -> (u16, Vec<S>) {
-        let source = PanSource::new(SamplesBuffer::new(channels, 44_100, samples), Arc::new(PanLevel::new(pan)));
-        (source.channels(), source.collect())
+    fn panned(channels: u16, samples: Vec<Sample>, pan: f32) -> (u16, Vec<Sample>) {
+        let channels = ChannelCount::new(channels).expect("a sound has a channel");
+        let source = PanSource::new(SamplesBuffer::new(channels, nz!(44_100), samples), Arc::new(PanLevel::new(pan)));
+        (source.channels().get(), source.collect())
     }
 
     #[test]
@@ -189,7 +181,7 @@ mod tests {
 
     #[test]
     fn a_centred_play_passes_every_sample_untouched() {
-        let decoded = vec![i16::MIN, -3, 0, 7, i16::MAX, 12_345];
+        let decoded = vec![-1.0, -3.0 / 32_768.0, 0.0, 7.0 / 32_768.0, 32_767.0 / 32_768.0, 0.1];
         assert_eq!(panned(2, decoded.clone(), 0.0).1, decoded);
         assert_eq!(crate::SoundSettings::default().pan, 0.0, "a default play is centred");
     }
@@ -211,7 +203,7 @@ mod tests {
     #[test]
     fn a_pan_written_while_the_sound_plays_reaches_the_next_frame() {
         let level = Arc::new(PanLevel::new(0.0));
-        let mut source = PanSource::new(SamplesBuffer::new(1, 44_100, vec![0.5_f32, 0.5]), Arc::clone(&level));
+        let mut source = PanSource::new(SamplesBuffer::new(nz!(1), nz!(44_100), vec![0.5_f32, 0.5]), Arc::clone(&level));
         assert_eq!((source.next(), source.next()), (Some(0.5), Some(0.5)));
         level.set(1.0);
         assert_eq!((source.next(), source.next()), (Some(0.0), Some(0.5)));

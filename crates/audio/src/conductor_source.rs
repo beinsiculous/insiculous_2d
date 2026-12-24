@@ -222,16 +222,17 @@ impl Iterator for ConductorSource {
 }
 
 impl rodio::Source for ConductorSource {
-    fn current_frame_len(&self) -> Option<usize> {
+    fn current_span_len(&self) -> Option<usize> {
         None
     }
 
-    fn channels(&self) -> u16 {
-        2
+    fn channels(&self) -> rodio::ChannelCount {
+        const { rodio::ChannelCount::new(2).expect("two channels") }
     }
 
-    fn sample_rate(&self) -> u32 {
-        self.conductor.config().sample_rate
+    fn sample_rate(&self) -> rodio::SampleRate {
+        // The audio thread asks, so a rate of zero, which no caller sets, must not panic here.
+        rodio::SampleRate::new(self.conductor.config().sample_rate).unwrap_or(rodio::SampleRate::MIN)
     }
 
     fn total_duration(&self) -> Option<Duration> {

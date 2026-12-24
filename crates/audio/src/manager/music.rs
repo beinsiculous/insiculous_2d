@@ -4,12 +4,10 @@
 //! volumes and hand the music and sfx gains to a playing song. Recorded
 //! music shares one slot with a song: playing either stops the other.
 
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-use rodio::Decoder;
-
 use crate::error::{AudioError, AudioResult};
+use crate::recorded_sound::RecordedSound;
 
 use super::{clamp_volume, effective_volume, AudioManager, PendingMusic};
 
@@ -58,7 +56,7 @@ impl AudioManager {
         // I/O failures convert via `From<io::Error>`.
         let bytes = common::vfs::read(path)?;
 
-        let source = Decoder::new(Cursor::new(bytes))
+        let source = RecordedSound::open(bytes.into())
             .map_err(|e| AudioError::DecodeError(format!("{}: {}", path.display(), e)))?;
 
         // Only now, with the file read and decoded, is the current music stopped: a
@@ -85,7 +83,7 @@ impl AudioManager {
         };
 
         let base_volume = clamp_volume(volume);
-        let sink = self.start_sink(output, source, base_volume, self.music_volume, looping)?;
+        let sink = self.start_sink(output, source, base_volume, self.music_volume, looping);
 
         self.music_sink = Some(sink);
         self.music_base_volume = base_volume;
