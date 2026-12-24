@@ -40,13 +40,13 @@ impl PhysicsConfig {
     /// - High solver iterations for stable stacking
     pub fn platformer() -> Self {
         Self::new(Vec2::new(0.0, -980.0))
-            .with_iterations(16, 8)
+            .with_solver_iterations(16)
     }
 
     /// Top-down game physics (no gravity)
     pub fn top_down() -> Self {
         Self::new(Vec2::ZERO)
-            .with_iterations(8, 4)
+            .with_solver_iterations(8)
     }
 
     /// Space physics (no gravity, low iterations, and nothing ever comes to rest:
@@ -54,7 +54,7 @@ impl PhysicsConfig {
     pub fn space() -> Self {
         Self {
             allow_sleeping: false,
-            ..Self::new(Vec2::ZERO).with_iterations(4, 2)
+            ..Self::new(Vec2::ZERO).with_solver_iterations(4)
         }
     }
 }

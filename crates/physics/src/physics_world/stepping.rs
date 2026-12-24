@@ -1,6 +1,5 @@
 //! Simulation stepping and collision event extraction.
 
-use glam::Vec2;
 use rapier2d::prelude::*;
 
 use ecs::EntityId;
@@ -64,27 +63,12 @@ impl PhysicsWorld {
     /// [`clear_collision_events`](Self::clear_collision_events) once per
     /// frame, before the first step.
     pub fn step(&mut self, delta_time: f32) {
-        self.integration_parameters.dt = delta_time;
-
-        let gravity_meters = self.pixels_to_meters(self.config.gravity);
-        let gravity = vector![gravity_meters.x, gravity_meters.y];
-
-        // Step physics
-        self.physics_pipeline.step(
-            &gravity,
-            &self.integration_parameters,
-            &mut self.island_manager,
-            &mut self.broad_phase,
-            &mut self.narrow_phase,
-            &mut self.rigid_body_set,
-            &mut self.collider_set,
-            &mut self.impulse_joint_set,
-            &mut self.multibody_joint_set,
-            &mut self.ccd_solver,
-            None,
-            &(),
-            &(),
-        );
+        self.advance(delta_time);
+        // Rapier finds contacts at the start of a step, before the bodies move, so on its own a
+        // step reports the touches of the step before it. A zero-length step moves nothing and
+        // finds the contacts where the bodies now stand: a hit reaches the game in the frame it
+        // happens, and a body destroyed or moved by that hit never gets a second one.
+        self.advance(0.0);
 
         // Build current collision set and process collision events
         self.current_collisions.clear();
@@ -98,7 +82,7 @@ impl PhysicsWorld {
                 self.collider_to_entity.get(&collider1),
                 self.collider_to_entity.get(&collider2),
             ) {
-                let has_contact = contact_pair.has_any_active_contact;
+                let has_contact = contact_pair.has_any_active_contact();
 
                 if has_contact {
                     let pair = CollisionPair::new(entity_a, entity_b);
@@ -143,6 +127,27 @@ impl PhysicsWorld {
         std::mem::swap(&mut self.previous_collisions, &mut self.current_collisions);
     }
 
+    /// One run of rapier's pipeline over the world.
+    fn advance(&mut self, delta_time: f32) {
+        self.integration_parameters.dt = delta_time;
+        let gravity = self.pixels_to_meters(self.config.gravity);
+        self.physics_pipeline.step(
+            gravity,
+            &self.integration_parameters,
+            &mut self.island_manager,
+            &mut self.broad_phase,
+            &mut self.narrow_phase,
+            &mut self.rigid_body_set,
+            &mut self.collider_set,
+            &mut self.impulse_joint_set,
+            &mut self.multibody_joint_set,
+            &mut self.soft_body_set,
+            &mut self.ccd_solver,
+            &(),
+            &(),
+        );
+    }
+
     /// Get contact points from a contact pair, in world space (pixels).
     ///
     /// Rapier reports manifold points/normals in collider1's local frame, so
@@ -156,14 +161,12 @@ impl PhysicsWorld {
         };
         let pos1 = collider1.position();
 
-        for manifold in &contact_pair.manifolds {
+        for manifold in contact_pair.manifolds() {
             let world_normal = pos1.rotation * manifold.local_n1;
             for point in &manifold.points {
-                let world_point = pos1 * point.local_p1;
-                let point_meters = Vec2::new(world_point.x, world_point.y);
                 contacts.push(ContactPoint {
-                    point: self.meters_to_pixels(point_meters),
-                    normal: Vec2::new(world_normal.x, world_normal.y),
+                    point: self.meters_to_pixels(pos1 * point.local_p1),
+                    normal: world_normal,
                     depth: self.meters_to_pixels_scalar(point.dist),
                 });
             }

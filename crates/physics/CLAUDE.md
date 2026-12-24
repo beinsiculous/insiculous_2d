@@ -40,6 +40,9 @@ PhysicsSystem
   re-delivery of last step's `started` events), and a frame with multiple
   catch-up sub-steps delivers the events of every sub-step.
 - Contact points/normals are in world space (pixels).
+- A step reports the contacts of the positions it ends on. Rapier alone looks
+  for contacts only before it moves the bodies, so `step()` runs a second,
+  zero-length pass; without it every hit arrives one step late.
 
 ## Physics Entities Must Be Root Entities
 Physics ignores the ECS parent-child hierarchy entirely: an entity's
@@ -64,6 +67,8 @@ Pinned by `test_parented_entity_with_rigid_body_is_treated_as_world_space`.
 | Physics entities must be root entities: parenting an entity that has a `RigidBody` is treated as world space and hierarchy propagation fights physics writeback | `src/physics_system/tests.rs test_parented_entity_with_rigid_body_is_treated_as_world_space` |
 | Draining collision events via `take_collision_events()` more than once in the same frame returns empty | `src/physics_system/tests.rs test_second_take_collision_events_in_a_frame_returns_empty` |
 | Destroying a body on contact-start cancels Rapier's impulse; if collision response matters, apply in game code | — none |
+| Dropping the zero-length pass after a step delays every contact by one step | `src/physics_world/tests.rs test_a_contact_is_reported_by_the_step_that_makes_it` |
+| Rapier's default contact prediction reaches 2 px at our scale, so a near miss reads as a hit; the engine keeps 0.2 px | `src/physics_world/tests.rs test_a_ball_a_pixel_away_is_not_touching` |
 | `PhysicsWorld::apply_impulse` silently no-ops on same-frame spawns without a synced body; `PhysicsSystem::set_velocity` defers safely | `src/physics_system/tests.rs test_reset_body_and_set_velocity_apply_in_call_order_live_or_deferred` |
 | External `Transform2D` edits teleport live bodies while preserving velocity | `tests/external_edits.rs test_external_transform_edit_teleports_live_body_and_keeps_its_velocity` |
 | External `Collider` edits rebuild Rapier colliders and removal drops them | `tests/external_edits.rs test_collider_edit_rebuilds_and_collider_removal_drops_the_rapier_collider` |
@@ -76,8 +81,7 @@ Pinned by `test_parented_entity_with_rigid_body_is_treated_as_world_space`.
 - `PhysicsSystem::set_velocity` is the universal "launch this body" API
   (deferred-safe for same-frame spawns); `PhysicsWorld::apply_impulse` exists
   for genuine mass-aware impulses (used by engine_core's behavior_runner)
-- `PhysicsConfig.solver_iterations` / `.friction_iterations` map to rapier's
-  `num_solver_iterations` / `num_additional_friction_iterations`
+- `PhysicsConfig.solver_iterations` maps to rapier's `num_solver_iterations`
 
 ## Known Tech Debt
 Tracked on the Studio Board: issue #85 — all Low: RigidBody config edits on
