@@ -142,6 +142,15 @@ fn test_reset_body_and_set_velocity_apply_in_call_order_live_or_deferred() {
 // === Fixed-timestep driver ===
 
 #[test]
+fn test_the_timing_getters_report_the_step_the_cap_and_the_time_not_yet_simulated() {
+    let mut system = PhysicsSystem::new();
+    assert_eq!(system.fixed_timestep(), 1.0 / 60.0);
+    assert_eq!(system.max_delta_time(), 0.1);
+    system.update(&mut World::new(), 1.5 / 60.0);
+    assert!((system.time_accumulator() - 0.5 / 60.0).abs() < 1e-6, "half a step waits for the next update");
+}
+
+#[test]
 fn test_catch_up_steps_are_capped_after_a_stall() {
     let mut world = World::new();
     // Tiny fixed timestep: a 0.1s update would need 100 catch-up steps

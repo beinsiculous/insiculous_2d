@@ -151,6 +151,21 @@ impl PhysicsSystem {
         self.baselines.remove(&entity);
     }
 
+    /// Seconds one physics step simulates.
+    pub fn fixed_timestep(&self) -> f32 {
+        self.fixed_timestep
+    }
+
+    /// The longest frame time one `update()` takes in, in seconds; the rest is dropped.
+    pub fn max_delta_time(&self) -> f32 {
+        self.max_delta_time
+    }
+
+    /// Seconds taken in and not yet simulated: less than one step after an `update()`.
+    pub fn time_accumulator(&self) -> f32 {
+        self.time_accumulator
+    }
+
     /// Get a reference to the physics world
     pub fn physics_world(&self) -> &PhysicsWorld {
         &self.physics_world

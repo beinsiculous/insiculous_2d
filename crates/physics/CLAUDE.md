@@ -84,11 +84,7 @@ Pinned by `test_parented_entity_with_rigid_body_is_treated_as_world_space`.
 - `PhysicsConfig.solver_iterations` maps to rapier's `num_solver_iterations`
 
 ## Known Tech Debt
-Tracked on the Studio Board: issue #85 — all Low: RigidBody config edits on
-live bodies not pushed (rebuild required), SRP-001 (PhysicsWorld manages many
-rapier types), API-001 (timing getters), partial MISSING-001
-(gravity/collider-dim validation), GPP-L10 (per-step contact Vec alloc),
-SRP-002 (collider clamping vs builder).
+Tracked on the Studio Board, issue #85, all Low.
 
 ## Testing
 - `cargo test -p physics` — 0 failed, 0 ignored
