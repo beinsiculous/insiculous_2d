@@ -30,6 +30,7 @@ One key per game and per document type. `<slug>` is the site's
 | `beinsiculous.games.settings` | Studio-wide audio, visual/accessibility, and preferred-locale settings |
 | `beinsiculous.games.<slug>.settings` | Optional per-game sparse A/V overrides and custom gameplay preferences |
 | `beinsiculous.games.<slug>.players` | Optional local roster and seat choices |
+| `beinsiculous.games.<slug>.progress` | Optional per-game tier/level unlock progress (currently `food-pyramid`) |
 
 Keys are deliberately separate per game and per document type (the site's
 `myfort-store.js` precedent: sharing a key lets one document migrate into
@@ -155,6 +156,24 @@ For damaged data the user can confirm replacement only after an exact
 backup in the same slot name plus `.damaged`. Further incidents use suffixes
 `.damaged.2` through `.damaged.8`, reusing identical backups. If all eight
 are occupied by different data, BackupsFull leaves the original intact. Opening a game alone creates no profile or document.
+
+### Level unlock progress (`.progress`, version 1)
+
+Currently used by The Food Pyramid (`beinsiculous.games.food-pyramid.progress` on
+the web, `saves/food-pyramid_progress.json` natively; omitted in editor builds).
+
+```json
+{ "version": 1, "cleared": ["fruits", "veggies"] }
+```
+
+Opening the game never writes the slot. Clears perform read-union-write under a
+non-blocking native slot lock (retrying with bounded backoff and a bounded-lock
+shutdown flush on contention or transient I/O errors; read I/O errors abort the
+write rather than overwriting unseen disk progress, and unsupported/future schema
+versions fence writes read-only). On `wasm32`, `.progress` inherits the same
+`beinsiculous.games.` `fenceGameSaves()` guard and single-threaded `localStorage`
+read-union-write contract (including the same-instant multi-tab caveat) as
+`.achievements` and `.scores`, and stays outside `/profile/`'s backup writer.
 
 ## The site's progress display and backup writer
 
