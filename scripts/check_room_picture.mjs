@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 const controls = new URL('../crates/engine_core/src/players_menu/access/controls.js', import.meta.url);
 const source = await readFile(controls, 'utf8');
-const { watch_picture, sharing_picture, frame_presented, present_players, close_players } =
+const { watch_picture, sharing_picture, picture_allowed, frame_presented, present_players, close_players } =
     await import('data:text/javascript,' + encodeURIComponent(source));
 
 const paints = new Map();
@@ -52,6 +52,7 @@ test('starting or resuming a room waits for a newly drawn public canvas', () => 
     assert.equal(sharing_picture(), false);
     watch_picture(enabled => events.push(enabled));
     assert.equal(sharing_picture(), true);
+    assert.equal(picture_allowed(), false);
     paint();
     assert.deepEqual(events, [false]);
     frame_presented();
@@ -70,7 +71,9 @@ test('starting or resuming a room waits for a newly drawn public canvas', () => 
     assert.equal(events.at(-1), false);
     paint();
     assert.equal(events.at(-1), true);
+    assert.equal(picture_allowed(), true);
     open();
+    assert.equal(picture_allowed(), false);
     assert.equal(events.at(-1), false);
     watch_picture(undefined);
     assert.equal(sharing_picture(), false);
@@ -121,9 +124,12 @@ test('a backgrounded tab cancels a pending reveal and waits for fresh public fra
     visibility(false);
     present();
     assert.equal(events.includes(true), false);
+    assert.equal(picture_allowed(), false);
     present();
+    assert.equal(picture_allowed(), true);
     assert.equal(events.at(-1), true);
     visibility(true);
+    assert.equal(picture_allowed(), false);
     assert.equal(events.at(-1), false);
     open();
     close_players();
@@ -134,6 +140,7 @@ test('a backgrounded tab cancels a pending reveal and waits for fresh public fra
     present();
     assert.equal(events.at(-1), true);
     watch_picture(undefined);
+    assert.equal(picture_allowed(), false);
     const count = events.length;
     visibility(true);
     visibility(false);

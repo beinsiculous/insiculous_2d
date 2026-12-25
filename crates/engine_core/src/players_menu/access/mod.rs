@@ -6,7 +6,7 @@ pub(crate) use native::Access;
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use web::{frame_presented, page_tab, sharing_picture, Access};
+pub(crate) use web::{frame_presented, page_tab, picture_allowed, sharing_picture, Access};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 thread_local! {

@@ -12,6 +12,7 @@ extern "C" {
     fn watch_picture(listener: Option<js_sys::Function>);
     pub(crate) fn frame_presented();
     pub(crate) fn sharing_picture() -> bool;
+    pub(crate) fn picture_allowed() -> bool;
 }
 
 /// Keep names on the host. Install with the video track disabled, before

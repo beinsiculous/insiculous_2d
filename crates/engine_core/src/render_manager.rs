@@ -361,6 +361,20 @@ impl RenderManager {
         self.camera.viewport_size = Vec2::new(width, height);
     }
 
+    /// The crop for a frame just submitted. Backpressure and surface recovery
+    /// can both return success without presenting a new image.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn presented_picture(&self, picture: common::Rect) -> Option<[u32; 4]> {
+        let renderer = self.renderer.as_ref()?;
+        if !renderer.presented_last_frame() || self.is_fatal() {
+            return None;
+        }
+        let rect =
+            renderer::scissor::quantize_rect(picture.x, picture.y, picture.width, picture.height);
+        renderer::scissor::clamp_scissor(rect, renderer.surface_width(), renderer.surface_height())
+            .map(|(x, y, width, height)| [x, y, width, height])
+    }
+
     /// Get the current surface width.
     pub fn surface_width(&self) -> Option<u32> {
         self.renderer.as_ref().map(|r| r.surface_width())
@@ -476,6 +490,14 @@ mod tests {
         ] {
             assert_eq!(classify_render_error(error, streak), action, "{error:?} at streak {streak}");
         }
+    }
+
+    #[test]
+    fn a_missing_surface_has_no_picture_to_share() {
+        let mut manager = RenderManager::new();
+        assert!(manager.render(&[], &[], &HashMap::new()).is_err());
+        let picture = common::Rect::new(0.5, 1.5, 80.0, 60.0);
+        assert_eq!(manager.presented_picture(picture), None);
     }
 
     #[test]

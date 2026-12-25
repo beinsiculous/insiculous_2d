@@ -40,6 +40,29 @@ pub fn page_exited() -> bool {
     PAGE_EXITED.load(Ordering::Relaxed)
 }
 
+/// Name of the `CustomEvent` dispatched on `window` after a public frame drawn with room beside
+/// the picture. Its `detail` is the picture's `[x, y, width, height]` in canvas pixels.
+const PICTURE_EVENT: &str = "insiculous-picture";
+
+/// Tell the page a frame was drawn and where in the canvas the game's picture is, so a party
+/// room can film the game without this device's own on-screen controls. A WebGPU canvas can
+/// be copied only within the task that drew it, which is why every frame says so.
+pub(crate) fn announce_picture(pixels: [u32; 4]) {
+    #[cfg(feature = "player-menu")]
+    if !crate::players_menu::access::picture_allowed() {
+        return;
+    }
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let detail: js_sys::Array = pixels.into_iter().map(JsValue::from).collect();
+    let init = web_sys::CustomEventInit::new();
+    init.set_detail(&detail);
+    if let Ok(event) = web_sys::CustomEvent::new_with_event_init_dict(PICTURE_EVENT, &init) {
+        let _ = window.dispatch_event(&event);
+    }
+}
+
 /// Set while the loop has throttled itself to the pump's timer because
 /// nothing on screen is moving. Read by the pump alongside the visibility
 /// check: a visible-but-idle page still needs its frames driven, and the

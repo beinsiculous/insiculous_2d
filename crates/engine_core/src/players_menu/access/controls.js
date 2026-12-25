@@ -49,6 +49,9 @@ export function watch_picture(listener) {
 
 export function sharing_picture() { return Boolean(pictureListener); }
 
+// A room can already be masking names while it waits for a safe frame to copy.
+export function picture_allowed() { return Boolean(pictureListener && live && !dialog && !document.hidden); }
+
 export function frame_presented() {
     if (!pictureListener || live || dialog || document.hidden || pendingPaint !== undefined) return;
     // Subscription can happen after the HUD has been queued. Discard that
