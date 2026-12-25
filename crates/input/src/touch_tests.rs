@@ -110,6 +110,28 @@ fn on_screen_controls_are_player_ones_and_leave_the_others_alone() {
 }
 
 #[test]
+fn a_press_on_the_screen_is_local_and_the_same_press_on_a_phone_is_not() {
+    let settings = InputSettings::default_two_player();
+    let mut input = InputHandler::new();
+    input.hold_touch_controls(REMOTE_ACTION_1);
+    input.process_queued_events();
+    assert!(settings.just_activated_locally(GameAction::Action1, &input));
+    input.end_frame();
+    input.process_queued_events();
+    assert!(!settings.just_activated_locally(GameAction::Action1, &input), "one press, once");
+
+    let mut phone = InputHandler::new();
+    phone.queue_event(InputEvent::RemotePlayerUpdated {
+        player: PlayerId::P1,
+        action_mask: REMOTE_ACTION_1,
+        move_x: 0.0,
+        move_y: 0.0,
+    });
+    phone.process_queued_events();
+    assert!(!settings.just_activated_locally(GameAction::Action1, &phone));
+}
+
+#[test]
 fn a_phone_controller_and_the_screen_drive_one_player_together() {
     let mut input = InputHandler::new();
     let settings = InputSettings::default_two_player();

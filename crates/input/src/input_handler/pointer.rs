@@ -89,10 +89,15 @@ impl InputHandler {
         self.mouse.handle_button_release(MouseButton::Left);
     }
 
+    /// The controls drawn on this machine's own touch screen.
+    pub(crate) fn on_screen_controls(&self) -> &RemotePlayerState {
+        self.touches.controls()
+    }
+
     /// Every controller that speaks for `player` in the phone controller's vocabulary:
     /// their party-room seat, and the on-screen controls if those are theirs.
     pub(crate) fn controllers_of(&self, player: PlayerId) -> impl Iterator<Item = &RemotePlayerState> {
-        let on_screen = (player == TOUCH_PLAYER).then(|| self.touches.controls());
+        let on_screen = (player == TOUCH_PLAYER).then(|| self.on_screen_controls());
         self.remote_players.player(player).into_iter().chain(on_screen)
     }
 }

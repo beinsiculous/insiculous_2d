@@ -45,6 +45,7 @@ pub use crate::{
         CombinedSaveStatus, EffectiveSettings, GameSettingValue, GameSettingsOverride, LoadStatus,
         ScreenShakeLevel, SettingsManager, StudioSettings,
     },
+    party_seats::{draw_party_lobby, draw_seat_badge, result_cue, result_cues, seat_color, seat_color_hex, seat_cue, seat_label, watching_cues, window_above_party_lobby, PartySeats, CLASSIC_SEATS, MAX_PARTY_SEATS, PARTY_SEAT_GRACE_SECONDS},
     room_cue::{emit_room_cue, RoomCue, RoomCueKind, ROOM_CUE_EVENT, ROOM_PROTOCOL_VERSION},
     spawn_helpers::spawn_background,
     RENDER_UNIT,

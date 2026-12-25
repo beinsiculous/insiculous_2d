@@ -42,6 +42,13 @@ impl MenuInput {
     /// Read this frame's menu signals from the input handler (keyboard plus
     /// every connected gamepad and remote party-room controller).
     pub fn read(input: &InputHandler) -> Self {
+        Self::read_first_seats(input, usize::MAX)
+    }
+
+    /// [`read`](Self::read), hearing only the party-room guests in the room's first `seats` seats:
+    /// a game whose room is larger than its two-player modes keeps the rest off their menus.
+    #[must_use]
+    pub fn read_first_seats(input: &InputHandler, seats: usize) -> Self {
         let mut menu = Self {
             up: input.is_key_just_pressed(KeyCode::ArrowUp)
                 || input.is_key_just_pressed(KeyCode::KeyW),
@@ -59,7 +66,7 @@ impl MenuInput {
                 || pad.is_button_just_pressed(GamepadButton::Start);
             menu.back |= pad.is_button_just_pressed(GamepadButton::B);
         }
-        for (_, remote_state) in input.remote_players().iter() {
+        for (_, remote_state) in input.remote_players().iter().filter(|(player, _)| player.index() < seats) {
             menu.up |= remote_state.is_action_just_activated(GameAction::MoveUp)
                 || remote_state
                     .move_y_just_activated(AxisDirection::Positive, AXIS_ACTIVATION_THRESHOLD);

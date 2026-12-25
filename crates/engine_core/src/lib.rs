@@ -64,6 +64,7 @@ pub mod gamepad_backend;
 pub mod input_settings_io;
 pub mod user_settings;
 pub mod room_cue;
+pub mod party_seats;
 pub mod save_store;
 pub mod scores;
 pub mod sound_emitters;

@@ -421,3 +421,57 @@ fn a_phone_aims_with_a_games_own_actions_apart_from_its_movement() {
     assert_eq!(hold(REMOTE_ACTION_MOVE_LEFT), ((0.0, 0.0), -1.0));
     assert_eq!(settings.aim(PlayerId::P1, aim, 0.4, &input), (0.0, 0.0));
 }
+
+#[test]
+fn a_silent_guest_keeps_its_seat_and_a_departed_one_is_timed() {
+    let mut input = InputHandler::new();
+    let guest = PlayerId(2);
+    assert_eq!(input.remote_players().seconds_since_seat_left(guest), None, "no guest ever sat here");
+
+    step_frame(&mut input, &[InputEvent::RemoteSeatsChanged { seat_mask: 0b100 }], 0.016);
+    assert!(input.remote_players().seat_just_connected(guest));
+    assert!(!input.remote_players().seat_connected(PlayerId::P2), "one seat's bit is that seat's alone");
+    input.end_frame();
+
+    // Far past the input timeout, with nothing pressed.
+    step_frame(&mut input, &[], 30.0);
+    assert!(input.remote_players().seat_connected(guest));
+    assert!(!input.remote_players().seat_just_connected(guest), "the edge lasts one frame");
+    input.end_frame();
+
+    step_frame(&mut input, &[InputEvent::RemoteSeatsChanged { seat_mask: 0 }], 0.5);
+    input.end_frame();
+    step_frame(&mut input, &[], 1.5);
+    assert!(!input.remote_players().seat_connected(guest));
+    assert_eq!(input.remote_players().seconds_since_seat_left(guest), Some(2.0));
+}
+
+#[test]
+fn a_guest_who_replaces_another_within_one_frame_is_seen_to_arrive() {
+    let mut input = InputHandler::new();
+    step_frame(&mut input, &[InputEvent::RemoteSeatsChanged { seat_mask: 0b10 }], 0.016);
+    input.end_frame();
+
+    let changes = [InputEvent::RemoteSeatsChanged { seat_mask: 0 }, InputEvent::RemoteSeatsChanged { seat_mask: 0b10 }];
+    step_frame(&mut input, &changes, 0.016);
+    assert!(input.remote_players().seat_just_connected(PlayerId::P2));
+    assert_eq!(input.remote_players().seconds_since_seat_left(PlayerId::P2), None);
+}
+
+#[test]
+fn only_a_press_at_this_machine_counts_as_local() {
+    let mut input = InputHandler::new();
+    let settings = InputSettings::default_two_player();
+    let action_mask = REMOTE_ACTION_1;
+    step_frame(
+        &mut input,
+        &[InputEvent::RemotePlayerUpdated { player: PlayerId::P2, action_mask, move_x: 0.0, move_y: 0.0 }],
+        0.016,
+    );
+    assert!(settings.just_activated_any(GameAction::Action1, &input));
+    assert!(!settings.just_activated_locally(GameAction::Action1, &input));
+    input.end_frame();
+
+    step_frame(&mut input, &[InputEvent::KeyPressed(KeyCode::Space)], 0.016);
+    assert!(settings.just_activated_locally(GameAction::Action1, &input));
+}

@@ -100,6 +100,8 @@ pub enum InputEvent {
     },
     /// Remote controller disconnected or left its seat; drops held state immediately.
     RemotePlayerCleared(PlayerId),
+    /// The room's guests, one bit per seat: who is connected, whether or not they press anything.
+    RemoteSeatsChanged { seat_mask: u32 },
     /// A finger on the window changed, in the cursor's coordinates.
     Touch(TouchEvent),
     /// Window lost focus. Clears every held key, mouse button, and gamepad
@@ -314,6 +316,9 @@ impl InputHandler {
             } => {
                 self.remote_players
                     .update_player(player, action_mask, move_x, move_y);
+            }
+            InputEvent::RemoteSeatsChanged { seat_mask } => {
+                self.remote_players.set_connected_seats(seat_mask);
             }
             InputEvent::RemotePlayerCleared(player) => {
                 self.remote_players.clear_player(player);

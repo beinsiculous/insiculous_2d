@@ -160,6 +160,22 @@ impl RemotePlayerState {
         self.move_y
     }
 
+    /// `+1.0` while only `positive` is held, `-1.0` while only `negative` is, and otherwise zero.
+    pub fn digital_direction(&self, negative: GameAction, positive: GameAction) -> f32 {
+        (self.is_action_active(positive) as i8 - self.is_action_active(negative) as i8) as f32
+    }
+
+    /// Buttons and stick as one direction, right and up positive.
+    pub fn movement(&self) -> (f32, f32) {
+        // A sender may set a movement bit and the same-sign axis together. The axis wins then, so
+        // a half-deflected stick is not flattened to 1.0.
+        let merged = |digital: f32, analog: f32| if analog * digital > 0.0 { analog } else { digital + analog };
+        (
+            merged(self.digital_direction(GameAction::MoveLeft, GameAction::MoveRight), self.move_x),
+            merged(self.digital_direction(GameAction::MoveDown, GameAction::MoveUp), self.move_y),
+        )
+    }
+
     /// Whether `move_y` crossed `threshold` in `direction` this frame.
     pub fn move_y_just_activated(&self, direction: AxisDirection, threshold: f32) -> bool {
         axis_past_threshold(self.move_y, direction, threshold)
@@ -192,11 +208,24 @@ impl RemotePlayerState {
     }
 }
 
+/// Most seats a room has, one bit each in the mask the hosting page reports.
+pub const MAX_REMOTE_SEATS: usize = 8;
+
+/// Whether a guest holds a seat, which its input cannot say: a guest whose thumbs are still
+/// sends nothing, and a silent one is not a departed one.
+#[derive(Debug, Clone, Copy, Default)]
+struct SeatOccupancy {
+    connected: bool,
+    just_connected: bool,
+    seconds_since_left: Option<f32>,
+}
+
 /// Manages active remote controller seats and stale-connection timeouts.
 #[derive(Debug, Clone)]
 pub struct RemotePlayerManager {
     players: HashMap<PlayerId, RemotePlayerState>,
     timeout_seconds: f32,
+    seats: [SeatOccupancy; MAX_REMOTE_SEATS],
 }
 
 impl Default for RemotePlayerManager {
@@ -204,6 +233,7 @@ impl Default for RemotePlayerManager {
         Self {
             players: HashMap::new(),
             timeout_seconds: DEFAULT_REMOTE_INPUT_TIMEOUT_SECONDS,
+            seats: [SeatOccupancy::default(); MAX_REMOTE_SEATS],
         }
     }
 }
@@ -242,6 +272,11 @@ impl RemotePlayerManager {
         if !delta_seconds.is_finite() || delta_seconds <= 0.0 {
             return;
         }
+        for seat in &mut self.seats {
+            if let Some(seconds) = &mut seat.seconds_since_left {
+                *seconds += delta_seconds;
+            }
+        }
         let timeout_seconds = self.timeout_seconds;
         self.players.retain(|_, state| {
             if state.updated_this_frame {
@@ -252,8 +287,48 @@ impl RemotePlayerManager {
         });
     }
 
+    /// Take the room's word for who is in it: bit `n` is set while a guest holds seat `n`.
+    ///
+    /// Independent of input. Every off-to-on change counts as a connection, so a guest who
+    /// replaces another within one frame is still seen to arrive.
+    pub fn set_connected_seats(&mut self, seat_mask: u32) {
+        for (index, seat) in self.seats.iter_mut().enumerate() {
+            let connected = seat_mask & (1 << index) != 0;
+            if connected && !seat.connected {
+                seat.just_connected = true;
+                seat.seconds_since_left = None;
+            } else if !connected && seat.connected {
+                seat.seconds_since_left = Some(0.0);
+            }
+            seat.connected = connected;
+        }
+    }
+
+    fn seat(&self, player: PlayerId) -> SeatOccupancy {
+        self.seats.get(player.index()).copied().unwrap_or_default()
+    }
+
+    /// Whether a guest holds `player`'s seat, silent or not.
+    pub fn seat_connected(&self, player: PlayerId) -> bool {
+        self.seat(player).connected
+    }
+
+    /// Whether a guest took `player`'s seat during this frame.
+    pub fn seat_just_connected(&self, player: PlayerId) -> bool {
+        self.seat(player).just_connected
+    }
+
+    /// How long `player`'s seat has stood empty since a guest left it; `None` while one holds
+    /// it, and for a seat no guest ever had.
+    pub fn seconds_since_seat_left(&self, player: PlayerId) -> Option<f32> {
+        self.seat(player).seconds_since_left
+    }
+
     /// Reset per-frame edge flags for every active remote seat.
     pub fn clear_frame_state(&mut self) {
+        for seat in &mut self.seats {
+            seat.just_connected = false;
+        }
         for state in self.players.values_mut() {
             state.clear_frame_state();
         }

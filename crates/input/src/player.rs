@@ -519,6 +519,22 @@ impl InputSettings {
             .any(|(player_id, _)| self.just_activated(player_id, action, input))
     }
 
+    /// Check if the action became active this frame for any of the first `seats` players, at this
+    /// machine or on a phone. Guests in later seats are not heard.
+    pub fn just_activated_first(&self, seats: usize, action: GameAction, input: &InputHandler) -> bool {
+        (0..seats.min(u8::MAX as usize)).any(|seat| self.just_activated(PlayerId(seat as u8), action, input))
+    }
+
+    /// Check if the action became active this frame at this machine: on any player's own bindings
+    /// or its on-screen controls. No guest's phone counts, and neither does a key the player has
+    /// moved the action away from.
+    pub fn just_activated_locally(&self, action: GameAction, input: &InputHandler) -> bool {
+        input.on_screen_controls().is_action_just_activated(action)
+            || self.players.iter().any(|bindings| {
+                bindings.is_just_pressed(action, input) && !bindings.was_active(action, input)
+            })
+    }
+
     // ================== Analog Queries ==================
 
     /// Horizontal movement in `-1.0..=1.0`: digital MoveLeft/MoveRight
@@ -588,17 +604,10 @@ impl InputSettings {
         });
         let remote_combined: f32 = input
             .controllers_of(player)
-            .map(|state| {
-                let digital = (state.is_action_active(positive) as i8
-                    - state.is_action_active(negative) as i8) as f32;
-                let analog = match remote_axis {
-                    GamepadAxis::LeftStickX => state.move_x(),
-                    GamepadAxis::LeftStickY => state.move_y(),
-                    _ => 0.0,
-                };
-                // If a sender sets both a movement bit and a same-sign analog axis, keep the
-                // analog magnitude instead of flattening a half-deflected stick to 1.0.
-                if analog * digital > 0.0 { analog } else { digital + analog }
+            .map(|state| match remote_axis {
+                GamepadAxis::LeftStickX => state.movement().0,
+                GamepadAxis::LeftStickY => state.movement().1,
+                _ => state.digital_direction(negative, positive),
             })
             .sum();
         (local_digital + local_analog + remote_combined).clamp(-1.0, 1.0)
