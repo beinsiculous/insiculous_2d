@@ -27,7 +27,8 @@ pub struct BloomConfig {
     /// Master switch — when false, the composite pass still runs (to do the
     /// tonemap), but bloom contribution is zeroed.
     pub enabled: bool,
-    /// Luminance threshold for the bright pass. Pixels below this don't bloom.
+    /// Peak-channel threshold (`max(r, g, b)`) for the bright pass. Pixels at
+    /// or below this don't bloom.
     pub threshold: f32,
     /// Soft-knee width around the threshold to avoid banding.
     pub knee: f32,
@@ -58,9 +59,9 @@ struct BloomParams {
     threshold: f32,
     knee: f32,
     intensity: f32,
-    /// Exponent applied to the composite output. 1.0 on an sRGB swapchain
-    /// (the hardware converts); 1.0/2.2 on non-sRGB swapchains (the web —
-    /// WebGPU canvases expose no sRGB formats) so brightness matches native.
+    /// Controls swapchain encoding in `bloom_composite.wgsl`: `1.0` on an sRGB
+    /// swapchain (hardware converts); `< 1.0` on non-sRGB swapchains (WebGPU
+    /// canvases) selects exact IEC linear-to-sRGB encoding to match native.
     inv_gamma: f32,
 }
 

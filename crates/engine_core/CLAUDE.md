@@ -163,7 +163,8 @@ Cross-cutting glue biases toward `engine_core`: `ui` defines `DrawCommand` (rend
 
 ## Rendering note (Aug 2026, issue #26)
 UI draws in its own **post-tonemap pass**: game sprites render into the HDR
-target and get Reinhard-tonemapped by the bloom composite; UI batches (always
+target and get shoulder-tonemapped by the bloom composite (preserving `[0, 1]`
+authored palette colors 1:1 while compressing `> 1.0` emissives); UI batches (always
 separate from game batches in `game/render.rs`) then draw straight to the
 swapchain via `RenderManager.ui_pipeline` — authored UI colors display as
 exactly that byte (white text = 255, not 188). `render()` takes game and UI
