@@ -85,6 +85,9 @@ pub mod menu_panel;
 pub mod title_art;
 pub mod touch;
 pub mod pause;
+pub mod players;
+#[cfg(feature = "player-menu")]
+pub mod players_menu;
 pub mod settings_menu;
 pub mod spawn_helpers;
 #[cfg(feature = "physics")]

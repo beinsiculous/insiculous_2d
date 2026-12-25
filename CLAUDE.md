@@ -55,9 +55,15 @@ encode lessons already learned here — following them is cheaper than re-learni
 | Editor song mutation | `SongDocument::apply` in `crates/editor/src/song/` — the one path the Conductor panel's GUI and the command API's `song edit` both take; the song's own `SongHistory` |
 | Which program opens which file, and what reloads on save | `crates/editor/src/external_tools/file_type.rs` — `FileType` → its `ToolCategory`, its `{project}` base and its `ReloadPolicy`; `docs/EXTERNAL_TOOLS.md` is the user's guide |
 | Animation clip wire format | `ClipData` in `scene_data.rs` — ONE DTO shared by scene RON and `.sheet.ron` |
+| Player markers | Use `players_menu::markers::layout` for two moving actors. Supply centers in top-left coordinates, the playable area clear of score text, and the largest reach of the art. Transform the results with the actors and pass them to `markers::draw`. A game with fixed lanes can send its own bounds to `draw`. |
 | World → RON save | `crates/engine_core/src/scene_serializer/components.rs` — table behind `extract_components()` (the ONLY save pipeline) |
 | Inspector writeback / undo merge | `apply_component_edit()` in `crates/editor/src/component_editors.rs` (called by the registry-generated `edit_all_components`); `SetComponentCommand<T>` (one generic, twelve `Set*Command` aliases, `GIZMO_FIELD_HINT` for drags) in `crates/editor/src/commands/set_commands.rs` |
 | Frame timing | `GameLoopManager` (`game_loop_manager.rs`) — there is no other frame timer |
+| Single-sheet outfits | Pass the first loaded bare sheet and a list of `SheetLook` entries to `Wardrobe::load_sheets`. Use `SheetLook::optional_asset` with that list during web preload. The reference stays required. Only compatible textures enter the catalog. Games that need multiple roles or layers can use `Wardrobe::load` directly. |
+| Player names | For a locale with a decorative font, capture `players_menu::names::PlayerFont` just after setting the game font in init. Use its draw scope for Players and seat numbers. Give `names::draw_name` only the result of `Wardrobe::label` so a shared picture stays anonymous. Allow at least 16 points of height. |
+| Local arcade players | `crates/engine_core/src/players/` owns the per-game roster. The `player-menu` feature adds `players_menu::PlayersMenu`, preview and sheet checks. With that feature, standalone games call `players_menu::route_page_tab` after drawing widgets on every update path, including overlays. Pass `TabUse::Menu`, `Actions(&[...])` with exactly the active local input slots, or `Custom` for raw Tab controls. Settings and editing widgets retain Tab. Pause releases gameplay controls to the page. Native calls do nothing and editors handle traversal separately. |
+| Party Room seats | The browser host calls `set_remote_seats?.(mask)`, bit `n` for seat `n`, on every membership change and with 0 on teardown. This wasm export is part of the remote bridge even without `player-menu`. Earlier bundles may lack it. Native hosts and tests queue `InputEvent::RemoteSeatsChanged`. A party mode for more than two reads the same seats through `PartySeats`, and passes `route_page_tab` its `TabUse::Actions(PartySeats::local_players())` in a match and `PartySeats::lobby_tab_use` in the lobby. Where a mode's actors wear no outfits, call `PauseMenu::offer_players(false)` before the pause update. Use `PlayersMenu::local_seats` for the editor and equipped actors. `Wardrobe` already does this. Local and phone gameplay input still combine. |
+| Local names on a shared screen | Use `PlayersMenu::hud_label` for committed names and always draw seat numbers. A browser host starts the video track disabled and calls `set_room_picture_listener` with a synchronous callback that combines permission to show the picture with the host’s consent. While subscribed, HUD names stay hidden. Opening Players or hiding the page disables the picture until two successful presentations on separate visible frames. Stop the track on setter failure and before clearing the listener. This export requires `player-menu`. |
 | Editor colors | `crates/editor/src/theme.rs` `EditorTheme` tokens — never hardcode colors in panels |
 | Behavior | `crates/ecs/src/behavior.rs` — wire-frozen contract, `engine_core::scene_data::BehaviorData` is a type alias |
 
@@ -358,7 +364,12 @@ cargo run --bin editor --features editor -- ../games/pong  # Standalone editor o
 scripts/check_games.sh               # Check every game in its GAMES list (default + editor features, both wasm checks)
 scripts/check_games.sh --test        # Test every game in its GAMES list (default + editor features, both wasm checks)
 scripts/check_guide_tests.sh         # Every crate guide's pitfall-table citation names a test that exists
+node --test scripts/check_room_picture.mjs  # Part of the wasm gate
 scripts/check_features.sh            # engine_core compiles and is clippy-clean with --no-default-features
+# After editing Players controls.js run both checks by hand. They use the sibling
+# insiculous_web install or PLAYWRIGHT_FROM=/absolute/path/to/package.json with Playwright.
+node scripts/check_player_focus.mjs chromium
+node scripts/check_player_focus.mjs firefox
 scripts/check_audio_provenance.sh    # Every audio file under assets/{music,soundfonts,sounds} or a crate's fixtures/ is named in a LICENSE beside it
 scripts/check_project_layout.sh examples  # A project's asset tree follows docs/PROJECT_LAYOUT.md (also each crates/playground/assets/projects/*; check_games.sh runs it per game)
 ```

@@ -88,6 +88,7 @@ pub struct Renderer {
     device_lost: crate::device_status::DeviceLossLatch,
     /// Holds the web loop to a GPU slower than the frame rate; stays empty natively.
     unfinished_frames: crate::unfinished_frames::UnfinishedFrames,
+    presented_last_frame: bool,
     /// Set when a zero-size resize request was skipped: the next non-zero
     /// resize must reconfigure even at an unchanged size (hidden-canvas
     /// round trip on the web).
@@ -281,6 +282,7 @@ impl Renderer {
             viewport_scissor: None,
             device_lost,
             unfinished_frames: Default::default(),
+            presented_last_frame: false,
             pending_reconfigure: false,
         })
     }
@@ -334,6 +336,12 @@ impl Renderer {
         self.viewport_scissor = scissor;
     }
 
+    /// Whether the last sprite render actually presented a frame. A skipped
+    /// frame can succeed while the previously drawn pixels remain on screen.
+    pub fn presented_last_frame(&self) -> bool {
+        self.presented_last_frame
+    }
+
     /// Render a frame with a sprite pipeline
     pub fn render_with_sprites(
         &mut self,
@@ -344,6 +352,7 @@ impl Renderer {
         sprite_batches: &[&crate::sprite::SpriteBatch],
         ui_batches: &[&crate::sprite::SpriteBatch],
     ) -> Result<(), RendererError> {
+        self.presented_last_frame = false;
         #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
         let capture = self.capture.take();
         // A lost device must fail before prepare_sprites' write_buffer calls
@@ -365,17 +374,14 @@ impl Renderer {
             ui_pipeline.cache_texture_bind_group(crate::texture::TextureHandle::WHITE, white_texture);
         }
 
-        // Prepare sprites - update instance buffers with sprite data
         sprite_pipeline.prepare_sprites(&self.queue, sprite_batches);
         ui_pipeline.prepare_sprites(&self.queue, ui_batches);
 
-        // Get a frame (returns None if we should skip this frame)
         let frame = match self.acquire_frame()? {
             Some(frame) => frame,
             None => return Ok(()),
         };
 
-        // Swapchain view: final destination for the composite pass.
         let swapchain_view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -464,6 +470,7 @@ impl Renderer {
         self.queue
             .on_submitted_work_done(self.unfinished_frames.submitted());
         self.queue.present(frame);
+        self.presented_last_frame = true;
 
         Ok(())
     }

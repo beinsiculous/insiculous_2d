@@ -12,6 +12,14 @@ TECH_DEBT/ROADMAP docs — is what the sections below refer to.)
 
 ---
 
+### Players in the browser · 2026-12-23
+
+When clicking a drawn row, the browser focuses the canvas first. Returning focus to
+the dialog used to enqueue the previous row just as the game consumed the click.
+With Confirm highlighted, clicking Cancel could delete the player from the draft.
+Suppress the focus echo, keep typed edits and let the hit target win over queued
+navigation. Run the canvas checks in Chromium and Firefox after adapter changes.
+
 ## Native Aseprite sprites — Dec 7 2026
 
 - Keep the master reader, engine sprite loader and art exporter aligned on the

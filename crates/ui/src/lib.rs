@@ -34,7 +34,7 @@ mod text_edit;
 
 // Re-export main types
 pub use context::{CursorIcon, FloatFieldOpts, FloatInputResult, TextAlign, UIContext};
-pub use draw::{DrawCommand, DrawList, GlyphDrawData, SliderVisual, TextDrawData, UiLayer};
+pub use draw::{DrawCommand, DrawList, GlyphDrawData, ImageRotation, SliderVisual, TextDrawData, UiLayer};
 pub use ellipsize::ellipsize;
 pub use font::{FontError, FontHandle, FontManager, FontMetrics, GlyphInfo, LayoutGlyph, RasterizedGlyph, TextLayout};
 pub use input_state::{InputState, KeyRepeat, MaskedMouseInput, REPEAT_DELAY, REPEAT_INTERVAL};
@@ -51,6 +51,6 @@ pub use style::{
 /// Prelude module for convenient imports.
 pub mod prelude {
     pub use crate::{
-        Color, DrawCommand, DrawList, FontHandle, FontManager, Rect, Theme, UIContext, WidgetId, WidgetState,
+        Color, DrawCommand, DrawList, FontHandle, FontManager, ImageRotation, Rect, Theme, UIContext, WidgetId, WidgetState,
     };
 }

@@ -474,3 +474,41 @@ fn a_quantized_trigger_in_the_last_beat_of_a_loop_plays_on_the_downbeat_after_th
         }
     }
 }
+
+#[test]
+fn a_block_aligned_loop_seam_wraps_for_quantized_and_at_song_position_triggers() {
+    const C4: u8 = 60;
+    let end_tick = QUARTER * 32;
+    let quantized = one_part_song(&[(A4, 100, QUARTER)], "Beat", true, end_tick);
+    let mut stage = Stage::playing(quantized);
+    let last_beat = stage.sample_at_tick(u64::from(end_tick - QUARTER)) as usize;
+    let end_sample = stage.sample_at_tick(u64::from(end_tick)) as usize;
+    assert_eq!(end_sample % BLOCK_FRAMES, 0, "seam falls directly on a block boundary");
+    stage.render((last_beat / BLOCK_FRAMES + 3) * BLOCK_FRAMES);
+    stage.trigger("hit", source(1)).expect("queued");
+    let (before_wrap, _) = stage.render(end_sample - stage.frames as usize);
+    let (after_wrap, _) = stage.render(BLOCK_FRAMES * 3);
+    assert_eq!(energy(&before_wrap), 0.0, "silent before the block-aligned seam");
+    assert!(energy(&after_wrap[..BLOCK_FRAMES]) > 0.0, "re-aimed trigger attacks in first post-wrap block");
+    assert_eq!((stage.snapshot().loop_wraps, stage.snapshot().accepted_triggers, stage.snapshot().silent_triggers), (1, 1, 0));
+
+    let song = trigger_song(
+        vec![("bass", melody(&[(A4, 100, QUARTER * 16), (C4, 100, QUARTER * 16)]))],
+        end_tick,
+        true,
+        &format!(
+            r#"parts: [(name: "bass", track: Name("bass"), mode: AtSongPosition, quantize: Off)],
+               instruments: [{}],
+               bindings: [(action: "hit", part: "bass", instrument: "sine")]"#,
+            sine_instrument("sine")
+        ),
+    );
+    let mut stage = Stage::playing(song);
+    stage.render(end_sample);
+    stage.trigger("hit", source(1)).expect("queued");
+    let (after_seam, _) = stage.render(BLOCK_FRAMES * 8);
+    let snapshot = stage.snapshot();
+    assert_eq!((snapshot.loop_wraps, snapshot.accepted_triggers, snapshot.silent_triggers), (1, 1, 0));
+    assert!(energy(&after_seam[..BLOCK_FRAMES]) > 0.0, "wrapped downbeat attacks immediately");
+    assert!(goertzel_power(&after_seam, 440.0) > goertzel_power(&after_seam, 261.63) * 10.0, "tick 0 A4 plays");
+}

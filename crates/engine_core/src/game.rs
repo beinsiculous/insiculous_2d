@@ -171,15 +171,12 @@ pub struct WakeUp;
 /// - `AudioManager`: Sound playback
 /// - `GameLoopManager`: Frame timing
 pub(crate) struct GameRunner<G: Game> {
-    /// The user's game implementation
+    #[cfg(feature = "player-menu")]
+    player_access: crate::players_menu::access::Access,
     game: G,
-    /// Game configuration (title, size, etc.)
     config: GameConfig,
-    /// Window management
     window_manager: WindowManager,
-    /// Rendering management
     render_manager: RenderManager,
-    /// Asset loading and management
     asset_manager: Option<AssetManager>,
     /// Audio playback management. Falls back to a disabled (no-op) manager
     /// when no audio device is available, so the game always runs.
@@ -191,7 +188,6 @@ pub(crate) struct GameRunner<G: Game> {
     sound_emitters: crate::sound_emitters::SoundEmitters,
     #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
     harness: harness::Harness,
-    /// Input handling
     input: InputHandler,
     /// The on-screen controls and the fingers on them.
     touch: crate::touch::TouchScreen,
@@ -338,6 +334,8 @@ impl<G: Game> GameRunner<G> {
         Self {
             game,
             config,
+            #[cfg(feature = "player-menu")]
+            player_access: Default::default(),
             window_manager,
             render_manager: RenderManager::new(),
             asset_manager: None,
@@ -513,7 +511,7 @@ impl<G: Game> GameRunner<G> {
         }
         self.input.process_queued_events();
         self.input.advance_remote_timeouts(wall_delta_seconds);
-        self.touch.update(&mut self.input, window_size);
+        self.touch.update(&mut self.input, &self.player_input, window_size);
 
         self.audio_manager.update_at(now);
 
@@ -579,20 +577,9 @@ impl<G: Game> GameRunner<G> {
         self.post_update(delta_time, window_size);
     }
 
-    /// End UI frame and return draw commands
-    fn update_ui_end(&mut self) -> Vec<DrawCommand> {
-        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
-        self.draw_harness();
-        // A finger anywhere skips the startup cards, and no font is loaded yet.
-        if !self.startup.holds_game() {
-            self.touch.draw(&mut self.ui);
-        }
-        self.ui.end_frame();
-        self.ui.draw_list().commands().to_vec()
-    }
-
-    /// Clear input state for next frame
     fn update_input_end(&mut self) {
+        #[cfg(all(feature = "player-menu", not(target_arch = "wasm32")))]
+        self.player_access.finish_frame(self.window_manager.window().map(AsRef::as_ref));
         self.input.end_frame();
     }
 }

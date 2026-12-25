@@ -65,6 +65,45 @@ fn test_ui_stays_at_screen_position_with_its_authored_color_under_moved_zoomed_c
 }
 
 #[test]
+fn a_baseline_below_the_clip_keeps_partially_visible_letters() {
+    let mut ui = ui::UIContext::new();
+    ui.load_font(include_bytes!("../../../../examples/assets/fonts/font.ttf")).unwrap();
+    ui.push_clip_rect(Rect::new(0., 0., 260., 100.));
+    ui.label_styled("P2 Ivy", Vec2::new(30., 104.), Color::WHITE, 18.);
+    ui.label_styled("Below", Vec2::new(30., 140.), Color::WHITE, 18.);
+    ui.pop_clip_rect();
+    let mut batcher = SpriteBatcher::new();
+    render_ui_commands(&mut batcher, ui.draw_list().commands(), &test_camera(), &HashMap::new());
+    assert_eq!(white_instances(&batcher).len(), 5);
+}
+
+#[test]
+fn the_rendered_label_matches_the_glyph_bounds_across_camera_zoom() {
+    let mut ui = ui::UIContext::new();
+    ui.load_font(include_bytes!("../../../../examples/assets/fonts/font.ttf")).unwrap();
+    ui.label_styled("P2 Ivy", Vec2::new(65.5, 48.0), Color::WHITE, 18.0);
+    let command = &ui.draw_list().commands()[0];
+    let DrawCommand::Text { data, .. } = command else {
+        panic!("expected a label");
+    };
+    let camera = test_camera().with_zoom(2.0);
+    let instances = render_one(command.clone(), &camera);
+    assert_eq!(instances.len(), 5);
+    let rendered = instances
+        .iter()
+        .map(|sprite| {
+            let center = camera.world_to_screen(Vec2::new(sprite.position[0], sprite.position[1]));
+            let size = Vec2::new(sprite.scale[0], sprite.scale[1]) * camera.zoom;
+            Rect::centered(center, size)
+        })
+        .reduce(|bounds, next| bounds.union(&next))
+        .unwrap();
+    let label = data.glyph_bounds().unwrap();
+    assert!((rendered.min() - label.min()).length() < 0.001);
+    assert!((rendered.max() - label.max()).length() < 0.001);
+}
+
+#[test]
 fn test_sdf_shapes_carry_their_kind_and_params_on_one_sprite_each() {
     let camera = test_camera();
 
@@ -179,4 +218,40 @@ fn test_pop_restores_parent_clip_for_later_commands() {
         .get(&(white, Some([0, 0, 300, 300])))
         .expect("after the inner pop, the outer clip is active again");
     assert_eq!(outer_batch.len(), 1);
+}
+
+#[test]
+fn image_turns_retain_the_atlas_region_and_clip_in_screen_coordinates() {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    use ui::{DrawList, ImageRotation};
+
+    let camera = test_camera().with_zoom(2.);
+    let bounds = Rect::new(160., 120., 96., 64.);
+    let region = [0.25, 0.5, 0.25, 0.125];
+    let mut list = DrawList::new();
+    // This sliver touches the turned image but misses its unturned footprint.
+    list.push_clip_rect(Rect::new(160., 130., 4., 40.));
+    list.image_region(bounds, 0, Color::WHITE, region);
+    for rotation in [ImageRotation::Left, ImageRotation::Inverted, ImageRotation::Right] {
+        list.image_region_rotated(bounds, 0, Color::WHITE, region, rotation);
+    }
+    list.image_region_rotated(
+        bounds.translate(Vec2::new(24., 0.)),
+        0,
+        Color::WHITE,
+        region,
+        ImageRotation::Left,
+    );
+    list.pop_clip_rect();
+    let mut batcher = SpriteBatcher::new();
+    render_ui_commands(&mut batcher, list.commands(), &camera, &HashMap::new());
+    let instances = white_instances(&batcher);
+    assert_eq!(instances.len(), 4);
+    for (image, radians) in instances.iter().zip([0., FRAC_PI_2, PI, -FRAC_PI_2]) {
+        assert_eq!(image.tex_region, region);
+        assert_eq!(image.rotation, radians);
+        assert_eq!(camera.world_to_screen(image.position.into()), bounds.center());
+        let sideways = radians.abs() == FRAC_PI_2;
+        assert_eq!(image.scale, if sideways { [32., 48.] } else { [48., 32.] });
+    }
 }

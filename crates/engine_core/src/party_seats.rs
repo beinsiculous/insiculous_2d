@@ -168,7 +168,12 @@ pub struct PartySeats {
     lapsed: [bool; MAX_PARTY_SEATS],
     /// Someone at the host's own machine plays as player 2.
     local_partner: bool,
+    /// Player 2's own Left or Right takes the seat, as of the last [`update`](Self::update).
+    open_to_local_partner: bool,
 }
+
+/// Player 2's own actions that take the seat in the lobby.
+const JOIN_ACTIONS: [GameAction; 2] = [GameAction::MoveLeft, GameAction::MoveRight];
 
 impl PartySeats {
     /// Seats for up to `capacity` players, the host's taken and the rest empty.
@@ -181,6 +186,7 @@ impl PartySeats {
             just_connected: [false; MAX_PARTY_SEATS],
             lapsed: [false; MAX_PARTY_SEATS],
             local_partner: false,
+            open_to_local_partner: false,
         }
     }
 
@@ -191,10 +197,12 @@ impl PartySeats {
     /// first, and their input is never mistaken for a local press.
     pub fn update(&mut self, input: &InputHandler, players: &InputSettings, lobby_open: bool) {
         let room = input.remote_players();
-        if room.seat_connected(PlayerId::P2) {
+        let guest_has_the_seat = room.seat_connected(PlayerId::P2);
+        self.open_to_local_partner = lobby_open && !guest_has_the_seat && room.player(PlayerId::P2).is_none();
+        if guest_has_the_seat {
             self.local_partner = false;
-        } else if lobby_open && room.player(PlayerId::P2).is_none() {
-            self.local_partner |= [GameAction::MoveLeft, GameAction::MoveRight]
+        } else if self.open_to_local_partner {
+            self.local_partner |= JOIN_ACTIONS
                 .into_iter()
                 .any(|action| players.just_activated(PlayerId::P2, action, input));
         }
@@ -237,6 +245,26 @@ impl PartySeats {
     /// Whether `player` plays at the host's machine, and so sees the picture without delay.
     pub fn is_local(&self, player: PlayerId) -> bool {
         player == PlayerId::P1 || (player == PlayerId::P2 && self.local_partner)
+    }
+
+    /// The players at the host's machine, for the keys a page must leave to the game.
+    pub fn local_players(&self) -> &'static [PlayerId] {
+        if self.local_partner { &[PlayerId::P1, PlayerId::P2] } else { &[PlayerId::P1] }
+    }
+
+    /// What Tab does in the lobby: it is the game's only when it is the key that takes player 2's
+    /// seat, and only while someone here may take it.
+    #[cfg(feature = "player-menu")]
+    pub fn lobby_tab_use(&self, players: &InputSettings) -> crate::players_menu::TabUse<'static> {
+        let tab = input::PlayerSource::Keyboard(winit::keyboard::KeyCode::Tab);
+        let joins = players.player(PlayerId::P2).is_some_and(|bindings| {
+            bindings.all_bindings().any(|(action, sources)| JOIN_ACTIONS.contains(&action) && sources.contains(&tab))
+        });
+        if self.open_to_local_partner && joins {
+            crate::players_menu::TabUse::Custom
+        } else {
+            crate::players_menu::TabUse::Menu
+        }
     }
 
     /// Whether `player` holds `action`, read only from whoever has the seat: the phone for a
@@ -364,15 +392,45 @@ mod tests {
         room.frame(&[InputEvent::KeyReleased(KeyCode::ArrowLeft)], FRAME, true);
         room.frame(&[InputEvent::KeyPressed(KeyCode::ArrowDown)], FRAME, true);
         assert_eq!(room.here(), [0], "moving the menu is not joining");
+        assert_eq!(room.seats.local_players(), [PlayerId::P1]);
         room.frame(&[InputEvent::KeyPressed(KeyCode::ArrowLeft)], FRAME, true);
         assert_eq!(room.here(), [0, 1]);
         assert!(room.seats.is_local(PlayerId::P2));
+        assert_eq!(room.seats.local_players(), [PlayerId::P1, PlayerId::P2]);
 
         room.frame(&[InputEvent::RemoteSeatsChanged { seat_mask: 0b10 }], FRAME, false);
         assert!(!room.seats.is_local(PlayerId::P2));
         room.frame(&[InputEvent::RemoteSeatsChanged { seat_mask: 0 }], FRAME, false);
         room.frame(&[], PARTY_SEAT_GRACE_SECONDS, false);
         assert_eq!(room.here(), [0], "the guest's leaving is not hidden by an earlier local player");
+    }
+
+    #[cfg(feature = "player-menu")]
+    #[test]
+    fn a_lobby_keeps_tab_only_while_it_is_the_key_that_joins() {
+        let games = |room: &Room, players: &InputSettings| {
+            matches!(room.seats.lobby_tab_use(players), crate::players_menu::TabUse::Custom)
+        };
+        let bound_to = |action| {
+            let mut players = InputSettings::default_two_player();
+            let player_two = players.player_mut(PlayerId::P2).unwrap();
+            player_two.bind(action, input::PlayerSource::Keyboard(KeyCode::Tab));
+            players
+        };
+        let (joins, climbs) = (bound_to(GameAction::MoveLeft), bound_to(GameAction::MoveUp));
+        let mut room = Room::new(4);
+        room.frame(&[], FRAME, true);
+        assert!(games(&room, &joins));
+        assert!(!games(&room, &climbs), "the lobby never reads it");
+        assert!(!games(&room, &InputSettings::default_two_player()));
+
+        room.frame(&[InputEvent::RemoteSeatsChanged { seat_mask: 0b10 }], FRAME, true);
+        assert!(!games(&room, &joins), "a guest has the seat");
+        room.frame(&[InputEvent::RemoteSeatsChanged { seat_mask: 0 }], FRAME, true);
+        assert_eq!(room.here(), [0, 1], "the guest's grace is running");
+        assert!(games(&room, &joins), "the seat can be taken during the grace");
+        room.frame(&[], FRAME, false);
+        assert!(!games(&room, &joins), "a match takes nobody from the keyboard");
     }
 
     #[test]

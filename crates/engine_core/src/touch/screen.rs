@@ -9,7 +9,7 @@
 
 use common::Rect;
 use glam::Vec2;
-use input::{InputHandler, TouchEvent, TouchPhase};
+use input::{InputHandler, InputSettings, PlayerId, PlayerSource, TouchEvent, TouchPhase};
 
 use super::placement::{place, Control, Placement, SafeInsets, Surface};
 use super::{Presentation, TouchControls, TouchView};
@@ -52,7 +52,7 @@ pub(crate) struct TouchScreen {
     shown: bool,
     /// The controls should be up, from the next moment no finger is down.
     wanted: bool,
-    /// A key or a gamepad puts the controls away.
+    /// The first player can put the controls away with keys or a gamepad.
     yields_to_keys: bool,
     placement: Option<Placement>,
     insets: SafeInsets,
@@ -113,11 +113,11 @@ impl TouchScreen {
 
     /// Turn this frame's finger changes into held controls and pointer input. Call it
     /// after the queued events are processed, before anything reads input.
-    pub(crate) fn update(&mut self, input: &mut InputHandler, design: Vec2) {
+    pub(crate) fn update(&mut self, input: &mut InputHandler, players: &InputSettings, design: Vec2) {
         if self.controls.is_none() {
             return;
         }
-        if self.yields_to_keys && key_or_pad_pressed(input) {
+        if self.yields_to_keys && switched_from_touch(input, players) {
             self.wanted = false;
         }
         let events = input.touches().events().to_vec();
@@ -215,10 +215,26 @@ impl TouchScreen {
     }
 }
 
-/// Whether a keyboard key or a gamepad button went down this frame.
-fn key_or_pad_pressed(input: &InputHandler) -> bool {
-    !input.keyboard().just_pressed_keys().is_empty()
-        || input.gamepads().iter().any(|(_, pad)| !pad.just_pressed_buttons().is_empty())
+/// A second player pressing their own controls must not take the first player's pad away.
+/// Check assignments on the press so swapping pads and rebinding keys work immediately.
+fn switched_from_touch(input: &InputHandler, players: &InputSettings) -> bool {
+    let key_pressed = input.keyboard().just_pressed_keys().iter().any(|&key| {
+        let source = PlayerSource::Keyboard(key);
+        let bound = |player| {
+            players.player(player).is_some_and(|bindings| {
+                bindings
+                    .all_bindings()
+                    .any(|(_, sources)| sources.contains(&source))
+            })
+        };
+        bound(PlayerId::P1) && !bound(PlayerId::P2)
+    });
+    key_pressed
+        || input.gamepads().iter().any(|(id, pad)| {
+            Some(id) == players.pad_of(PlayerId::P1)
+                && Some(id) != players.pad_of(PlayerId::P2)
+                && !pad.just_pressed_buttons().is_empty()
+        })
 }
 
 #[cfg(any(test, feature = "test-support"))]

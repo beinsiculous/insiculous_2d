@@ -159,6 +159,34 @@ impl MenuInput {
         (next as i8) - (prev as i8)
     }
 
+    /// Keep the last local menu device through quiet frames. A connected
+    /// controller alone must not displace keyboard instructions.
+    #[cfg(feature = "player-menu")]
+    pub(crate) fn gamepad_hint(input: &InputHandler, previous: bool) -> bool {
+        if !input.keyboard().just_pressed_keys().is_empty()
+            || input.mouse().any_button_just_pressed()
+        {
+            return false;
+        }
+        input.gamepads().iter().any(|(_, pad)| {
+            previous
+                || pad_up(pad)
+                || pad_down(pad)
+                || pad_left(pad)
+                || pad_right(pad)
+                || pad.just_pressed_buttons().iter().any(|button| {
+                    matches!(
+                        button,
+                        GamepadButton::A
+                            | GamepadButton::B
+                            | GamepadButton::Start
+                            | GamepadButton::LeftBumper
+                            | GamepadButton::RightBumper
+                    )
+                })
+        })
+    }
+
     /// Whether any local connected gamepad just pressed `GamepadButton::Start`.
     /// Never inspects `remote_players()`.
     #[must_use]

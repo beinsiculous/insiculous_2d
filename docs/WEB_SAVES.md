@@ -29,6 +29,7 @@ One key per game and per document type. `<slug>` is the site's
 | `beinsiculous.games.<slug>.input` | Player input bindings |
 | `beinsiculous.games.settings` | Studio-wide audio, visual/accessibility, and preferred-locale settings |
 | `beinsiculous.games.<slug>.settings` | Optional per-game sparse A/V overrides and custom gameplay preferences |
+| `beinsiculous.games.<slug>.players` | Optional local roster and seat choices |
 
 Keys are deliberately separate per game and per document type (the site's
 `myfort-store.js` precedent: sharing a key lets one document migrate into
@@ -120,6 +121,40 @@ explicitly replaced, and perform field-level read-validate-merge-write (flushed
 synchronously on `pagehide` when backoff-pending; native uses non-blocking
 advisory locks, while browser `localStorage` has the same simultaneous-instant
 multi-tab caveat as achievements and scores).
+
+### Local rosters (`.players`, version 1)
+
+A game opens `engine_core::players::Roster::for_game(slug)` once. Native
+files live beside game settings as `<slug>.players.json`. Guest outfits stay
+in memory. Site profile, bindings, device scores, achievements and progress
+backups stay independent. A profile ID only means something inside its roster.
+
+```json
+{"version":1,"next_id":2,"profiles":[{"id":1,"name":"Jo","outfit":{"base":"grape","accessory":"gingham"}}],"seats":[1,null]}
+```
+
+A null seat is Guest. A null accessory means bare. The two seats cannot
+reference the same ID. The next ID increases across removals. Up to 16
+names of 1–16 characters use the shared picker repertoire. The game checks
+the complete outfit against its available assets at display time.
+
+Apply borrows the draft and updates play immediately. Keep the menu in
+Saving and ask players to wait for Saved before leaving. Closing a tab or
+navigating away before the lock callback runs can abandon the edit. A
+synchronous pagehide write would bypass the lock. Missing or denied Web
+Locks leave changes in memory with Unavailable status. Native writers use
+the slot lock. Browser writers request an exclusive Web Lock named after
+the roster key with `ifAvailable`, independent of the page's progress lock.
+Under the lock compare against the loaded bytes, write and check readback.
+Saved means the backend returned those bytes, with no power-loss guarantee.
+A failed write or busy lock leaves the draft active in memory for explicit
+retry. A conflict requires a confirmed reload to discard session changes.
+
+Unreadable, oversized (over 32 KiB) and unsupported saves stay untouched.
+For damaged data the user can confirm replacement only after an exact
+backup in the same slot name plus `.damaged`. Further incidents use suffixes
+`.damaged.2` through `.damaged.8`, reusing identical backups. If all eight
+are occupied by different data, BackupsFull leaves the original intact. Opening a game alone creates no profile or document.
 
 ## The site's progress display and backup writer
 

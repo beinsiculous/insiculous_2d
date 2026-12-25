@@ -12,6 +12,37 @@ use glam::Vec2;
 use super::test_support::{dirty_editor, editor_game, position, spawn_at};
 use super::test_support::press_play;
 
+#[test]
+fn a_new_play_session_is_signaled_once_after_each_snapshot_and_never_on_resume() {
+    use engine_core::prelude::{Game, GameConfig, GameContext};
+    use engine_core::test_support::GameHarness;
+
+    #[derive(Default)]
+    struct Sessions(Vec<bool>);
+    impl Game for Sessions {
+        fn update(&mut self, ctx: &mut GameContext) {
+            self.0.push(ctx.play_started());
+        }
+    }
+
+    const FRAME: f32 = 1. / 60.;
+    let mut editor = super::EditorGame::new(Sessions::default());
+    editor.prefs_slot = editor_game().prefs_slot;
+    let mut run = GameHarness::new(editor, GameConfig::default());
+    run.step(FRAME, &[]);
+    for _ in 0..2 {
+        run.context(|editor, ctx| press_play(editor, ctx.world));
+        run.steps(2, FRAME);
+        run.context(|editor, ctx| editor.handle_play_action(PlayControlAction::Pause, ctx.world));
+        run.step(FRAME, &[]);
+        run.context(|editor, ctx| press_play(editor, ctx.world));
+        run.step(FRAME, &[]);
+        run.context(|editor, ctx| assert!(editor.handle_play_action(PlayControlAction::Stop, ctx.world)));
+        run.step(FRAME, &[]);
+    }
+    assert_eq!(run.game().inner.0, [true, false, false, true, false, false]);
+}
+
 /// A script drag armed before Play must not survive the transition: the
 /// asset browser refuses to arm one while Playing and the viewport refuses
 /// drops, so a drag straddling the Play keypress was the one path onto a

@@ -219,6 +219,25 @@ mod tests {
     }
 
     #[test]
+    fn every_enlarged_title_row_is_visible_and_tappable_with_or_without_art() {
+        for scale in [WINDOW.y / 390.0, WINDOW.x / 390.0, WINDOW.x / 320.0] {
+            for rows in 4..=7 {
+                for picture in [None, Some(art(234.0))] {
+                    let layout = title_layout("", WINDOW, picture.as_ref(), &menu(rows, rows, 0.0), scale);
+                    for index in 0..rows {
+                        let row = layout.panel.row_rect(index);
+                        assert!(row.x >= 0.0 && row.x + row.width <= WINDOW.x, "{row:?}");
+                        assert!(row.y >= 0.0 && row.y + row.height <= WINDOW.y, "{row:?}");
+                        assert!(row.height / scale >= 24.0, "{row:?} at scale {scale}");
+                        let centre = row.position() + row.size() / 2.0;
+                        assert_eq!(layout.panel.row_at(centre), Some(index as u8));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn an_enlarged_menu_keeps_the_art_when_its_rows_still_fit_under_it() {
         let scale = 800.0 / 390.0;
         let layout = title_layout("", WINDOW, Some(&art(234.0)), &menu(4, 5, 0.0), scale);

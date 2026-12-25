@@ -197,7 +197,12 @@ impl WindowManager {
     /// * `Ok(Arc<Window>)` on successful creation
     /// * `Err(RendererError)` if creation fails
     pub fn create(&mut self, event_loop: &ActiveEventLoop) -> Result<Arc<Window>, RendererError> {
+        self.create_with_visibility(event_loop, true)
+    }
+
+    pub(crate) fn create_with_visibility(&mut self, event_loop: &ActiveEventLoop, visible: bool) -> Result<Arc<Window>, RendererError> {
         let window_attributes = WindowAttributes::default()
+            .with_visible(visible)
             .with_title(&self.config.title)
             .with_inner_size(self.requested_inner_size())
             .with_resizable(self.config.resizable);

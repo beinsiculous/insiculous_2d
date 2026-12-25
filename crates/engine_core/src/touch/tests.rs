@@ -299,6 +299,60 @@ fn a_phones_hidden_tab_is_silent_and_a_desktops_is_not() {
 }
 
 #[test]
+fn the_other_players_keys_and_assigned_pad_leave_the_first_finger_ready() {
+    use input::{GamepadButton, PlayerSource};
+
+    for screen in [PhoneScreen::Portrait, PhoneScreen::Landscape] {
+        let mut harness = playing(screen);
+        let fire = harness.control_for(GameAction::Action1);
+        harness.context(|_, ctx| {
+            ctx.players.assign_pad(PlayerId::P2, Some(7));
+            let bindings = ctx.players.player_mut(PlayerId::P2).unwrap();
+            bindings.bind(GameAction::MoveRight, PlayerSource::Keyboard(KeyCode::KeyL));
+        });
+        for event in [
+            InputEvent::KeyPressed(KeyCode::ArrowRight),
+            InputEvent::KeyPressed(KeyCode::KeyL),
+            InputEvent::KeyPressed(KeyCode::Escape),
+            InputEvent::KeyPressed(KeyCode::Slash),
+            InputEvent::KeyPressed(KeyCode::ControlRight),
+            InputEvent::GamepadButtonPressed(2, GamepadButton::A),
+            InputEvent::GamepadButtonPressed(7, GamepadButton::A),
+        ] {
+            harness.step(FRAME, &[event]);
+            harness.step(FRAME, &[]);
+            assert!(harness.touch_controls_shown());
+            assert_eq!(harness.control_for(GameAction::Action1), fire);
+        }
+        harness.tap_control(GameAction::Action1);
+        assert_eq!(harness.game().fired, 1);
+        harness.step(FRAME, &[InputEvent::GamepadButtonPressed(0, GamepadButton::A)]);
+        harness.step(FRAME, &[]);
+        assert!(!harness.touch_controls_shown());
+    }
+}
+
+#[test]
+fn solo_alternate_keys_drive_the_game_without_dismissing_the_pad() {
+    let mut harness = playing(PhoneScreen::Landscape);
+    harness.step(
+        FRAME,
+        &[
+            InputEvent::KeyPressed(KeyCode::ArrowRight),
+            InputEvent::KeyPressed(KeyCode::Enter),
+        ],
+    );
+    harness.context(|_, ctx| {
+        let players = ctx.players.for_match(true);
+        // A completed frame retains held controls, but has consumed the press edges.
+        assert_eq!(players.move_x(PlayerId::P2, ctx.input), 1.);
+        assert!(players.is_active(PlayerId::P2, GameAction::Action1, ctx.input));
+    });
+    harness.step(FRAME, &[]);
+    assert!(harness.touch_controls_shown());
+}
+
+#[test]
 fn a_keyboard_puts_the_controls_away_and_a_finger_brings_them_back() {
     let mut harness = harness();
     let first = row(&mut harness, 0);

@@ -475,3 +475,39 @@ fn only_a_press_at_this_machine_counts_as_local() {
     step_frame(&mut input, &[InputEvent::KeyPressed(KeyCode::Space)], 0.016);
     assert!(settings.just_activated_locally(GameAction::Action1, &input));
 }
+
+#[test]
+fn guest_membership_belongs_to_one_game_and_keeps_shared_controls() {
+    let mut host = InputHandler::new();
+    let other = InputHandler::new();
+    step_frame(
+        &mut host,
+        &[
+            InputEvent::RemoteSeatsChanged { seat_mask: 0b10 },
+            InputEvent::FocusLost,
+        ],
+        1.0,
+    );
+    assert!(host.remote_players().seat_connected(PlayerId::P2));
+    assert!(host.without_mouse_buttons().remote_players().seat_connected(PlayerId::P2));
+    assert!(!host.remote_players().seat_connected(PlayerId::P1));
+    assert!(!host.remote_players().seat_connected(PlayerId(2)));
+    assert!(!other.remote_players().seat_connected(PlayerId::P2));
+    host.end_frame();
+    step_frame(
+        &mut host,
+        &[InputEvent::KeyPressed(KeyCode::ArrowLeft)],
+        0.016,
+    );
+    assert!(InputSettings::default_two_player().is_active(
+        PlayerId::P2,
+        GameAction::MoveLeft,
+        &host
+    ));
+    step_frame(
+        &mut host,
+        &[InputEvent::RemoteSeatsChanged { seat_mask: 0 }],
+        0.016,
+    );
+    assert!(!host.remote_players().seat_connected(PlayerId::P2));
+}

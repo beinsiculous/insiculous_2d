@@ -111,7 +111,7 @@ pub use crate::sound_sources::SoundSources;
 pub use crate::game_music::{BeatPulse, GameMusic};
 
 // Re-export UI types (UIRect and UIColor are aliases to common types for backwards compatibility)
-pub use ui::{FontHandle, TextAlign, UIContext, Theme as UITheme, WidgetId};
+pub use ui::{FontHandle, ImageRotation, TextAlign, UIContext, Theme as UITheme, WidgetId};
 pub use common::Rect as UIRect;
 pub use common::Color as UIColor;
 

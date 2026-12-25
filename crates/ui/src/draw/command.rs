@@ -6,6 +6,41 @@ use std::sync::Arc;
 use glam::Vec2;
 use crate::{Color, Rect};
 
+/// Quarter turns around the image center, keeping the final rectangle axis-aligned.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ImageRotation {
+    /// Preserve the sheet's orientation.
+    #[default]
+    Upright,
+    /// Turn the top edge toward the left.
+    Left,
+    /// Turn the top edge toward the bottom.
+    Inverted,
+    /// Turn the top edge toward the right.
+    Right,
+}
+
+impl ImageRotation {
+    /// Convert between the source and displayed dimensions in either direction.
+    pub fn oriented_size(self, size: Vec2) -> Vec2 {
+        match self {
+            Self::Left | Self::Right => Vec2::new(size.y, size.x),
+            Self::Upright | Self::Inverted => size,
+        }
+    }
+
+    /// Counterclockwise angle in a world whose positive Y points up.
+    pub fn radians(self) -> f32 {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        match self {
+            Self::Upright => 0.,
+            Self::Left => FRAC_PI_2,
+            Self::Inverted => PI,
+            Self::Right => -FRAC_PI_2,
+        }
+    }
+}
+
 /// Data for rendering a single glyph.
 ///
 /// The bitmap is shared with the font glyph cache via `Arc` — cloning draw
@@ -31,7 +66,7 @@ pub struct GlyphDrawData {
 pub struct TextDrawData {
     /// Text string (for reference)
     pub text: String,
-    /// Position of the text origin (top-left)
+    /// Physical origin of the first baseline. Glyphs can rise above it.
     pub position: Vec2,
     /// Text color
     pub color: Color,
@@ -48,6 +83,34 @@ pub struct TextDrawData {
     pub height: f32,
     /// Individual glyphs with positions and bitmaps
     pub glyphs: Vec<GlyphDrawData>,
+}
+
+impl TextDrawData {
+    /// Rasterized glyphs with their physical rectangles before clipping.
+    /// Whitespace advances the pen even when it has no bitmap to draw.
+    pub fn positioned_glyphs(&self) -> impl Iterator<Item = (&GlyphDrawData, Rect)> {
+        self.glyphs
+            .iter()
+            .filter(|glyph| glyph.width > 0 && glyph.height > 0)
+            .map(|glyph| {
+                let bounds = Rect::new(
+                    self.position.x + glyph.x,
+                    self.position.y + glyph.y,
+                    glyph.width as f32,
+                    glyph.height as f32,
+                );
+                (glyph, bounds)
+            })
+    }
+
+    /// Bounds of the glyph bitmaps in physical pixels before clipping.
+    /// Returns `None` for no glyphs, including a line of spaces. A renderer's
+    /// placeholder for an empty run has no glyph bitmap and is excluded.
+    pub fn glyph_bounds(&self) -> Option<Rect> {
+        self.positioned_glyphs()
+            .map(|(_, bounds)| bounds)
+            .reduce(|bounds, next| bounds.union(&next))
+    }
 }
 
 /// A UI draw command representing a visual primitive to render.
@@ -99,7 +162,9 @@ pub enum DrawCommand {
     /// Draw a textured image (thumbnails, previews). `texture_id` is the
     /// renderer texture handle id — the ui crate stays renderer-agnostic.
     Image {
+        /// Screen footprint after applying the rotation.
         bounds: Rect,
+        rotation: ImageRotation,
         texture_id: u32,
         tint: Color,
         texture_region: [f32; 4],

@@ -49,6 +49,21 @@ fn append_particle_sprites(
 }
 
 impl<G: Game> GameRunner<G> {
+    pub(super) fn update_ui_end(&mut self) -> Vec<DrawCommand> {
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        self.draw_harness();
+        // The startup cards swallow a tap anywhere, before the game loads its font.
+        if !self.startup.holds_game() {
+            self.touch.draw(&mut self.ui);
+        }
+        self.ui.end_frame();
+        #[cfg(all(feature = "player-menu", not(target_arch = "wasm32")))]
+        self.player_access.announce_menu(self.ui.menu_selection());
+        #[cfg(all(feature = "player-menu", target_arch = "wasm32"))]
+        super::web::announce_menu(self.player_access.menu_choice(self.ui.menu_selection()));
+        self.ui.draw_list().commands().to_vec()
+    }
+
     /// Render complete frame with sprites and UI
     pub(super) fn render_frame(&mut self, window_size: Vec2, ui_commands: &[DrawCommand]) {
         if let Some(asset_manager) = &mut self.asset_manager {
@@ -64,10 +79,6 @@ impl<G: Game> GameRunner<G> {
             std::mem::replace(self.render_manager.camera_mut(), shown)
         });
         self.submit_frame();
-        #[cfg(target_arch = "wasm32")]
-        if let Some(presentation) = self.touch.presentation() {
-            crate::web::announce_picture(presentation.picture());
-        }
         if let Some(camera) = game_camera {
             *self.render_manager.camera_mut() = camera;
         }
@@ -172,15 +183,26 @@ impl<G: Game> GameRunner<G> {
                 self.render_manager.evict_texture(handle);
             }
             let textures = asset_manager.textures();
-            if let Err(error) = self.render_manager.render(&batch_refs, &ui_batch_refs, textures) {
-                if matches!(error, renderer::RendererError::DeviceLost) {
-                    // Fail-stop: the frame driver halts the loop instead of
-                    // submitting to a dead queue every rAF (which is what
-                    // crashed Firefox's in-process WebGPU).
-                    self.render_fatal = true;
-                    log::error!("Fatal: graphics device lost — stopping the frame loop");
-                } else {
-                    log::error!("Render error: {error}");
+            match self.render_manager.render(&batch_refs, &ui_batch_refs, textures) {
+                Ok(()) => {
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some(pixels) = self.touch.presentation().and_then(|presentation| {
+                        self.render_manager
+                            .presented_picture(presentation.picture())
+                    }) {
+                        crate::web::announce_picture(pixels);
+                    }
+                }
+                Err(error) => {
+                    if matches!(error, renderer::RendererError::DeviceLost) {
+                        // Fail-stop: the frame driver halts the loop instead of
+                        // submitting to a dead queue every rAF (which is what
+                        // crashed Firefox's in-process WebGPU).
+                        self.render_fatal = true;
+                        log::error!("Fatal: graphics device lost — stopping the frame loop");
+                    } else {
+                        log::error!("Render error: {error}");
+                    }
                 }
             }
         }

@@ -47,6 +47,29 @@ fn a_scaled_label_rasterizes_at_the_physical_font_size() {
 }
 
 #[test]
+fn glyph_bounds_cover_the_cap_and_descender_without_counting_trailing_spaces() {
+    let mut ui = UIContext::new();
+    ui.load_font(FIXTURE_FONT).unwrap();
+    ui.set_pixels_per_point(2.0);
+    frame(&mut ui, &InputHandler::new(), |ui| {
+        for name in ["P1 Pip", "P1 Pip   ", "   "] {
+            ui.label_styled(name, Vec2::new(12.0, 30.0), Color::WHITE, 18.0);
+        }
+    });
+    let bounds = |index: usize| {
+        let DrawCommand::Text { data, .. } = &ui.draw_list().commands()[index] else {
+            panic!("the label must rasterize");
+        };
+        data.glyph_bounds()
+    };
+    let name = bounds(0).unwrap();
+    assert!(name.left() >= 24.0 && name.left() < 30.0);
+    assert!(name.top() < 60.0 && name.bottom() > 60.0);
+    assert_eq!(bounds(1), Some(name));
+    assert_eq!(bounds(2), None);
+}
+
+#[test]
 fn a_long_label_measures_in_points_and_covers_its_physical_advance() {
     let mut ui = UIContext::new();
     ui.load_font(FIXTURE_FONT).unwrap();

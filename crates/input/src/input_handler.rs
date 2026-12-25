@@ -121,6 +121,7 @@ pub struct InputHandler {
     gamepads: GamepadManager,
     /// Remote player controller overlay (isolated from local devices and hardware pads)
     remote_players: RemotePlayerManager,
+    // An idle controller releases its buttons without surrendering the guest's seat.
     /// Fingers on the window and the on-screen controls they hold
     touches: TouchState,
     /// Event queue for buffering input events

@@ -14,7 +14,7 @@
 //! path translation.
 
 pub mod remote_input;
-pub use remote_input::{clear_remote_player, set_remote_player_input};
+pub use remote_input::{clear_remote_player, set_remote_player_input, set_remote_seats};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -40,19 +40,22 @@ pub fn page_exited() -> bool {
     PAGE_EXITED.load(Ordering::Relaxed)
 }
 
-/// Name of the `CustomEvent` dispatched on `window` after each frame drawn with room beside
+/// Name of the `CustomEvent` dispatched on `window` after a public frame drawn with room beside
 /// the picture. Its `detail` is the picture's `[x, y, width, height]` in canvas pixels.
 const PICTURE_EVENT: &str = "insiculous-picture";
 
 /// Tell the page a frame was drawn and where in the canvas the game's picture is, so a party
 /// room can film the game without this device's own on-screen controls. A WebGPU canvas can
 /// be copied only within the task that drew it, which is why every frame says so.
-pub(crate) fn announce_picture(picture: common::Rect) {
+pub(crate) fn announce_picture(pixels: [u32; 4]) {
+    #[cfg(feature = "player-menu")]
+    if !crate::players_menu::access::picture_allowed() {
+        return;
+    }
     let Some(window) = web_sys::window() else {
         return;
     };
-    let place = [picture.x, picture.y, picture.width, picture.height];
-    let detail: js_sys::Array = place.iter().map(|side| JsValue::from_f64(f64::from(side.round()))).collect();
+    let detail: js_sys::Array = pixels.into_iter().map(JsValue::from).collect();
     let init = web_sys::CustomEventInit::new();
     init.set_detail(&detail);
     if let Ok(event) = web_sys::CustomEvent::new_with_event_init_dict(PICTURE_EVENT, &init) {
@@ -380,6 +383,12 @@ thread_local! {
 /// pong's `web_entry.rs::ASSET_BASE`). A divergence means every runtime
 /// read misses the map and each loader reports "not in vfs".
 pub async fn preload_assets(base_url: &str) -> Result<(), WebBootError> {
+    preload_assets_with_optional(base_url, |_| false).await
+}
+
+/// Load all required assets, letting the game disable optional outfit variants on failure.
+/// The default appearance must remain required.
+pub async fn preload_assets_with_optional(base_url: &str, optional: impl Fn(&str) -> bool) -> Result<(), WebBootError> {
     set_boot_status("Loading assets…");
     let entries = fetch_path_list(&format!("{base_url}/manifest.json")).await?;
     let deferred = fetch_path_list(&format!("{base_url}/manifest.deferred.json")).await?;
@@ -390,7 +399,14 @@ pub async fn preload_assets(base_url: &str) -> Result<(), WebBootError> {
     for (index, entry) in entries.iter().enumerate() {
         set_boot_status(&format!("Loading assets… {}/{}", index + 1, total));
         let url = format!("{base_url}/{entry}");
-        let bytes = fetch_bytes(&url).await?;
+        let bytes = match fetch_bytes(&url).await {
+            Ok(bytes) => bytes,
+            Err(error) if optional(entry) => {
+                log::warn!("Optional art unavailable: {error}");
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         common::vfs::insert(url, bytes);
     }
     crate::deferred_assets::set_arriving(!deferred.is_empty());

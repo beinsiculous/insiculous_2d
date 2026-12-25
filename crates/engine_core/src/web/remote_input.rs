@@ -37,6 +37,10 @@ fn push_remote_event(event: InputEvent) {
         }
         queue.push_back(event);
     });
+    wake_host();
+}
+
+fn wake_host() {
     if super::idle_active() {
         let _ = super::send_wake_up();
     }
@@ -80,9 +84,7 @@ pub fn set_remote_seats(seat_mask: u32) {
         }
         queue.push_back(seat_mask);
     });
-    if super::idle_active() {
-        let _ = super::send_wake_up();
-    }
+    wake_host();
 }
 
 /// Drain every queued browser remote-input event into `input` before frame processing.
