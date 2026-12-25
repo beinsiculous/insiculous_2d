@@ -236,6 +236,7 @@ impl PhysicsWorld {
                 entities.push(*entity);
             }
         }
+        entities.sort_unstable();
         entities
     }
 

@@ -266,6 +266,16 @@ impl<G: Game> EditorGame<G> {
         true
     }
 
+    /// Complete a Stop that restored the world: discard mid-session particles,
+    /// release any inner modal lock, reset the next fresh session's time scale,
+    /// and notify the inner game so it drops stale match state and physics.
+    pub(super) fn notify_play_stopped(&mut self, ctx: &mut engine_core::contexts::GameContext) {
+        ctx.particles.clear();
+        self.inner_modal_active = false;
+        self.frozen_time_scale = Some(1.0);
+        self.call_inner(ctx, |inner, context| inner.on_play_stopped(context));
+    }
+
     fn toggle_camera_follow_with_feedback(&mut self) {
         if self.editor.in_play_session() {
             self.editor.toggle_camera_follow();

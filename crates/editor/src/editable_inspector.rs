@@ -1,12 +1,6 @@
 //! Editable component inspector with field modification support.
-//!
-//! This module provides editable UI widgets for modifying component
-//! properties directly in the editor. Supports all common component
-//! field types used in Transform2D, Sprite, RigidBody, and Collider.
-//! Field identity and styling types live in [`crate::field_style`]; horizontal
-//! placement is computed by the pure [`crate::row_layout`] module so controls
-//! track the panel's actual width; Vec2/color composite rows live in
-//! [`crate::composite_rows`].
+//! Field identity and styling live in [`crate::field_style`]; horizontal layout in
+//! [`crate::row_layout`]; Vec2/color composite rows in [`crate::composite_rows`].
 
 use std::ops::RangeInclusive;
 
@@ -17,7 +11,7 @@ pub use crate::composite_rows::{edit_color, edit_vec2};
 pub use crate::field_style::{EditResult, EditableFieldStyle, FieldEdit, FieldId, WidgetSlot};
 use crate::inspector::InspectorStyle;
 pub use crate::inspector_toggles::{ColorRowFrame, InspectorToggles};
-use crate::row_layout::{color_block_height, field_row, scrub_step, RowLayout};
+use crate::row_layout::{color_block_height_for, field_row, scrub_step, vec2_block_height, RowLayout};
 
 /// One inspector render pass: the UI context, the two styles and the
 /// content column every component block shares. The host builds it once
@@ -436,13 +430,14 @@ impl<'a> EditableInspector<'a> {
 
     /// Add an editable Vec2 field.
     pub fn vec2(&mut self, label: &str, value: Vec2, range: RangeInclusive<f32>) -> EditResult<Vec2> {
+        let row_height = vec2_block_height(&self.row(), self.style);
         if self.is_quiet() {
-            self.quiet_row(label, &crate::read_only_rows::vec2_text(value), self.style.row_height);
+            self.quiet_row(label, &crate::read_only_rows::vec2_text(value), row_height);
             return EditResult::Unchanged;
         }
         let (id, layout) = self.next_field();
         let edit = edit_vec2(self.ui, id, label, value, range, layout, self.style);
-        self.advance(self.style.row_height);
+        self.advance(row_height);
         self.route(edit)
     }
 
@@ -572,8 +567,9 @@ impl<'a> EditableInspector<'a> {
 
     /// Add an editable color (Vec4) field.
     pub fn color(&mut self, label: &str, value: Vec4) -> EditResult<Vec4> {
+        let block_height = color_block_height_for(&self.row(), self.style);
         if self.is_quiet() {
-            self.quiet_row(label, &crate::read_only_rows::color_text(value), color_block_height(self.style));
+            self.quiet_row(label, &crate::read_only_rows::color_text(value), block_height);
             return EditResult::Unchanged;
         }
         let (id, layout) = self.next_field();
@@ -589,7 +585,7 @@ impl<'a> EditableInspector<'a> {
         if is_target {
             self.toggles.color_row_seen = Some(frame);
         }
-        self.advance(color_block_height(self.style));
+        self.advance(block_height);
         match self.color_editor_pending.filter(|_| is_target) {
             Some(edited) => EditResult::Changed(edited),
             None => row.result,

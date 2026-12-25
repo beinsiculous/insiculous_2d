@@ -53,6 +53,9 @@ pub struct GameMusic {
     pulsed_this_update: bool,
     seconds_since_telemetry: f32,
     seconds_since_refusals: f32,
+    /// Last observed `AudioManager::reconnect_generation` so a recovered native
+    /// output restarts the game's soundtrack automatically when the slot is empty.
+    seen_reconnect_generation: u64,
 }
 
 impl GameMusic {
@@ -75,6 +78,7 @@ impl GameMusic {
             pulsed_this_update: false,
             seconds_since_telemetry: 0.0,
             seconds_since_refusals: 0.0,
+            seen_reconnect_generation: 0,
         }
     }
 
@@ -87,6 +91,7 @@ impl GameMusic {
     /// and drop whatever the boot left in the source's maxima.
     pub fn start(&mut self, ctx: &mut GameContext) {
         self.telemetry_at_info = telemetry_asked(self.telemetry_env);
+        self.seen_reconnect_generation = ctx.audio.reconnect_generation();
         self.request(ctx);
         ctx.audio.take_song_maxima();
     }
@@ -182,6 +187,13 @@ impl GameMusic {
         if self.awaiting_files && !crate::deferred_assets::arriving() {
             self.awaiting_files = false;
             if ctx.audio.song_label().is_none() {
+                self.request(ctx);
+            }
+        }
+        let reconnect_generation = ctx.audio.reconnect_generation();
+        if reconnect_generation != self.seen_reconnect_generation {
+            self.seen_reconnect_generation = reconnect_generation;
+            if !self.awaiting_files && !self.song_failed && ctx.audio.song_label().is_none() {
                 self.request(ctx);
             }
         }

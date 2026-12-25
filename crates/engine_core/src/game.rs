@@ -50,6 +50,8 @@ mod save_documents;
 mod settings_sync;
 mod startup_frame;
 #[cfg(not(target_arch = "wasm32"))]
+mod audio_reconnect;
+#[cfg(not(target_arch = "wasm32"))]
 mod suspension;
 mod touch;
 #[cfg(target_arch = "wasm32")]
@@ -181,6 +183,9 @@ pub(crate) struct GameRunner<G: Game> {
     /// Audio playback management. Falls back to a disabled (no-op) manager
     /// when no audio device is available, so the game always runs.
     audio_manager: AudioManager,
+    /// Spaced reconnect probes after a native output stream is lost.
+    #[cfg(not(target_arch = "wasm32"))]
+    audio_reconnect: audio_reconnect::AudioReconnect,
     /// The song sources the game triggers under, reconciled against the world in the
     /// frame tail.
     sound_sources: crate::sound_sources::SoundSources,
@@ -340,6 +345,8 @@ impl<G: Game> GameRunner<G> {
             render_manager: RenderManager::new(),
             asset_manager: None,
             audio_manager,
+            #[cfg(not(target_arch = "wasm32"))]
+            audio_reconnect: audio_reconnect::AudioReconnect::default(),
             sound_sources: crate::sound_sources::SoundSources::new(),
             sound_emitters: crate::sound_emitters::SoundEmitters::new(),
             #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
@@ -514,6 +521,10 @@ impl<G: Game> GameRunner<G> {
         self.touch.update(&mut self.input, &self.player_input, window_size);
 
         self.audio_manager.update_at(now);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.suspended {
+            self.audio_reconnect.poll(&mut self.audio_manager, wall_delta_seconds);
+        }
 
         if let Some(ui_commands) = self.step_startup(delta_time, window_size) {
             return ui_commands;

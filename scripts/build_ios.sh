@@ -8,11 +8,25 @@
 set -euo pipefail
 
 ENGINE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-[ $# -eq 1 ] || { sed -n '2,7s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2; }
+PAID=""
+GAME_ARG=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --paid) PAID="--paid"; shift ;;
+        -*) sed -n '2,7s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
+        *) [ -z "$GAME_ARG" ] || { sed -n '2,7s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2; }; GAME_ARG="$1"; shift ;;
+    esac
+done
+[ -n "$GAME_ARG" ] || { sed -n '2,7s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2; }
+if [ -n "$PAID" ]; then
+    # shellcheck source=lib/check_paid_assets.sh
+    . "$ENGINE/scripts/lib/check_paid_assets.sh"
+    run_paid_asset_purge_gate "$(cd "$GAME_ARG" && pwd)/assets"
+fi
 [ "$(uname)" = Darwin ] || { echo "build_ios: Apple's tools run only on a Mac" >&2; exit 1; }
 command -v xcodegen >/dev/null || { echo "build_ios: install XcodeGen: brew install xcodegen" >&2; exit 1; }
 
-GAME_DIR="$(cd "$1" && pwd)"
+GAME_DIR="$(cd "$GAME_ARG" && pwd)"
 OUTPUT_DIR="$GAME_DIR/target/ios"
 APP_LIBRARY="$(sed -n '/^\[package\]/,/^\[/s/^name *= *"\(.*\)"/\1/p' "$GAME_DIR/Cargo.toml" | head -1)"
 set -a

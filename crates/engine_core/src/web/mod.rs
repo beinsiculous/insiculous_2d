@@ -368,9 +368,23 @@ pub fn query_param(name: &str) -> Option<String> {
 }
 
 thread_local! {
-    /// The bundle's files a game can start without, by URL, from the boot until they are fetched.
-    static DEFERRED_URLS: std::cell::RefCell<Vec<String>> =
+    /// The bundle's files a game can start without, as `(fetch_url, vfs_key)` pairs,
+    /// from the boot until they are fetched.
+    static DEFERRED_URLS: std::cell::RefCell<Vec<(String, String)>> =
         const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Optional fetch-URL override set by `<meta name="insiculous-asset-base" content="...">`
+/// so a single compiled bundle (whose VFS keys stay at `base_url`) can be hosted under a
+/// subpath such as an itch.io HTML5 embed.
+fn resolve_fetch_base(base_url: &str) -> String {
+    let override_base = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.query_selector("meta[name='insiculous-asset-base']").ok().flatten())
+        .and_then(|element| element.get_attribute("content"))
+        .map(|content| content.trim().trim_end_matches('/').to_string())
+        .filter(|content| !content.is_empty());
+    override_base.unwrap_or_else(|| base_url.trim_end_matches('/').to_string())
 }
 
 /// Fetch every file `{base_url}/manifest.json` lists into the VFS under `{base_url}/{entry}`,
@@ -390,16 +404,18 @@ pub async fn preload_assets(base_url: &str) -> Result<(), WebBootError> {
 /// The default appearance must remain required.
 pub async fn preload_assets_with_optional(base_url: &str, optional: impl Fn(&str) -> bool) -> Result<(), WebBootError> {
     set_boot_status("Loading assets…");
-    let entries = fetch_path_list(&format!("{base_url}/manifest.json")).await?;
-    let deferred = fetch_path_list(&format!("{base_url}/manifest.deferred.json")).await?;
+    let fetch_base = resolve_fetch_base(base_url);
+    let entries = fetch_path_list(&format!("{fetch_base}/manifest.json")).await?;
+    let deferred = fetch_path_list(&format!("{fetch_base}/manifest.deferred.json")).await?;
     let (deferred, entries): (Vec<String>, Vec<String>) =
         entries.into_iter().partition(|entry| deferred.contains(entry));
 
     let total = entries.len();
     for (index, entry) in entries.iter().enumerate() {
         set_boot_status(&format!("Loading assets… {}/{}", index + 1, total));
-        let url = format!("{base_url}/{entry}");
-        let bytes = match fetch_bytes(&url).await {
+        let fetch_url = format!("{fetch_base}/{entry}");
+        let vfs_key = format!("{base_url}/{entry}");
+        let bytes = match fetch_bytes(&fetch_url).await {
             Ok(bytes) => bytes,
             Err(error) if optional(entry) => {
                 log::warn!("Optional art unavailable: {error}");
@@ -407,10 +423,13 @@ pub async fn preload_assets_with_optional(base_url: &str, optional: impl Fn(&str
             }
             Err(error) => return Err(error),
         };
-        common::vfs::insert(url, bytes);
+        common::vfs::insert(vfs_key, bytes);
     }
     crate::deferred_assets::set_arriving(!deferred.is_empty());
-    let urls = deferred.into_iter().map(|entry| format!("{base_url}/{entry}")).collect();
+    let urls = deferred
+        .into_iter()
+        .map(|entry| (format!("{fetch_base}/{entry}"), format!("{base_url}/{entry}")))
+        .collect();
     DEFERRED_URLS.with(|slot| *slot.borrow_mut() = urls);
     set_boot_status("Starting…");
     Ok(())
@@ -426,9 +445,9 @@ pub(crate) fn fetch_deferred_assets() {
     set_boot_status(LOADING_MUSIC_STATUS);
     wasm_bindgen_futures::spawn_local(async move {
         let mut missing = false;
-        for url in urls {
-            match fetch_bytes(&url).await {
-                Ok(bytes) => common::vfs::insert(url, bytes),
+        for (fetch_url, vfs_key) in urls {
+            match fetch_bytes(&fetch_url).await {
+                Ok(bytes) => common::vfs::insert(vfs_key, bytes),
                 Err(error) => {
                     log::error!("{error}");
                     missing = true;

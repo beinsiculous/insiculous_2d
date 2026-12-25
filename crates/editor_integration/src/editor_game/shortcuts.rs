@@ -170,7 +170,7 @@ impl<G: Game> EditorGame<G> {
             KeyRoute::PlayControl(play_action) => {
                 let stopped = play_action == PlayControlAction::Stop;
                 if self.handle_play_action(play_action, ctx.world) && stopped {
-                    self.call_inner(ctx, |inner, context| inner.on_play_stopped(context));
+                    self.notify_play_stopped(ctx);
                 }
             }
             KeyRoute::ForwardToGame => {

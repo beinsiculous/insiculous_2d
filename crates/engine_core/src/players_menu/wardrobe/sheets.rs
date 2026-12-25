@@ -43,6 +43,14 @@ impl SheetLook {
     }
 }
 
+impl<Art> Wardrobe<Art> {
+    /// Close the player editor and discard any unapplied draft (used when the
+    /// editor stops a play session).
+    pub fn close(&mut self, ctx: &mut crate::contexts::GameContext) {
+        self.menu.close(ctx);
+    }
+}
+
 impl Wardrobe<SpriteSheet> {
     /// Resolve a data-only sheet list using the game's already loaded fallback.
     /// The reference must be the first bare sheet. Changes swap textures only,

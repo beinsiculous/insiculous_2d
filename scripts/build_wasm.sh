@@ -52,6 +52,8 @@
 #              either a pre-deploy re-sync (--force, deliberately) or a
 #              mistake the refusal catches before a live bundle is replaced.
 #   --force    allow --sync to overwrite a non-empty target
+#   --paid     run the paid-release AI-asset purge gate against the staged
+#              assets before syncing (free web builds skip it by design)
 #
 # Output (mirrors production URLs so the hardcoded asset base works both
 # locally and deployed):
@@ -85,6 +87,7 @@ BUILD_KIND="games"
 SERVE=""
 SYNC_DIR=""
 SYNC_FORCE=""
+PAID_RELEASE=""
 VERSION="v1"
 PROJECT_DEFINITIONS=()
 MIGRATION_DEFINITIONS=()
@@ -97,6 +100,7 @@ while [[ $# -gt 0 ]]; do
         --serve)   SERVE="--serve"; shift ;;
         --sync)    SYNC_DIR="${2:?--sync needs a site public dir}"; shift 2 ;;
         --force)   SYNC_FORCE="--force"; shift ;;
+        --paid)    PAID_RELEASE="--paid"; shift ;;
         --version) VERSION="${2:?--version needs a version dir like v2}"; shift 2 ;;
         *) echo "unknown arg: $1" >&2; exit 2 ;;
     esac
@@ -404,6 +408,12 @@ if [[ -f "$SPRITE_SYNC_SCRIPT" || -n "$SYNC_DIR" ]]; then
     for staged_list in "${STAGED_SPRITE_LISTS[@]}"; do
         check_sprite_sync "$OUT_DIR/$staged_list"
     done
+fi
+
+if [[ -n "$PAID_RELEASE" ]]; then
+    # shellcheck source=lib/check_paid_assets.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/lib/check_paid_assets.sh"
+    run_paid_asset_purge_gate "$OUT_DIR/assets"
 fi
 
 # manifest.json is generated LAST so it lists projects.json and every copied

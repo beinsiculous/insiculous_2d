@@ -155,6 +155,7 @@ fn editor_config(config: GameConfig) -> GameConfig {
     config.input_settings_path = None;
     config.former_input_settings_path = None;
     config.allow_window_settings = false;
+    config.min_size = None;
     config
 }
 
@@ -171,7 +172,8 @@ mod tests {
             .with_game_settings_path("game.json")
             .with_input_settings_path("input.json")
             .with_former_input_settings_path("former_input.json")
-            .with_touch_controls(engine_core::TouchControls::new(engine_core::TouchLayout::DpadAction));
+            .with_touch_controls(engine_core::TouchControls::new(engine_core::TouchLayout::DpadAction))
+            .with_min_playfield_size();
         let config = editor_config(game_config);
         assert!(
             config.startup_splashes.is_empty(),
@@ -185,5 +187,6 @@ mod tests {
         assert_eq!(config.input_settings_path, None);
         assert_eq!(config.former_input_settings_path, None);
         assert!(!config.allow_window_settings);
+        assert_eq!(config.min_size, None);
     }
 }

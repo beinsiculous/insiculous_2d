@@ -12,9 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use rodio::cpal;
 use rodio::mixer::Mixer;
-use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source};
+use rodio::{MixerDeviceSink, Player, Source};
 
 use common::clamp_volume;
 
@@ -24,12 +23,17 @@ use crate::pan_source::{PanLevel, PanSource};
 use crate::recorded_sound::RecordedSound;
 use crate::sound::{Bus, PlaybackId, SoundFormat, SoundHandle, SoundSettings};
 
+mod device;
 mod music;
 pub use music::MusicRequest;
 mod playback;
 mod reload;
 pub(crate) mod song;
 mod suspension;
+
+use device::open_device;
+#[cfg(test)]
+use device::stream_error_callback;
 
 #[cfg(test)]
 mod output_loss_tests;
@@ -52,65 +56,6 @@ pub(crate) fn effective_volume(base: f32, bus: f32, master: f32) -> f32 {
 /// Floor a playback speed at 0.1 (rodio misbehaves at zero/negative speeds).
 fn clamp_speed(speed: f32) -> f32 {
     speed.max(0.1)
-}
-
-/// The callback a stream reports its errors to, on a thread of the audio backend: an error
-/// that ends the stream sets `lost`, which the next `update` acts on. A backend also reports
-/// errors its stream plays on after, a busy device among them, so only the two kinds that
-/// mean the stream is gone count.
-fn stream_error_callback(lost: Arc<AtomicBool>) -> impl FnMut(cpal::Error) + Clone + Send + 'static {
-    move |error| match error.kind() {
-        cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated => {
-            if !lost.swap(true, Ordering::AcqRel) {
-                log::warn!("Audio stream lost: {error}");
-            }
-        }
-        _ => log::debug!("Audio stream: {error}"),
-    }
-}
-
-/// Open the default output device, or failing that any other that opens. This is rodio's
-/// `open_default_sink`, which takes no error callback, with one.
-#[cfg(not(target_arch = "wasm32"))]
-fn open_device(lost: Arc<AtomicBool>) -> AudioResult<MixerDeviceSink> {
-    use cpal::traits::{DeviceTrait, HostTrait};
-
-    let on_error = stream_error_callback(lost);
-    DeviceSinkBuilder::from_default_device()
-        .and_then(|builder| builder.with_error_callback(on_error.clone()).open_stream())
-        .or_else(|default_error| {
-            let Ok(devices) = cpal::default_host().output_devices() else {
-                return Err(default_error);
-            };
-            devices
-                .filter(|device| {
-                    device
-                        .description()
-                        .is_ok_and(|description| description.driver().is_some_and(|driver| driver != "null"))
-                })
-                .find_map(|device| {
-                    DeviceSinkBuilder::from_device(device)
-                        .and_then(|builder| builder.with_error_callback(on_error.clone()).open_sink_or_fallback())
-                        .ok()
-                })
-                .ok_or(default_error)
-        })
-        .map_err(|error| AudioError::DeviceInitError(error.to_string()))
-}
-
-/// Open the browser's output. The host is asked for by name because cpal's default host
-/// panics in a browser without Web Audio, which would stop the game over its sound.
-#[cfg(target_arch = "wasm32")]
-fn open_device(lost: Arc<AtomicBool>) -> AudioResult<MixerDeviceSink> {
-    use cpal::{host_from_id, traits::HostTrait, HostId};
-
-    let host = host_from_id(HostId::WebAudio).map_err(|error| AudioError::DeviceInitError(error.to_string()))?;
-    let device = host
-        .default_output_device()
-        .ok_or_else(|| AudioError::DeviceInitError("the browser has no audio output".to_string()))?;
-    DeviceSinkBuilder::from_device(device)
-        .and_then(|builder| builder.with_error_callback(stream_error_callback(lost)).open_stream())
-        .map_err(|error| AudioError::DeviceInitError(error.to_string()))
 }
 
 /// The channel count and rate `source` reports now.
@@ -237,6 +182,10 @@ pub struct AudioManager {
     awaits_gesture: bool,
     /// Set while the application is off the screen and everything is held.
     suspension: Option<suspension::Suspension>,
+    /// True once an active output stream was lost and before a replacement connects.
+    output_lost: bool,
+    /// Incremented whenever a new output connects after a stream loss.
+    reconnect_generation: u64,
 }
 
 impl AudioManager {
@@ -329,8 +278,15 @@ impl AudioManager {
 
     /// Play through `output` from now on, starting what waited for one.
     fn connect_output(&mut self, output: AudioOutput) {
+        let recovered = self.output_lost;
         self.output = Some(output);
-        log::debug!("Audio output enabled");
+        self.output_lost = false;
+        if recovered {
+            self.reconnect_generation = self.reconnect_generation.wrapping_add(1);
+            log::info!("Audio output reconnected");
+        } else {
+            log::debug!("Audio output enabled");
+        }
         self.awaits_gesture = false;
 
         self.connect_song_output();
@@ -350,6 +306,7 @@ impl AudioManager {
         self.stop_music();
         self.mark_song_output_dead();
         self.output = None;
+        self.output_lost = true;
     }
 
     fn with_output(output: Option<AudioOutput>) -> Self {
@@ -372,6 +329,8 @@ impl AudioManager {
             songs: SongDeck::new(1.0, 1.0),
             awaits_gesture: false,
             suspension: None,
+            output_lost: false,
+            reconnect_generation: 0,
         }
     }
 

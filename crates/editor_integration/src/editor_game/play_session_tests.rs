@@ -388,3 +388,90 @@ fn test_a_spawn_sound_is_silent_in_editing_plays_on_play_and_is_cleared_by_stop(
     assert_eq!(harness.sound_emitters().plays(hum), 0, "the replacement forgets the count, and nothing started after it");
     Ok(())
 }
+
+#[test]
+fn stop_notifies_an_actor_spawning_game_clears_particles_and_resets_time_scale_across_two_cycles() {
+    use engine_core::particles::ParticleConfig;
+    use engine_core::prelude::{Game, GameConfig, GameContext};
+    use engine_core::test_support::GameHarness;
+
+    #[derive(Default)]
+    struct MatchSpawningGame {
+        in_match: bool,
+        actors: Vec<ecs::EntityId>,
+        stop_count: usize,
+        observed_time_scales: Vec<f32>,
+    }
+
+    impl Game for MatchSpawningGame {
+        fn update(&mut self, ctx: &mut GameContext) {
+            self.observed_time_scales.push(ctx.time_scale);
+            if !self.in_match {
+                self.in_match = true;
+                for index in 0..2 {
+                    let actor = ctx
+                        .world
+                        .spawn()
+                        .with(common::Transform2D::new(Vec2::new(index as f32 * 40.0, 0.0)))
+                        .id();
+                    self.actors.push(actor);
+                }
+                ctx.particles.spawn_burst(Vec2::ZERO, &ParticleConfig::default());
+                // Simulate an inner pause menu freezing time right before the editor Stops.
+                ctx.time_scale = 0.0;
+            } else {
+                for &actor in &self.actors {
+                    assert!(
+                        ctx.world.validate_entity(&actor).is_ok(),
+                        "every tracked match actor must exist while in a match"
+                    );
+                }
+            }
+        }
+
+        fn on_play_stopped(&mut self, _ctx: &mut GameContext) {
+            self.in_match = false;
+            self.actors.clear();
+            self.stop_count += 1;
+        }
+    }
+
+    const FRAME: f32 = 1.0 / 60.0;
+    let mut editor = super::EditorGame::new(MatchSpawningGame::default());
+    editor.prefs_slot = editor_game().prefs_slot;
+    let mut run = GameHarness::new(editor, GameConfig::default());
+    run.step(FRAME, &[]);
+    let authored = spawn_at(run.world_mut(), Vec2::new(12.0, -8.0));
+
+    for cycle in 1..=2 {
+        run.context(|editor, ctx| press_play(editor, ctx.world));
+        run.steps(2, FRAME);
+        assert!(run.game().inner.in_match, "cycle {cycle} entered its match");
+        assert_eq!(run.game().inner.actors.len(), 2, "cycle {cycle} spawned two match actors");
+        assert!(
+            run.context(|_, ctx| ctx.particles.alive_count()) > 0,
+            "cycle {cycle} emitted particles during play"
+        );
+
+        // Stop via the shortcut path so notify_play_stopped runs through EditorGame.
+        run.context(|editor, ctx| {
+            assert!(editor.handle_play_action(PlayControlAction::Stop, ctx.world));
+            editor.notify_play_stopped(ctx);
+        });
+        assert!(!run.game().inner.in_match, "cycle {cycle} returned to title on Stop");
+        assert!(run.game().inner.actors.is_empty(), "cycle {cycle} dropped stale actor handles");
+        assert_eq!(run.game().inner.stop_count, cycle);
+        assert_eq!(
+            run.context(|_, ctx| ctx.particles.alive_count()),
+            0,
+            "Stop cleared mid-session particles"
+        );
+        assert_eq!(position(run.world(), authored), Vec2::new(12.0, -8.0), "authored entity survived Stop");
+        run.step(FRAME, &[]);
+    }
+
+    // Both Play sessions started at normal time_scale = 1.0 (never poisoned by the
+    // previous session's in-game pause of 0.0).
+    assert_eq!(run.game().inner.observed_time_scales[0], 1.0);
+    assert_eq!(run.game().inner.observed_time_scales[2], 1.0);
+}

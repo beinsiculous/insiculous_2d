@@ -2,9 +2,9 @@
 
 use crate::{DockArea, DockPanel, DockPosition, PanelId};
 
-/// The narrowest the inspector is dragged: a pair of `-100.00` values and the colour grid
-/// beside its swatch still show whole.
-pub(crate) const INSPECTOR_MIN_WIDTH: f32 = 280.0;
+/// The narrowest the inspector is dragged: paired fields and colour channels stack
+/// below 280 points so every numeric value still shows whole down to here.
+pub(crate) const INSPECTOR_MIN_WIDTH: f32 = 200.0;
 
 /// The editor's default panel layout: Hierarchy left, Inspector right,
 /// Scene center, Asset browser bottom.

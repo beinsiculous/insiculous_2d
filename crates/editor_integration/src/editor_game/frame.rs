@@ -73,7 +73,7 @@ impl<G: Game> EditorGame<G> {
         }
         if let Some(action) = play_action {
             if self.handle_play_action(action, ctx.world) {
-                self.call_inner(ctx, |inner, context| inner.on_play_stopped(context));
+                self.notify_play_stopped(ctx);
             }
         }
     }
@@ -351,7 +351,7 @@ impl<G: Game> EditorGame<G> {
         }
         self.render_scene_confirm_dialog(ctx);
         if self.render_stop_confirm_dialog(ctx) {
-            self.call_inner(ctx, |inner, context| inner.on_play_stopped(context));
+            self.notify_play_stopped(ctx);
         }
 
         self.editor.drag_drop.begin_frame(

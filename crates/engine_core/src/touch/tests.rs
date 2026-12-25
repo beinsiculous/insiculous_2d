@@ -419,3 +419,20 @@ fn a_second_finger_on_the_picture_never_becomes_the_pointer() {
     harness.step(FRAME, &[]);
     assert!(harness.game().chosen.is_empty());
 }
+
+#[test]
+fn hud_font_size_holds_a_css_point_floor_on_a_phone_and_leaves_desktop_unchanged() {
+    let mut phone = harness_with(TouchLayout::DpadAction, PhoneScreen::Portrait);
+    phone.context(|_, ctx| {
+        let scale = ctx.touch.menu_scale();
+        let sized = ctx.touch.hud_font_size(14.0, 12.0);
+        assert!(sized / scale >= 12.0, "portrait phone HUD font is {} CSS px", sized / scale);
+    });
+
+    let mut desk = GameHarness::new(TouchGame::default(), GameConfig::new("Desk"));
+    desk.step(FRAME, &[]);
+    desk.context(|_, ctx| {
+        assert_eq!(ctx.touch.hud_font_size(14.0, 12.0), 14.0);
+        assert_eq!(ctx.touch.hud_font_size(11.0, 12.0), 11.0);
+    });
+}

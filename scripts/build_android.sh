@@ -25,10 +25,12 @@ fail() { echo "build_android: $*" >&2; exit 1; }
 newest() { find "$1" -mindepth 1 -maxdepth 1 -name "$2" 2>/dev/null | sort -V | tail -1; }
 
 game=""
+paid=""
 abis=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --abi) [ $# -ge 2 ] || usage; abis+=("$2"); shift 2 ;;
+        --paid) paid="--paid"; shift ;;
         -*) usage ;;
         *) [ -z "$game" ] || usage; game="$1"; shift ;;
     esac
@@ -84,6 +86,11 @@ done
 # The assets, and the list the engine unpacks them by (engine_core's native/asset_bundle.rs). Its
 # first line names the contents, so another build's copy on the phone is never taken for this one.
 cp -R "$game/assets/." "$stage/assets/"
+if [ -n "$paid" ]; then
+    # shellcheck source=lib/check_paid_assets.sh
+    . "$ENGINE/scripts/lib/check_paid_assets.sh"
+    run_paid_asset_purge_gate "$stage/assets"
+fi
 (
     cd "$stage/assets"
     find . -type f -printf '%s %P\n' | LC_ALL=C sort -k2 > "$stage/files"

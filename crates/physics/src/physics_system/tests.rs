@@ -499,3 +499,34 @@ fn test_an_empty_compound_attaches_no_collider_and_is_refused_once() {
     assert_eq!(recorded_error_count() - before, 2, "and refuses nothing again");
     assert!(!system.physics_world().has_collider(bare), "still no collider, and none invented");
 }
+
+#[test]
+fn test_overlapping_dynamic_bodies_resolve_deterministically_across_fresh_worlds() {
+    let run_once = || {
+        let mut world = World::new();
+        let mut system = no_gravity_system();
+        let mut entities = Vec::new();
+        for index in 0..8 {
+            let offset = Vec2::new((index / 2) as f32 * 40.0, 0.0);
+            let entity = spawn_body(
+                &mut world,
+                offset,
+                floating_body(),
+                Collider::circle_collider(15.0),
+            );
+            entities.push(entity);
+        }
+        for _ in 0..4 {
+            system.update(&mut world, DT);
+        }
+        entities
+            .into_iter()
+            .map(|entity| position_of(&world, entity))
+            .collect::<Vec<_>>()
+    };
+
+    let baseline = run_once();
+    for attempt in 1..6 {
+        assert_eq!(run_once(), baseline, "physics run {attempt} diverged");
+    }
+}

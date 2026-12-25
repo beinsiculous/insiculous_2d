@@ -93,6 +93,17 @@ impl<'a> TouchView<'a> {
         self.menu_scale
     }
 
+    /// Font size in design units that stays at least `min_css_points` CSS points tall
+    /// when the picture is shown smaller than designed, and stays `base` otherwise.
+    #[must_use]
+    pub fn hud_font_size(&self, base: f32, min_css_points: f32) -> f32 {
+        if self.menu_scale > 1.0 {
+            base.max((min_css_points * self.menu_scale).ceil())
+        } else {
+            base
+        }
+    }
+
     /// The name on the on-screen button for `action`, when the controls are up and have one.
     #[must_use]
     pub fn label(&self, action: GameAction) -> Option<&'a str> {

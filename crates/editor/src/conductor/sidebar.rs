@@ -122,7 +122,9 @@ pub fn render_sidebar(
             (_, None) => {}
             (SidebarSection::Parts, Some(song)) => blocks::parts(&mut walk, song, state.active_track),
             (SidebarSection::Instruments, Some(song)) => blocks::instruments(&mut walk, song),
-            (SidebarSection::Bindings, Some(song)) => blocks::bindings(&mut walk, song, context.preview_audible),
+            (SidebarSection::Bindings, Some(song)) => {
+                blocks::bindings(&mut walk, song, context.preview_audible, &mut state.binding_draft);
+            }
         }
     }
     let end = walk.finish(&mut actions);

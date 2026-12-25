@@ -16,6 +16,8 @@ pub mod state;
 pub mod transport;
 
 #[cfg(test)]
+mod binding_draft_tests;
+#[cfg(test)]
 mod compact_label_tests;
 #[cfg(test)]
 mod keys_tests;

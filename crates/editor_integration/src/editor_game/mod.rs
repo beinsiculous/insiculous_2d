@@ -63,7 +63,7 @@ pub use snapshot::{Completion, SceneSnapshot, SceneSnapshotRequest};
 pub use system_clipboard::TextClipboard;
 
 /// Wraps a user's `Game` with the full editor UI overlay.
-struct EditorGame<G: Game> {
+pub struct EditorGame<G: Game> {
     file_mutation_guard: Option<FileMutationGuard>,
     inner: G,
     editor: EditorContext,
@@ -85,10 +85,10 @@ struct EditorGame<G: Game> {
     /// off-screen scrubs when the active song changes.
     pub(super) scrub_song_generation: u64,
     /// The song preview and the session's music: intents drained once a frame.
-    pub(super) song_preview: song_preview::SongPreview,
+    song_preview: song_preview::SongPreview,
     /// What the game's `init` asked the audio for, asked again by a session with no song in
     /// the Conductor panel.
-    pub(super) init_music: init_music::InitMusic,
+    init_music: init_music::InitMusic,
     /// The song pending or playing in the music slot, as the song phase last read it.
     pub(super) slot_song: Option<std::path::PathBuf>,
     /// Live gizmo drag: start transforms/colliders for every selection root,
@@ -114,9 +114,9 @@ struct EditorGame<G: Game> {
     /// Last OS-window title published via `ctx.set_window_title`, so the
     /// title (a window-system round-trip) is only re-sent on change.
     last_window_title: Option<String>,
-    pub(super) api: api::ApiSession,
-    pub(super) scene_confirm: scene_confirm::SceneConfirm,
-    pub(super) stop_confirm: stop_confirm::StopConfirm,
+    api: api::ApiSession,
+    scene_confirm: scene_confirm::SceneConfirm,
+    stop_confirm: stop_confirm::StopConfirm,
     /// Scene to open through the editor load path right after `init`
     /// (the standalone binary passes it via `EditorRunOptions` so
     /// scene_path/physics/dirty-state are recorded like any other load).
@@ -166,7 +166,8 @@ struct EditorGame<G: Game> {
 }
 
 impl<G: Game> EditorGame<G> {
-    fn new(game: G) -> Self {
+    /// Wrap `game` with the editor chrome, play session controls, and snapshot lifecycle.
+    pub fn new(game: G) -> Self {
         Self {
             file_mutation_guard: None,
             inner: game,
@@ -220,6 +221,18 @@ impl<G: Game> EditorGame<G> {
             inner_modal_active: false,
             inner_owns_text_focus: false,
         }
+    }
+
+    /// Read-only access to the wrapped game (useful for integration tests).
+    pub fn inner(&self) -> &G {
+        &self.inner
+    }
+
+    /// Override where editor layout preferences are saved (useful for tests
+    /// so they never write `editor_prefs.json` into a repository root).
+    pub fn with_prefs_path(mut self, path: std::path::PathBuf) -> Self {
+        self.prefs_slot = path;
+        self
     }
 
     /// The window title to publish this frame, or `None` when unchanged.

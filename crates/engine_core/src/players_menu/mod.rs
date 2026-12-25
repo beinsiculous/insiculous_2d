@@ -178,6 +178,14 @@ impl PlayersMenu {
         outcome
     }
 
+    /// Close the player editor and discard any unapplied draft (used when the
+    /// editor stops a play session).
+    pub fn close(&mut self, ctx: &mut GameContext) {
+        if self.is_open() {
+            self.finish(ctx, Outcome::Cancelled);
+        }
+    }
+
     fn saved(&mut self, ctx: &mut GameContext) -> Outcome {
         if self.status == SaveStatus::Saving {
             self.show(Screen::Saving);

@@ -39,14 +39,26 @@ fn test_a_lost_stream_ends_all_playback_and_a_new_output_plays_the_loaded_sounds
     report_error(Error::new(ErrorKind::DeviceNotAvailable));
     manager.update();
     assert!(!manager.is_enabled());
+    assert!(manager.needs_reconnect(), "a lost stream asks the host to reconnect");
+    assert_eq!(manager.reconnect_generation(), 0);
     assert!(!manager.is_music_playing() && manager.music_request().is_none());
     assert!(!manager.is_playing(playback));
     assert!(manager.active_sources.is_empty());
 
     manager.connect_output(simulated_output().0);
-    assert!(manager.is_enabled() && !manager.is_music_playing(), "nothing resumes by itself");
+    assert!(manager.is_enabled() && !manager.needs_reconnect());
+    assert_eq!(manager.reconnect_generation(), 1, "reconnecting after loss bumps the generation");
+    assert!(!manager.is_music_playing(), "nothing resumes by itself");
     let playback = manager.play(sound).expect("the sound is still loaded");
     assert!(manager.is_playing(playback) && manager.active_sounds.len() == 1);
+}
+
+#[test]
+fn test_a_manager_started_disabled_does_not_request_reconnect() {
+    let manager = AudioManager::disabled();
+    assert!(!manager.is_enabled());
+    assert!(!manager.needs_reconnect());
+    assert_eq!(manager.reconnect_generation(), 0);
 }
 
 #[test]

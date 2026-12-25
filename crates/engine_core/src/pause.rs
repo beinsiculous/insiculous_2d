@@ -216,6 +216,21 @@ impl PauseMenu {
         self.active
     }
 
+    /// Close the pause overlay and any embedded Settings menu without emitting
+    /// a transition action (used when the editor stops a play session).
+    pub fn close(&mut self) {
+        self.active = false;
+        self.selection = 0;
+        #[cfg(feature = "player-menu")]
+        {
+            self.players_requested = false;
+        }
+        self.locale_changed = false;
+        if let Some(settings) = self.settings.as_mut() {
+            settings.close();
+        }
+    }
+
     /// Whether the embedded Settings Menu overlay is currently open.
     #[must_use]
     pub fn settings_open(&self) -> bool {
