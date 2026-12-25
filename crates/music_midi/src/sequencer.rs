@@ -212,6 +212,14 @@ impl Sequencer {
         }
     }
 
+    /// Cross the song's end now when a prior advance landed right on `end_sample`, so
+    /// commands and scheduled starts at the next block boundary see the wrapped state.
+    pub fn cross_seam_if_due(&mut self, sink: &mut impl SequencerSink) {
+        if self.position_sample >= self.end_sample && !self.ended {
+            self.cross_seam(sink);
+        }
+    }
+
     fn cross_seam(&mut self, sink: &mut impl SequencerSink) {
         if self.looping && self.end_sample > 0 {
             self.loop_wraps += 1;
