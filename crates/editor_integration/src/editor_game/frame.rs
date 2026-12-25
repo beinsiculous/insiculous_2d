@@ -251,6 +251,27 @@ impl<G: Game> EditorGame<G> {
 
         self.draw_status_bar(ctx.ui, window_size);
         self.sync_status_text_mirror();
+        self.sync_editor_accessibility(ctx.ui);
+    }
+
+    /// Forward status-bar events to `UIContext` (outside Play) and update the
+    /// bridge's focused-control mirror.
+    pub(super) fn sync_editor_accessibility(&mut self, ui: &mut ui::UIContext) {
+        let events = self.editor.status_bar.take_accessibility_events();
+        if !self.editor.is_playing() {
+            for event in events {
+                ui.push_status_announcement(ui::StatusAnnouncement {
+                    revision: event.revision,
+                    text: event.text,
+                    is_error: event.error,
+                });
+            }
+        }
+        if let Some(mirror) = &self.focused_control_mirror {
+            if let Ok(mut guard) = mirror.lock() {
+                *guard = ui.focused_control().cloned();
+            }
+        }
     }
 
     /// Prepare the frame: freeze engine-side time, re-assert the editor font,

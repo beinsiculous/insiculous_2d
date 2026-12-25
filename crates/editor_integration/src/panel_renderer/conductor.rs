@@ -63,6 +63,13 @@ fn render_body(editor: &mut EditorContext, ui: &mut UIContext, bounds: Rect, vie
                 theme.fonts.small,
                 8.0,
             );
+            if state.focus == ConductorFocus::Transport {
+                ui.set_focused_control(ui::FocusedControl::new(
+                    "Conductor",
+                    "No song open",
+                    ui::AccessibleRole::Region,
+                ));
+            }
         }
     }
     let context = sidebar::SidebarContext {

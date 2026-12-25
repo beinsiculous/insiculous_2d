@@ -33,3 +33,4 @@ pub use editor_game::{
 };
 pub use panel_renderer::build_script_catalog;
 pub use project_host::{PreviewControls, PreviewHost, ProjectHost};
+pub use ui::FocusedControl;

@@ -66,6 +66,11 @@ impl MenuSelection {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn holds_surface(&self) -> bool {
+        matches!(self.surface, Surface::Dialog | Surface::Returning)
+    }
+
     fn choice(&mut self, label: &str) -> Option<&str> {
         match self.surface {
             Surface::Dialog => return None,

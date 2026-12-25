@@ -8,7 +8,7 @@
 use std::ops::RangeInclusive;
 
 use glam::{Vec2, Vec4};
-use ui::{Color, Rect, UIContext};
+use ui::{AccessibleRole, Color, FocusedControl, Rect, UIContext};
 
 use crate::field_style::{EditResult, EditableFieldStyle, FieldEdit, FieldId};
 use crate::row_layout::{
@@ -76,12 +76,20 @@ pub fn edit_vec2(
         ui.label_in_bounds_styled(badge, badge_bounds, ui::TextAlign::Left, color, style.axis_font, 0.0);
         let bounds = Rect::new(slot.input_x, input_y, slot.input_width, input_height);
         let axis_value = if axis == 0 { value.x } else { value.y };
-        let edited = ui.float_input(
-            FieldId::new(id.component_index, id.field_index, axis),
-            axis_value,
-            opts,
-            bounds,
-        );
+        let axis_id = FieldId::new(id.component_index, id.field_index, axis);
+        let edited = ui.float_input(axis_id, axis_value, opts, bounds);
+        if ui.is_focused(axis_id) {
+            let shown = ui
+                .focused_edit_text(axis_id)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{:.2}", edited.value));
+            ui.set_focused_control(
+                FocusedControl::new("Inspector", format!("{label} {badge}"), AccessibleRole::Spinbutton)
+                    .with_value(shown)
+                    .with_invalid(edited.invalid)
+                    .with_state("editing"),
+            );
+        }
         if edited.out_of_range {
             let axis_label = format!("{label} {badge}");
             warnings.push(crate::editable_inspector::out_of_range_warning(
@@ -191,12 +199,20 @@ pub fn edit_color(
         let badge_bounds = Rect::new(slot.badge_x, row_y, 0.0, style.color_input_height);
         ui.label_in_bounds_styled(badge, badge_bounds, ui::TextAlign::Left, style.channel_labels[subfield], style.channel_font, 0.0);
         let bounds = Rect::new(slot.input_x, row_y, slot.input_width, style.color_input_height);
-        let edited = ui.float_input(
-            FieldId::new(id.component_index, id.field_index, subfield),
-            channel_value,
-            channel_opts,
-            bounds,
-        );
+        let channel_id = FieldId::new(id.component_index, id.field_index, subfield);
+        let edited = ui.float_input(channel_id, channel_value, channel_opts, bounds);
+        if ui.is_focused(channel_id) {
+            let shown = ui
+                .focused_edit_text(channel_id)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{:.2}", edited.value));
+            ui.set_focused_control(
+                FocusedControl::new("Inspector", format!("{label} {badge}"), AccessibleRole::Spinbutton)
+                    .with_value(shown)
+                    .with_invalid(edited.invalid)
+                    .with_state("editing"),
+            );
+        }
         if edited.changed {
             match subfield {
                 0 => new_value.x = edited.value,

@@ -94,6 +94,14 @@ pub struct UIContext {
     whole_labels: Vec<WholeLabel>,
     /// Only the frontmost menu may describe its selection to the host.
     menu_selection: (UiLayer, String),
+    /// Lowest layer allowed to publish a focused control this frame (raised on modal open).
+    focus_modal_floor: UiLayer,
+    /// Frontmost focused canvas-drawn control reported this frame.
+    focused_control: (UiLayer, Option<crate::FocusedControl>),
+    /// Incremented whenever `set_focused_control` accepts a new snapshot.
+    focused_control_generation: u32,
+    /// Status-bar and transient control-state messages queued for assistive technology this frame.
+    status_announcements: Vec<crate::StatusAnnouncement>,
 }
 
 impl Default for UIContext {
@@ -113,6 +121,10 @@ impl UIContext {
             requested_cursor: CursorIcon::Default,
             whole_labels: Vec::new(),
             menu_selection: (UiLayer::Content, String::new()),
+            focus_modal_floor: UiLayer::Content,
+            focused_control: (UiLayer::Content, None),
+            focused_control_generation: 0,
+            status_announcements: Vec::new(),
             theme: Theme::default(),
             pixels_per_point: 1.0,
             window_size: Vec2::new(800.0, 600.0),
@@ -168,6 +180,9 @@ impl UIContext {
         self.requested_cursor = CursorIcon::Default;
         self.menu_selection.0 = UiLayer::Content;
         self.menu_selection.1.clear();
+        self.focus_modal_floor = UiLayer::Content;
+        self.focused_control = (UiLayer::Content, None);
+        self.status_announcements.clear();
     }
 
     /// Record the visible selection for the host's accessibility adapter.
@@ -189,6 +204,45 @@ impl UIContext {
     /// Empty when no menu has a selection or a modal covers it.
     pub fn menu_selection(&self) -> &str {
         &self.menu_selection.1
+    }
+
+    /// Record the currently focused canvas-drawn control for assistive technology.
+    /// Rejects controls below an open modal floor and preserves higher-layer controls.
+    pub fn set_focused_control(&mut self, control: crate::FocusedControl) {
+        let layer = self.draw_list.current_layer();
+        if layer < self.focus_modal_floor || layer < self.focused_control.0 {
+            return;
+        }
+        self.focused_control = (layer, Some(control));
+        self.focused_control_generation = self.focused_control_generation.wrapping_add(1);
+    }
+
+    /// Monotonic counter incremented each time a focused control snapshot is accepted.
+    pub fn focused_control_generation(&self) -> u32 { self.focused_control_generation }
+
+    /// The frontmost focused canvas-drawn control reported this frame, if any.
+    pub fn focused_control(&self) -> Option<&crate::FocusedControl> { self.focused_control.1.as_ref() }
+
+    /// Mutable access to the current focused control so a container (such as the
+    /// inspector) can attach section context to a child field's report.
+    pub fn focused_control_mut(&mut self) -> Option<&mut crate::FocusedControl> { self.focused_control.1.as_mut() }
+
+    /// Clear any reported focused control for this frame.
+    pub fn clear_focused_control(&mut self) { self.focused_control.1 = None; }
+
+    /// Live edit buffer for `id` when it currently holds text focus.
+    pub fn focused_edit_text(&self, id: impl Into<WidgetId>) -> Option<&str> { self.interaction.focused_edit_text(id.into()) }
+
+    /// Queue a status or control-state announcement for assistive technology this frame.
+    pub fn push_status_announcement(&mut self, announcement: crate::StatusAnnouncement) {
+        if !announcement.text.is_empty() {
+            self.status_announcements.push(announcement);
+        }
+    }
+
+    /// Status announcements queued during this frame, in emission order.
+    pub fn status_announcements(&self) -> &[crate::StatusAnnouncement] {
+        &self.status_announcements
     }
 
     /// End the frame. Call this after all UI elements have been created.
@@ -496,6 +550,8 @@ impl UIContext {
         if layer == UiLayer::Modal {
             self.menu_selection.0 = layer;
             self.menu_selection.1.clear();
+            self.focus_modal_floor = layer;
+            self.focused_control = (layer, None);
         }
         self.draw_list.push_layer(layer);
         self.interaction.push_blocking_rect(self.to_physical(blocking_rect), layer);

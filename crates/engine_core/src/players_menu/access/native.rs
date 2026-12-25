@@ -1,8 +1,8 @@
 //! AccessKit handlers may be invoked off the game thread. Only the game mutates the draft.
 use super::{Command, MenuSelection, View};
 use accesskit::{
-    Action, ActionData, ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler, Live,
-    Node, NodeId, Role, Tree, TreeId, TreeUpdate,
+    Action, ActionData, ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler,
+    Invalid, Live, Node, NodeId, Role, Toggled, Tree, TreeId, TreeUpdate,
 };
 use accesskit_winit::Adapter;
 use std::sync::{mpsc, Arc, Mutex};
@@ -18,9 +18,18 @@ const ROOT: NodeId = NodeId(0);
 const NOTICE: NodeId = NodeId(1);
 const FIRST_CONTROL: u64 = 2;
 
+#[derive(Clone, Default, PartialEq, Eq)]
+struct EditorTreeView {
+    control: Option<ui::FocusedControl>,
+    status_text: String,
+    status_is_error: bool,
+    status_revision: u64,
+}
+
 #[derive(Default)]
 struct TreeState {
     view: View,
+    editor: EditorTreeView,
     retired: u64,
 }
 
@@ -44,7 +53,31 @@ impl TreeState {
         {
             self.retired += self.view.control_count() as u64;
         }
+        if self.editor.control.is_some() {
+            self.retired += 1;
+            self.editor = EditorTreeView::default();
+        }
         self.view = next;
+    }
+
+    fn replace_editor(&mut self, next: EditorTreeView) {
+        if self.view.control_count() > 0 {
+            self.retired += self.view.control_count() as u64;
+        }
+        self.view = View::default();
+        let same_control = match (&self.editor.control, &next.control) {
+            (Some(previous), Some(current)) => {
+                previous.panel == current.panel
+                    && previous.name == current.name
+                    && previous.role == current.role
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if !same_control && self.editor.control.is_some() {
+            self.retired += 1;
+        }
+        self.editor = next;
     }
 
     fn command(&self, request: ActionRequest) -> Option<Command> {
@@ -76,7 +109,7 @@ impl ActivationHandler for Snapshot {
         self.0
             .lock()
             .ok()
-            .map(|state| tree(&state.view, state.first_control()))
+            .map(|state| build_tree(&state.view, &state.editor, state.first_control()))
     }
 }
 
@@ -89,6 +122,79 @@ impl ActionHandler for Actions {
 struct Deactivate;
 impl DeactivationHandler for Deactivate {
     fn deactivate_accessibility(&mut self) {}
+}
+
+fn accesskit_role(role: ui::AccessibleRole) -> Role {
+    match role {
+        ui::AccessibleRole::Button => Role::Button,
+        ui::AccessibleRole::Textbox => Role::TextInput,
+        ui::AccessibleRole::Spinbutton => Role::SpinButton,
+        ui::AccessibleRole::Checkbox => Role::CheckBox,
+        ui::AccessibleRole::Tab => Role::Tab,
+        ui::AccessibleRole::TreeItem => Role::TreeItem,
+        ui::AccessibleRole::MenuItem => Role::MenuItem,
+        ui::AccessibleRole::Region => Role::Region,
+    }
+}
+
+fn build_editor_tree(editor: &EditorTreeView, first_control: u64) -> TreeUpdate {
+    let mut root = Node::new(Role::Window);
+    root.set_label("Insiculous Editor");
+    let mut update = TreeUpdate {
+        nodes: Vec::new(),
+        tree: Some(Tree::new(ROOT)),
+        tree_id: TreeId::ROOT,
+        focus: ROOT,
+    };
+    if let Some(control) = &editor.control {
+        let id = NodeId(first_control);
+        let mut node = Node::new(accesskit_role(control.role));
+        let label = if !control.panel.is_empty() && !control.name.is_empty() {
+            format!("{}: {}", control.panel, control.name)
+        } else if !control.name.is_empty() {
+            control.name.clone()
+        } else {
+            control.panel.clone()
+        };
+        node.set_label(label);
+        if let Some(value) = &control.value {
+            node.set_value(value.as_str());
+            if control.role == ui::AccessibleRole::Spinbutton {
+                if let Ok(numeric) = value.trim().parse::<f64>() {
+                    if numeric.is_finite() {
+                        node.set_numeric_value(numeric);
+                    }
+                }
+            }
+        }
+        if let Some(checked) = control.checked { node.set_toggled(if checked { Toggled::True } else { Toggled::False }); }
+        if let Some(expanded) = control.expanded { node.set_expanded(expanded); }
+        if let Some(selected) = control.selected { node.set_selected(selected); }
+        if control.disabled { node.set_disabled(); }
+        if control.invalid { node.set_invalid(Invalid::True); }
+        if let Some(state) = &control.state { node.set_description(state.as_str()); }
+        node.add_action(Action::Focus);
+        root.push_child(id);
+        update.nodes.push((id, node));
+        update.focus = id;
+    }
+    let mut notice = Node::new(Role::Label);
+    notice.set_live(if editor.status_is_error { Live::Assertive } else { Live::Polite });
+    notice.set_value(editor.status_text.as_str());
+    root.push_child(NOTICE);
+    update.nodes.push((NOTICE, notice));
+    update.nodes.push((ROOT, root));
+    update
+}
+
+fn build_tree(view: &View, editor: &EditorTreeView, first_control: u64) -> TreeUpdate {
+    if view.control_count() > 0 || !view.message.is_empty() || !view.heading.is_empty() {
+        return tree(view, first_control);
+    }
+    if editor.control.is_some() || !editor.status_text.is_empty() {
+        return build_editor_tree(editor, first_control);
+    }
+    tree(view, first_control)
 }
 
 fn tree(view: &View, first_control: u64) -> TreeUpdate {
@@ -233,6 +339,45 @@ impl Access {
         self.selection.open();
         self.publish(view);
     }
+    /// Synchronize one frame's accessibility state: an active Players dialog or
+    /// in-game menu preempts editor chrome; otherwise publish the structured
+    /// focused editor control and status live region together.
+    pub(crate) fn sync_frame(
+        &mut self,
+        menu_label: &str,
+        control: Option<&ui::FocusedControl>,
+        status: &[ui::StatusAnnouncement],
+    ) {
+        if !menu_label.is_empty() || self.selection.holds_surface() {
+            self.announce_menu(menu_label);
+            return;
+        }
+        let next = {
+            let Ok(mut state) = self.snapshot.0.lock() else {
+                return;
+            };
+            let mut editor = state.editor.clone();
+            editor.control = control.cloned();
+            if !status.is_empty() {
+                editor.status_text = status
+                    .iter()
+                    .map(|item| item.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                editor.status_is_error = status.iter().any(|item| item.is_error);
+                editor.status_revision = status.last().map_or(editor.status_revision, |item| item.revision);
+            }
+            if state.editor == editor && state.view == View::default() {
+                return;
+            }
+            state.replace_editor(editor.clone());
+            (state.view.clone(), editor, state.first_control())
+        };
+        if let Some(adapter) = &mut self.adapter {
+            adapter.update_if_active(|| build_tree(&next.0, &next.1, next.2));
+        }
+    }
+
     /// The dialog supplies its own tree, including while a write is pending.
     pub(crate) fn announce_menu(&mut self, label: &str) {
         if let Some(choice) = self.selection.choice(label) {
@@ -248,7 +393,7 @@ impl Access {
             let Ok(mut state) = self.snapshot.0.lock() else {
                 return;
             };
-            if state.view == view {
+            if state.view == view && state.editor == EditorTreeView::default() {
                 return;
             }
             state.replace(view.clone());
@@ -290,6 +435,10 @@ impl Access {
         false
     }
 }
+
+#[cfg(test)]
+#[path = "editor_tests.rs"]
+mod editor_tests;
 
 #[cfg(test)]
 mod tests {

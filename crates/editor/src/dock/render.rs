@@ -240,7 +240,12 @@ impl DockArea {
             let title_color = if active { theme.text_primary } else { theme.text_secondary };
             draw_header_title(ui, theme, &panel.title, bounds, TAB_LABEL_INSET, title_color);
             ui.tooltip(bounds, if panel.hint.is_empty() { &panel.title } else { panel.hint });
-            if self.focused_tab == Some(id) { ui.rect_border(bounds, theme.focus_ring, 2.0, 2.0); }
+            if self.focused_tab == Some(id) {
+                ui.rect_border(bounds, theme.focus_ring, 2.0, 2.0);
+                ui.set_focused_control(
+                    ui::FocusedControl::new("Dock", &panel.title, ui::AccessibleRole::Tab).with_selected(active),
+                );
+            }
             if ui.mouse_right_just_pressed() && matches!(result.state, WidgetState::Hovered | WidgetState::Active) {
                 self.focused_tab = Some(id);
                 self.context_request = Some((id, Vec2::new(bounds.x, bounds.bottom())));
@@ -300,7 +305,14 @@ impl DockArea {
         let padding = (bounds.width - CHEVRON_SIZE) / 2.0;
         let chevron = Rect::new(bounds.x + padding, bounds.bottom() - padding - CHEVRON_SIZE, CHEVRON_SIZE, CHEVRON_SIZE);
         draw_chevron(ui, chevron, true, theme.text_secondary);
-        if self.focused_tab.is_some_and(|tab| group.panels.contains(&tab)) { ui.rect_border(bounds, theme.focus_ring, 2.0, 2.0); }
+        if let Some(tab) = self.focused_tab.filter(|tab| group.panels.contains(tab)) {
+            ui.rect_border(bounds, theme.focus_ring, 2.0, 2.0);
+            if let Some(panel) = self.get_panel(tab) {
+                ui.set_focused_control(
+                    ui::FocusedControl::new("Dock", &panel.title, ui::AccessibleRole::Tab).with_selected(tab == id),
+                );
+            }
+        }
         if ui.mouse_right_just_pressed() && matches!(result.state, WidgetState::Hovered | WidgetState::Active) {
             self.focused_tab = Some(id);
             self.context_request = Some((id, Vec2::new(bounds.x, bounds.y + HEADER_HEIGHT)));

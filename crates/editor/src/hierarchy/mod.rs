@@ -100,6 +100,10 @@ pub struct HierarchyPanel {
     /// subtrees excluded, off-panel rows included. Shift-click ranges are
     /// computed over it.
     visible_order: Vec<EntityId>,
+    /// Whether the hierarchy currently owns arrow-key navigation and focus ring.
+    pub holds_keyboard: bool,
+    /// Scroll the primary selected row into view on the next render after keyboard navigation.
+    pub(super) reveal_primary: bool,
 }
 
 /// What was clicked in the hierarchy panel.
@@ -127,11 +131,11 @@ pub struct HierarchyResponse {
 }
 
 /// Shared state for one hierarchy render pass, threaded through the node recursion.
-struct NodeRenderCtx<'a> {
-    ui: &'a mut ui::UIContext,
-    world: &'a World,
-    selection: &'a Selection,
-    theme: &'a EditorTheme,
+pub(super) struct NodeRenderCtx<'a> {
+    pub(super) ui: &'a mut ui::UIContext,
+    pub(super) world: &'a World,
+    pub(super) selection: &'a Selection,
+    pub(super) theme: &'a EditorTheme,
     fills: SelectionRowFills,
     bounds: common::Rect,
     drag_drop: &'a mut DragDropState,
@@ -154,6 +158,8 @@ impl HierarchyPanel {
             empty_passes: 0,
             visible_order: Vec::new(),
             script_presses: ScriptRowPresses::default(),
+            holds_keyboard: false,
+            reveal_primary: false,
         }
     }
 
@@ -258,6 +264,11 @@ impl HierarchyPanel {
         // Get root entities (no parent) and sort by ID for consistent ordering
         let mut roots = world.get_root_entities();
         roots.sort_by_key(|e| e.value());
+        if std::mem::take(&mut self.reveal_primary) {
+            if let Some(primary) = selection.primary() {
+                self.scroll_primary_into_view(world, &roots, primary, bounds.height);
+            }
+        }
 
         self.visible_order.clear();
         let mut ctx = NodeRenderCtx {
@@ -457,6 +468,7 @@ impl HierarchyPanel {
             self.render_rename_field(ctx, entity, name_x, y);
         } else {
             Self::render_row_label(ctx, entity, &geometry, arrow_clicked);
+            self.emit_row_focus(ctx, entity, &geometry, is_expanded);
         }
     }
 
@@ -489,6 +501,8 @@ impl HierarchyPanel {
         } else if !ctx.ui.is_focused(rename_id.as_str()) {
             // Escape (or focus lost without a commit) — plain cancel.
             self.renaming = None;
+        } else {
+            Self::emit_rename_focus(ctx.ui, ctx.world, entity, rename_id.as_str(), &current);
         }
     }
 
@@ -544,11 +558,11 @@ impl HierarchyPanel {
 
 /// One row's placement, computed once so the label half of the row does
 /// not take it as seven parameters.
-struct RowGeometry {
+pub(super) struct RowGeometry {
     x: f32,
     name_x: f32,
-    row_rect: common::Rect,
-    has_children: bool,
+    pub(super) row_rect: common::Rect,
+    pub(super) has_children: bool,
     is_selected: bool,
 }
 
@@ -574,6 +588,7 @@ fn script_display_label(script: &ecs::ScriptRef) -> String {
     "script".to_string()
 }
 
+mod focus;
 mod rename;
 mod type_icon;
 mod script_open;

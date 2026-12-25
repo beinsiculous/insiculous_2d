@@ -304,6 +304,7 @@ async fn run_playground() -> Result<(), String> {
     let song_import = Arc::new(Mutex::new(None));
     let asset_imported = Arc::new(Mutex::new(std::collections::BTreeSet::new()));
     let status_text = Arc::new(Mutex::new(editor::status_bar::StatusMirror::default()));
+    let focused_control = Arc::new(Mutex::new(None));
     let hooks = crate::bridge::Hooks {
         source_check: Some(|source: &str| {
             engine_core::scripting::check_source(source).map_err(|e| e.to_string())
@@ -320,6 +321,7 @@ async fn run_playground() -> Result<(), String> {
         song_import: Some(Arc::clone(&song_import)),
         asset_imported: Some(Arc::clone(&asset_imported)),
         status_text: Some(Arc::clone(&status_text)),
+        focused_control: Some(Arc::clone(&focused_control)),
     };
     crate::bridge::set_hooks(hooks);
 
@@ -354,6 +356,7 @@ async fn run_playground() -> Result<(), String> {
         song_import: Some(song_import),
         asset_imported: Some(asset_imported),
         status_text: Some(status_text),
+        focused_control: Some(focused_control),
         system_clipboard: None,
         file_mutation_guard: Some(crate::bridge::files::guard_file_mutation),
     };

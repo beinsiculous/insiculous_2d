@@ -36,6 +36,7 @@ use renderer::sprite::SpriteBatcher;
 mod harness;
 mod app_handler;
 mod context;
+pub(crate) mod editor_focus;
 pub(super) use context::build_context;
 // `pub(crate)` for `step_world_systems`: the scripting tests drive the tail's
 // system order rather than a copy of it.
@@ -56,7 +57,7 @@ mod suspension;
 mod touch;
 #[cfg(target_arch = "wasm32")]
 mod web;
-
+pub use editor_focus::{focused_control_to_json, FocusedControlPayload};
 pub use game_trait::Game;
 pub use render::sprite_draw_position;
 pub use tiled_sprite::append_tiled_sprite;
@@ -228,6 +229,8 @@ pub(crate) struct GameRunner<G: Game> {
     /// and read only on the web, where the frame rate is the browser's.
     #[cfg(target_arch = "wasm32")]
     idle_seconds: f32,
+    #[cfg(target_arch = "wasm32")]
+    editor_focus_sync: editor_focus::EditorFocusSync,
     /// Engine time multiplier mirrored onto `GameContext.time_scale`
     /// (read-write, persisted like chaos_mode). Scales particle stepping.
     time_scale: f32,
@@ -289,11 +292,8 @@ pub(crate) struct GameRunner<G: Game> {
     scripts: crate::scripting::ScriptRunner,
 }
 
-
 impl<G: Game> GameRunner<G> {
     fn new(game: G, config: GameConfig) -> Self {
-        // Audio init failure is non-fatal: falls back to a disabled manager
-        // whose playback calls are no-ops, so init()/update() always run.
         Self::with_audio_manager(game, config, AudioManager::new_or_disabled())
     }
 
@@ -368,6 +368,8 @@ impl<G: Game> GameRunner<G> {
             audio_gesture_attempts: 0,
             #[cfg(target_arch = "wasm32")]
             idle_seconds: 0.0,
+            #[cfg(target_arch = "wasm32")]
+            editor_focus_sync: editor_focus::EditorFocusSync::default(),
             time_scale: 1.0,
             requests: crate::contexts::FrameRequests::default(),
             render_fatal: false,

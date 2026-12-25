@@ -121,7 +121,7 @@ pub struct EditorInspection {
     pub primary: Option<ecs::EntityId>,
 }
 
-pub use game::{run_game, sprite_draw_position, Game};
+pub use game::{focused_control_to_json, run_game, sprite_draw_position, FocusedControlPayload, Game};
 pub use scene::Scene;
 pub use lifecycle::{Lifecycle, LifecycleManager, LifecycleState};
 pub use assets::{

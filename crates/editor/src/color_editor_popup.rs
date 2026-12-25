@@ -150,7 +150,20 @@ pub fn render_color_editor(
             style.channel_labels[channel],
             style.channel_font,
         );
-        let edited = ui.float_input(color_editor_channel_id(channel), channel_value, opts, input);
+        let channel_id = color_editor_channel_id(channel);
+        let edited = ui.float_input(channel_id, channel_value, opts, input);
+        if ui.is_focused(channel_id) {
+            let shown = ui
+                .focused_edit_text(channel_id)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{:.2}", edited.value));
+            ui.set_focused_control(
+                ui::FocusedControl::new("Color Editor", format!("Channel {badge}"), ui::AccessibleRole::Spinbutton)
+                    .with_value(shown)
+                    .with_invalid(edited.invalid)
+                    .with_state("editing"),
+            );
+        }
         if edited.changed {
             match channel {
                 0 => new_value.x = edited.value,
@@ -170,8 +183,9 @@ pub fn render_color_editor(
         FIELD_HEIGHT,
     );
     let shown_hex = crate::color_hex::to_hex(value);
+    let hex_id = color_editor_channel_id(4);
     let mut invalid_hex = None;
-    if let Some(typed) = ui.text_input(color_editor_channel_id(4), &shown_hex, hex_bounds) {
+    if let Some(typed) = ui.text_input(hex_id, &shown_hex, hex_bounds) {
         if typed != shown_hex {
             match crate::color_hex::from_hex(&typed, value.w) {
                 Some(parsed) => {
@@ -181,6 +195,16 @@ pub fn render_color_editor(
                 None => invalid_hex = Some(typed),
             }
         }
+    }
+    if ui.is_focused(hex_id) {
+        let live = ui.focused_edit_text(hex_id).unwrap_or(&shown_hex);
+        let valid = crate::color_hex::from_hex(live, value.w).is_some();
+        ui.set_focused_control(
+            ui::FocusedControl::new("Color Editor", "Hex color", ui::AccessibleRole::Textbox)
+                .with_value(live)
+                .with_invalid(!valid)
+                .with_state("editing"),
+        );
     }
 
     ui.end_overlay();

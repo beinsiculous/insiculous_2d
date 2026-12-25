@@ -31,6 +31,7 @@ mod frame;
 mod gizmo_drag;
 pub mod headless;
 mod external_tools;
+mod hierarchy_keys;
 mod hot_reload;
 mod menu_actions;
 mod panel_press;
@@ -148,6 +149,8 @@ pub struct EditorGame<G: Game> {
     asset_imported: Option<std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>>,
     /// The status bar's shown text for a host's accessibility surface.
     pub(super) status_text_mirror: Option<std::sync::Arc<std::sync::Mutex<editor::status_bar::StatusMirror>>>,
+    /// Latest focused canvas-drawn editor control for bridge inspection.
+    pub(super) focused_control_mirror: Option<std::sync::Arc<std::sync::Mutex<Option<ui::FocusedControl>>>>,
     /// The host's text clipboard, distinct from the entity clipboard above.
     pub(super) system_clipboard: Option<std::sync::Arc<dyn TextClipboard>>,
     /// Opens requested files in their external tools and collects what the launches report.
@@ -213,6 +216,7 @@ impl<G: Game> EditorGame<G> {
             song_import: None,
             asset_imported: None,
             status_text_mirror: None,
+            focused_control_mirror: None,
             system_clipboard: None,
             launcher: external_tools::Launcher::new(),
             hot_reload: hot_reload::HotReload::default(),
@@ -340,6 +344,8 @@ mod conductor_scrub_tests;
 mod console_tests;
 #[cfg(test)]
 mod gizmo_drag_tests;
+#[cfg(test)]
+mod hierarchy_keys_tests;
 #[cfg(test)]
 mod history_dirty_tests;
 #[cfg(test)]

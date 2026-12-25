@@ -71,6 +71,8 @@ pub struct EditorRunOptions {
     /// The status bar's current snapshot and pending errors, mirrored after every frame for
     /// the host's live region and Copy control.
     pub status_text: Option<Arc<Mutex<editor::status_bar::StatusMirror>>>,
+    /// Latest focused canvas-drawn editor control, mirrored after every frame for web bridge inspection.
+    pub focused_control: Option<Arc<Mutex<Option<ui::FocusedControl>>>>,
     /// The host's clipboard. Native runners default to `arboard`; the web page uses the
     /// status mirror for its own DOM Copy button instead.
     pub system_clipboard: Option<Arc<dyn super::TextClipboard>>,
@@ -126,6 +128,7 @@ pub fn run_game_with_editor_opts<G: Game>(
     editor_game.song_import = options.song_import;
     editor_game.asset_imported = options.asset_imported;
     editor_game.status_text_mirror = options.status_text;
+    editor_game.focused_control_mirror = options.focused_control;
     editor_game.system_clipboard = options.system_clipboard;
     #[cfg(not(target_arch = "wasm32"))]
     if editor_game.system_clipboard.is_none() {

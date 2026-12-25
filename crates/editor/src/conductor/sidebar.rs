@@ -14,7 +14,7 @@ mod blocks;
 mod walk;
 
 use music_midi::Provenance;
-use ui::{Rect, UIContext, WidgetId};
+use ui::{AccessibleRole, FocusedControl, Rect, UIContext, WidgetId};
 
 use super::state::{ConductorState, ControlRequest, SidebarSection};
 use super::{ConductorAction, ConductorFocus};
@@ -128,6 +128,13 @@ pub fn render_sidebar(
         }
     }
     let end = walk.finish(&mut actions);
+    if state.focus == ConductorFocus::Sidebar && end.control_count == 0 && ui.focused_widget().is_none() {
+        ui.set_focused_control(FocusedControl::new(
+            "Conductor",
+            format!("{} section — empty", state.sidebar_section.label()),
+            AccessibleRole::Region,
+        ));
+    }
     state.sidebar_section_starts = section_starts;
     if let Some(top) = end.reveal_top {
         let offset = state.sidebar_scroll.offset();

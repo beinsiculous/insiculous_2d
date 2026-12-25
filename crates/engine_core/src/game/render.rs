@@ -58,9 +58,21 @@ impl<G: Game> GameRunner<G> {
         }
         self.ui.end_frame();
         #[cfg(all(feature = "player-menu", not(target_arch = "wasm32")))]
-        self.player_access.announce_menu(self.ui.menu_selection());
+        self.player_access.sync_frame(
+            self.ui.menu_selection(),
+            self.ui.focused_control(),
+            self.ui.status_announcements(),
+        );
         #[cfg(all(feature = "player-menu", target_arch = "wasm32"))]
         super::web::announce_menu(self.player_access.menu_choice(self.ui.menu_selection()));
+        #[cfg(target_arch = "wasm32")]
+        if let Some(payload) = self.editor_focus_sync.next_web_payload(
+            !self.ui.menu_selection().is_empty(),
+            self.ui.focused_control(),
+            self.ui.status_announcements(),
+        ) {
+            super::web::sync_editor_focus(&payload);
+        }
         self.ui.draw_list().commands().to_vec()
     }
 

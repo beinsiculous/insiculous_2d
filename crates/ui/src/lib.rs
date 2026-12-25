@@ -21,6 +21,7 @@
 //! ui.end_frame();
 //! ```
 
+mod accessibility;
 mod context;
 mod draw;
 mod ellipsize;
@@ -33,6 +34,7 @@ mod test_support;
 mod text_edit;
 
 // Re-export main types
+pub use accessibility::{AccessibleRole, FocusedControl, StatusAnnouncement};
 pub use context::{CursorIcon, FloatFieldOpts, FloatInputResult, TextAlign, UIContext};
 pub use draw::{DrawCommand, DrawList, GlyphDrawData, ImageRotation, SliderVisual, TextDrawData, UiLayer};
 pub use ellipsize::ellipsize;

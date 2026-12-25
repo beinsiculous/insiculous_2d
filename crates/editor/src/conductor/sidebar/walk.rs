@@ -2,7 +2,7 @@
 //! the arrows' cursor names the same control the render draws, and a row scrolled out of
 //! the sidebar neither drawn nor clickable — it would sit over the transport above.
 
-use ui::{FloatFieldOpts, Rect, UIContext, WidgetId};
+use ui::{AccessibleRole, FloatFieldOpts, FocusedControl, Rect, UIContext, WidgetId};
 
 use crate::conductor::state::{ConductorState, ControlRequest};
 use crate::conductor::{ConductorAction, ConductorFocus};
@@ -59,6 +59,8 @@ pub(in crate::conductor) struct SidebarWalk<'a> {
     request: Option<ControlRequest>,
     read_only: bool,
     reveal: bool,
+    /// Current sidebar section heading for focused-control announcements.
+    section: String,
     /// The cursor's control's top, from the scroll origin, once drawn.
     cursor_top: Option<f32>,
     /// The number field whose gesture was open when the walk began, or opened during it.
@@ -105,6 +107,7 @@ impl<'a> SidebarWalk<'a> {
             request,
             read_only,
             reveal: state.reveal_control,
+            section: state.sidebar_section.label().to_string(),
             cursor_top: None,
             field_gesture: state.field_gesture,
             gesture_live: false,
@@ -145,6 +148,7 @@ impl<'a> SidebarWalk<'a> {
     }
 
     pub fn heading(&mut self, text: &str) {
+        self.section = text.to_string();
         self.y += ROW_GAP * 2.0;
         self.text_row(text, self.theme.text_primary, self.theme.fonts.body);
     }
@@ -201,9 +205,17 @@ impl<'a> SidebarWalk<'a> {
     ) -> bool {
         let row = self.row(ROW_HEIGHT);
         let (at_cursor, activated) = self.take_control(row);
+        let control_enabled = enabled && !self.read_only;
         let clicked = self.inside(row)
-            && fitted_button(self.ui, id, label, row, enabled && !self.read_only, tooltip);
+            && fitted_button(self.ui, id, label, row, control_enabled, tooltip);
         self.ring(row, at_cursor);
+        if at_cursor && self.ui.focused_widget().is_none() {
+            self.ui.set_focused_control(
+                FocusedControl::new("Conductor", label, AccessibleRole::Button)
+                    .with_disabled(!control_enabled)
+                    .with_state(self.section.clone()),
+            );
+        }
         if clicked {
             self.cursor = self.control - 1;
         }
@@ -228,6 +240,21 @@ impl<'a> SidebarWalk<'a> {
         if activated && !self.read_only {
             self.ui.focus_text_input(id, value);
         }
+        let editing = !self.read_only && self.ui.is_focused(id);
+        if editing || (at_cursor && self.ui.focused_widget().is_none()) {
+            let live_value = self.ui.focused_edit_text(id).unwrap_or(value).to_string();
+            let state_text = if editing {
+                format!("{} · editing", self.section)
+            } else {
+                self.section.clone()
+            };
+            self.ui.set_focused_control(
+                FocusedControl::new("Conductor", label, AccessibleRole::Textbox)
+                    .with_value(live_value)
+                    .with_disabled(self.read_only)
+                    .with_state(state_text),
+            );
+        }
         self.ring(row, at_cursor);
         committed
     }
@@ -245,6 +272,7 @@ impl<'a> SidebarWalk<'a> {
         let (at_cursor, activated) = self.take_control(row);
         let (label_rect, input) = self.split(row);
         let mut changed = None;
+        let mut invalid = false;
         if self.inside(row) {
             self.ui.label_in_bounds_styled(label, label_rect, ui::TextAlign::Left, self.theme.text_secondary, self.theme.fonts.small, 0.0);
             if self.read_only {
@@ -252,6 +280,7 @@ impl<'a> SidebarWalk<'a> {
                 self.ui.label_in_bounds_styled(&text, input, ui::TextAlign::Left, self.theme.text_muted, self.theme.fonts.small, 4.0);
             } else {
                 let result = self.ui.float_input(id, value, options, input);
+                invalid = result.invalid;
                 if result.changed {
                     changed = Some((result.value, self.field_gesture != Some(id)));
                     self.field_gesture = Some(id);
@@ -272,6 +301,26 @@ impl<'a> SidebarWalk<'a> {
         }
         if activated && !self.read_only {
             self.ui.focus_text_input(id, &value.to_string());
+        }
+        let editing = !self.read_only && self.ui.is_focused(id);
+        if editing || (at_cursor && self.ui.focused_widget().is_none()) {
+            let live_value = self
+                .ui
+                .focused_edit_text(id)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{value}{}", options.suffix));
+            let state_text = if editing {
+                format!("{} · editing", self.section)
+            } else {
+                self.section.clone()
+            };
+            self.ui.set_focused_control(
+                FocusedControl::new("Conductor", label, AccessibleRole::Spinbutton)
+                    .with_value(live_value)
+                    .with_invalid(invalid)
+                    .with_disabled(self.read_only)
+                    .with_state(state_text),
+            );
         }
         self.ring(row, at_cursor);
         changed

@@ -24,6 +24,6 @@ cargo clippy --workspace --target wasm32-unknown-unknown -- -D warnings
 # The optional arcade menu exports the host's privacy bridge only on the web.
 cargo check -p engine_core --target wasm32-unknown-unknown --features player-menu
 cargo clippy -p engine_core --target wasm32-unknown-unknown --features player-menu -- -D warnings
-node --test scripts/check_room_picture.mjs scripts/check_menu_choice.mjs
+node --test scripts/check_room_picture.mjs scripts/check_menu_choice.mjs scripts/check_editor_focus.mjs
 
 echo "wasm gate: clean"

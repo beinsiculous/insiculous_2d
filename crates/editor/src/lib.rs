@@ -101,6 +101,8 @@ pub mod world_lines;
 pub mod world_snapshot;
 
 #[cfg(test)]
+mod accessibility_tests;
+#[cfg(test)]
 mod test_support;
 
 // Re-export main types

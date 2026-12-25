@@ -6,7 +6,7 @@
 //! holds the music. The text says where the preview is. The arrows walk the controls left
 //! to right and Enter acts on the one reached.
 
-use ui::{Rect, UIContext};
+use ui::{AccessibleRole, FocusedControl, Rect, UIContext};
 
 use super::layout::{ConductorMode, TRANSPORT_HEIGHT};
 use super::state::{next_track, ConductorState, ControlRequest};
@@ -80,6 +80,7 @@ pub fn render_transport(
         state.request = None;
     }
     let focused = state.focus == ConductorFocus::Transport;
+    let readout_text = status_text(song, state);
     let controls_height = bounds.height.min(TRANSPORT_HEIGHT);
     let row_y = bounds.y + 3.0;
     let height = (controls_height - 6.0).max(0.0);
@@ -115,6 +116,11 @@ pub fn render_transport(
         }
         if focused && index == state.transport_control {
             ui.rect_border(button, theme.focus_ring, 2.0, 2.0);
+            ui.set_focused_control(
+                FocusedControl::new("Conductor", &label, AccessibleRole::Button)
+                    .with_disabled(!enabled)
+                    .with_state(readout_text.clone()),
+            );
         }
         let activated = activate && index == state.transport_control;
         if clicked || activated {
@@ -129,7 +135,7 @@ pub fn render_transport(
         ConductorMode::Compact => Rect::new(bounds.x, bounds.y + controls_height, bounds.width, bounds.height - controls_height),
     };
     ui.label_in_bounds_styled(
-        &status_text(song, state),
+        &readout_text,
         readout,
         ui::TextAlign::Left,
         theme.text_secondary,

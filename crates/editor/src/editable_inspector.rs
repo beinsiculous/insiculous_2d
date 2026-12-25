@@ -47,7 +47,9 @@ const DEFAULT_INSPECTOR_WIDTH: f32 = 300.0;
 pub use crate::field_widgets::{
     component_header, cycle_step, edit_bool, edit_cycle, edit_f32, edit_f32_opts, wrap_degrees,
 };
-pub(crate) use crate::field_widgets::{draw_field_label, out_of_range_warning};
+pub(crate) use crate::field_widgets::{
+    announce_inspector_change, draw_field_label, out_of_range_warning, prefix_inspector_focus,
+};
 
 // Read-only string/u32 displays live in `text_field.rs` (moved for file
 // size), re-exported from the crate root as before.
@@ -80,11 +82,14 @@ pub struct EditableInspector<'a> {
     /// The colour the popup edited to, for that row to write out.
     color_editor_pending: Option<Vec4>,
     toggles: InspectorToggles,
+    current_component: Option<String>,
+    focus_mark: u32,
 }
 
 impl<'a> EditableInspector<'a> {
     /// Create a new editable inspector builder.
     pub fn new(ui: &'a mut UIContext, style: &'a EditableFieldStyle, x: f32, y: f32) -> Self {
+        let focus_mark = ui.focused_control_generation();
         Self {
             ui,
             style,
@@ -102,6 +107,8 @@ impl<'a> EditableInspector<'a> {
             color_editor_field: None,
             color_editor_pending: None,
             toggles: InspectorToggles::default(),
+            current_component: None,
+            focus_mark,
         }
     }
 
@@ -193,6 +200,8 @@ impl<'a> EditableInspector<'a> {
         let row = Rect::new(layout.pos.x, layout.pos.y, self.width, self.style.row_height);
         if self.ui.interact(id, row, true).clicked {
             self.toggles.advanced = true;
+            let state = if self.advanced_open { "closed" } else { "opened" };
+            announce_inspector_change(self.ui, self.current_component.as_deref(), &format!("Advanced {state}"));
         }
         self.advance(self.style.row_height);
         if self.advanced_open {
@@ -219,6 +228,7 @@ impl<'a> EditableInspector<'a> {
     /// Add a component header. The header row is the section's collapse
     /// toggle, in both states — collapsing is a view choice, not an edit.
     pub fn header(&mut self, type_name: &str) {
+        self.current_component = Some(type_name.to_string());
         if self.scroll_target == Some(type_name) && self.scroll_target_y.is_none() {
             self.scroll_target_y = Some(self.current_y);
         }
@@ -226,22 +236,13 @@ impl<'a> EditableInspector<'a> {
         let header_y = self.current_y;
         let header_row = Rect::new(self.x, header_y, self.width, self.style.row_height);
         self.ui.rect_rounded(header_row, self.style.header_fill, 2.0);
-        self.current_y = component_header(
-            self.ui,
-            &format!("{marker} {type_name}"),
-            self.x,
-            header_y,
-            self.style,
-        );
-        let toggle = Rect::new(
-            self.x,
-            header_y,
-            (self.width - HEADER_REMOVE_ZONE).max(0.0),
-            self.style.row_height,
-        );
+        self.current_y = component_header(self.ui, &format!("{marker} {type_name}"), self.x, header_y, self.style);
+        let toggle = Rect::new(self.x, header_y, (self.width - HEADER_REMOVE_ZONE).max(0.0), self.style.row_height);
         let toggle_id = FieldId::slot(self.component_index, WidgetSlot::Header);
         if self.ui.interact(toggle_id, toggle, true).clicked {
             self.toggles.header = true;
+            let state = if self.collapsed { "expanded" } else { "collapsed" };
+            announce_inspector_change(self.ui, None, &format!("{type_name} {state}"));
         }
         self.field_index = 0;
     }
@@ -276,10 +277,8 @@ impl<'a> EditableInspector<'a> {
 
     /// Widget ID and row layout for the next field (subfield 0).
     fn next_field(&mut self) -> (FieldId, RowLayout) {
-        (
-            FieldId::new(self.component_index, self.field_index, 0),
-            self.row(),
-        )
+        self.focus_mark = self.ui.focused_control_generation();
+        (FieldId::new(self.component_index, self.field_index, 0), self.row())
     }
 
     /// Draw the rows of item `index` of a list this component holds, under ids of their own.
@@ -298,6 +297,11 @@ impl<'a> EditableInspector<'a> {
 
     /// Advance the field index and Y coordinate.
     fn advance(&mut self, height: f32) {
+        let generation = self.ui.focused_control_generation();
+        if generation != self.focus_mark {
+            prefix_inspector_focus(self.ui, self.current_component.as_deref());
+            self.focus_mark = generation;
+        }
         self.field_index += 1;
         self.current_y += height;
     }
