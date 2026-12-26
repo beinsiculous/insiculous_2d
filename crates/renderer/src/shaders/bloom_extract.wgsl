@@ -1,11 +1,14 @@
-// Bright-pass: samples the HDR target, keeps pixels whose luminance exceeds a
-// threshold, and downsamples to the half-resolution bloom buffer in one go.
+// Bright-pass: samples the HDR target, keeps pixels whose peak RGB channel
+// exceeds a threshold, and downsamples to the half-resolution bloom buffer in
+// one go.
 
 struct BloomParams {
-    // Luminance threshold. Pixels below this are zeroed out.
+    // Peak-channel threshold (`max(r, g, b)`). Pixels at or below this are
+    // zeroed out.
     threshold: f32,
-    // Soft knee — values between (threshold - knee) and threshold ramp in
-    // gradually rather than clipping, hiding banding around the cutoff.
+    // Soft knee spanning [threshold, threshold + 2 * knee] so non-emissive
+    // [0, 1]^3 palette art contributes zero bloom at threshold = 1.0 while
+    // saturated emissives above threshold ramp in smoothly regardless of hue.
     knee: f32,
     // Unused composite-side knobs; padded so the struct matches the layout
     // used by every pass.
@@ -36,21 +39,23 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     return out;
 }
 
-fn luminance(color: vec3<f32>) -> f32 {
-    return dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
+fn peak_channel(color: vec3<f32>) -> f32 {
+    return max(color.r, max(color.g, color.b));
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let color = textureSample(source_texture, source_sampler, in.uv).rgb;
-    let brightness = luminance(color);
+    let color = max(textureSample(source_texture, source_sampler, in.uv).rgb, vec3<f32>(0.0));
+    let brightness = peak_channel(color);
 
-    // Soft knee from "Next Generation Post Processing in Call of Duty: Advanced Warfare".
-    // Smooths the threshold so we don't get a hard edge.
+    // Soft knee spanning [threshold, threshold + 2 * knee] so non-emissive
+    // [0, 1]^3 palette art contributes zero bloom at threshold = 1.0 while
+    // emissives above threshold ramp in with C1 continuity regardless of hue.
     let knee = max(params.knee, 0.0001);
-    let soft = clamp(brightness - params.threshold + knee, 0.0, 2.0 * knee);
+    let soft = clamp(brightness - params.threshold, 0.0, 2.0 * knee);
     let soft_curve = soft * soft / (4.0 * knee);
-    let contribution = max(brightness - params.threshold, soft_curve) / max(brightness, 0.0001);
+    let excess = max(brightness - params.threshold - knee, soft_curve);
+    let contribution = excess / max(brightness, 0.0001);
 
     return vec4<f32>(color * contribution, 1.0);
 }

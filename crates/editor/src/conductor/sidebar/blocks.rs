@@ -5,12 +5,13 @@
 //! accidental drop never traps a save.
 
 use music_midi::{
-    Instrument, InstrumentSource, Part, PartMode, Provenance, Quantize, SamplePlayback, TrackSelector,
+    Binding, Instrument, InstrumentSource, Part, PartMode, Provenance, Quantize, SamplePlayback,
+    TrackSelector,
 };
 use ui::{FloatFieldOpts, WidgetId};
 
 use super::walk::SidebarWalk;
-use crate::conductor::state::selectable_tracks;
+use crate::conductor::state::{selectable_tracks, BindingDraft};
 use crate::conductor::{note_name, track_label, unique_name, ConductorAction};
 use crate::song::{SongDocument, SongEdit};
 
@@ -255,13 +256,20 @@ fn sample_fields(
 }
 
 /// Each binding with its Trigger, which plays the binding's part as its action would — heard
-/// only while the preview sounds; pressed otherwise, the host says why.
-pub(super) fn bindings(walk: &mut SidebarWalk, song: &SongDocument, preview_audible: bool) {
+/// only while the preview sounds; pressed otherwise, the host says why — followed by the
+/// controls that add a new binding.
+pub(super) fn bindings(
+    walk: &mut SidebarWalk,
+    song: &SongDocument,
+    preview_audible: bool,
+    draft: &mut BindingDraft,
+) {
     walk.heading("Bindings");
-    if song.file().bindings.is_empty() {
+    let file = song.file();
+    if file.bindings.is_empty() {
         walk.note("No bindings: a binding names a game action");
     }
-    for (index, binding) in song.file().bindings.iter().enumerate() {
+    for (index, binding) in file.bindings.iter().enumerate() {
         walk.note(&format!("{} → part {} on {}", binding.action, binding.part, binding.instrument));
         let tooltip = if preview_audible {
             "Play this binding's part as its action would"
@@ -273,6 +281,64 @@ pub(super) fn bindings(walk: &mut SidebarWalk, song: &SongDocument, preview_audi
         }
         if walk.button(id("conductor_binding_remove", index), &format!("Remove binding {}", binding.action), true) {
             walk.push(ConductorAction::Edit(SongEdit::RemoveBinding { action: binding.action.clone() }));
+        }
+    }
+    add_binding_controls(walk, song, draft);
+}
+
+/// Controls that compose and commit a new binding: an action name field, a part picker,
+/// an instrument picker, and an "Add binding" button. Refuses empty or duplicate actions
+/// on the status bar.
+fn add_binding_controls(walk: &mut SidebarWalk, song: &SongDocument, draft: &mut BindingDraft) {
+    let file = song.file();
+    match (file.parts.is_empty(), file.instruments.is_empty()) {
+        (true, true) => {
+            walk.note("Add a part and drop an instrument first to add a binding");
+            return;
+        }
+        (true, false) => {
+            walk.note("Add a part first to add a binding");
+            return;
+        }
+        (false, true) => {
+            walk.note("Drop an instrument first to add a binding");
+            return;
+        }
+        (false, false) => {}
+    }
+    draft.part %= file.parts.len();
+    draft.instrument %= file.instruments.len();
+    if let Some(typed) = walk.field(WidgetId::hashed("conductor_binding_new_action"), "Action", &draft.action) {
+        draft.action = typed;
+    }
+    let part_name = &file.parts[draft.part].name;
+    if walk.button(WidgetId::hashed("conductor_binding_new_part"), &format!("Part: {part_name}"), true) {
+        draft.part = (draft.part + 1) % file.parts.len();
+    }
+    let instrument_name = &file.instruments[draft.instrument].name;
+    if walk.button(
+        WidgetId::hashed("conductor_binding_new_instrument"),
+        &format!("Instrument: {instrument_name}"),
+        true,
+    ) {
+        draft.instrument = (draft.instrument + 1) % file.instruments.len();
+    }
+    if walk.button(WidgetId::hashed("conductor_binding_add"), "Add binding", true) {
+        let action = draft.action.trim().to_string();
+        if action.is_empty() {
+            walk.push(ConductorAction::Refused("Binding action name cannot be empty".to_string()));
+        } else if file.bindings.iter().any(|existing| existing.action == action) {
+            walk.push(ConductorAction::Refused(format!(
+                "Duplicate binding action '{action}': remove the existing binding first"
+            )));
+        } else {
+            let binding = Binding {
+                action,
+                part: file.parts[draft.part].name.clone(),
+                instrument: file.instruments[draft.instrument].name.clone(),
+            };
+            draft.action.clear();
+            walk.push(ConductorAction::Edit(SongEdit::SetBinding { binding }));
         }
     }
 }

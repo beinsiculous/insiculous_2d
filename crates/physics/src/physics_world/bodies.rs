@@ -125,17 +125,15 @@ impl PhysicsWorld {
 
         let rapier_collider = builder.build();
 
-        // Insert collider, attached to rigid body if available
-        let handle = if let Some(body) = rigid_body {
-            if let Some(body_handle) = body.handle {
-                self.collider_set.insert_with_parent(
-                    rapier_collider,
-                    body_handle,
-                    &mut self.rigid_body_set,
-                )
-            } else {
-                self.collider_set.insert(rapier_collider)
-            }
+        // Insert collider, attached to the entity's authoritative rigid body if tracked.
+        let parent_handle = rigid_body
+            .and_then(|body| self.entity_to_body.get(&entity).copied().or(body.handle));
+        let handle = if let Some(body_handle) = parent_handle {
+            self.collider_set.insert_with_parent(
+                rapier_collider,
+                body_handle,
+                &mut self.rigid_body_set,
+            )
         } else {
             self.collider_set.insert(rapier_collider)
         };
@@ -236,6 +234,7 @@ impl PhysicsWorld {
                 entities.push(*entity);
             }
         }
+        entities.sort_unstable();
         entities
     }
 
@@ -270,6 +269,30 @@ impl PhysicsWorld {
         if let Some(body) = self.body_mut(entity) {
             body.set_translation(position_meters, true);
             body.set_rotation(Rotation::new(rotation), true);
+        }
+    }
+
+    /// Place a standalone (bodyless) rapier collider at the entity's world
+    /// transform plus its rotated local offset.
+    pub(crate) fn set_standalone_collider_transform(
+        &mut self,
+        entity: EntityId,
+        position: Vec2,
+        rotation: f32,
+        offset: Vec2,
+    ) {
+        let Some(&handle) = self.entity_to_collider.get(&entity) else {
+            return;
+        };
+        let (sin, cos) = rotation.sin_cos();
+        let rotated_offset = Vec2::new(
+            offset.x * cos - offset.y * sin,
+            offset.x * sin + offset.y * cos,
+        );
+        let world_meters = self.pixels_to_meters(position + rotated_offset);
+        if let Some(collider) = self.collider_set.get_mut(handle) {
+            collider.set_translation(world_meters);
+            collider.set_rotation(Rotation::new(rotation));
         }
     }
 
@@ -311,6 +334,14 @@ impl PhysicsWorld {
         if let Some(body) = self.body_mut(entity) {
             body.apply_impulse(impulse_meters, true);
         }
+    }
+
+    /// Return the authoritative rapier rigid body handle tracked for `entity`.
+    pub(crate) fn rigid_body_handle(
+        &self,
+        entity: EntityId,
+    ) -> Option<rapier2d::dynamics::RigidBodyHandle> {
+        self.entity_to_body.get(&entity).copied()
     }
 
     /// Check if an entity has a rigid body

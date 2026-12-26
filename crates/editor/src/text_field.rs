@@ -2,7 +2,7 @@
 //! plus the read-only string/u32 displays (moved from `editable_inspector.rs`
 //! for file size).
 
-use ui::{Rect, UIContext};
+use ui::{AccessibleRole, FocusedControl, Rect, UIContext};
 
 use crate::editable_inspector::draw_field_label;
 use crate::field_style::{EditResult, EditableFieldStyle, FieldId};
@@ -46,7 +46,17 @@ pub fn edit_string_validated(
         input_height,
     );
 
-    match ui.text_input_validated(id, value, input_bounds, is_valid) {
+    let committed = ui.text_input_validated(id, value, input_bounds, &is_valid);
+    if ui.is_focused(id) {
+        let live = ui.focused_edit_text(id).unwrap_or(value);
+        ui.set_focused_control(
+            FocusedControl::new("Inspector", label, AccessibleRole::Textbox)
+                .with_value(live)
+                .with_invalid(!is_valid(live))
+                .with_state("editing"),
+        );
+    }
+    match committed {
         Some(new_value) if new_value != value => EditResult::Changed(new_value),
         _ => EditResult::Unchanged,
     }

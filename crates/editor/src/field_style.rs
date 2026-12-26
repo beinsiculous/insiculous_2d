@@ -18,6 +18,10 @@ const FIELD_ID_STRIDE: u64 = 100;
 pub enum WidgetSlot {
     /// A regular inspector field with index `n`.
     Field(usize),
+    /// The reset-to-default [↺] button for the component.
+    Reset,
+    /// The component actions menu […] button for the component.
+    ComponentMenu,
     /// The remove [X] button for the component.
     Remove,
     /// The component's header row, which is its collapse toggle.
@@ -49,7 +53,13 @@ impl FieldId {
     /// Construct a FieldId for a specific WidgetSlot within a component's ID space.
     pub fn slot(component_index: usize, slot: WidgetSlot) -> Self {
         match slot {
-            WidgetSlot::Field(field_index) => Self::new(component_index, field_index, 0),
+            WidgetSlot::Field(field_index) => {
+                // Slots 94..=99 belong to header actions, headers, and popups.
+                debug_assert!(field_index < 94, "field index {field_index} collides with reserved widget slots");
+                Self::new(component_index, field_index, 0)
+            }
+            WidgetSlot::Reset => Self::new(component_index, 94, 0),
+            WidgetSlot::ComponentMenu => Self::new(component_index, 95, 0),
             WidgetSlot::Remove => Self::new(component_index, 97, 0),
             WidgetSlot::Header => Self::new(component_index, 96, 0),
             WidgetSlot::AddButton => Self::new(component_index, 98, 0),
@@ -260,6 +270,12 @@ mod tests {
             let id = ui::WidgetId::from(FieldId::slot(component, WidgetSlot::Field(field_idx)));
             assert!(ids.insert(id), "Field({field_idx}) must be unique");
         }
+
+        let reset_id = ui::WidgetId::from(FieldId::slot(component, WidgetSlot::Reset));
+        assert!(ids.insert(reset_id), "Reset must be unique");
+
+        let menu_id = ui::WidgetId::from(FieldId::slot(component, WidgetSlot::ComponentMenu));
+        assert!(ids.insert(menu_id), "ComponentMenu must be unique");
 
         let remove_id = ui::WidgetId::from(FieldId::slot(component, WidgetSlot::Remove));
         assert!(ids.insert(remove_id), "Remove must be unique");

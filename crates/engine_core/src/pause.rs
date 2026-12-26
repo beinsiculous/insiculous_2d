@@ -28,6 +28,11 @@
 //! // ctx.time_scale = pause.time_scale();   // freezes engine particles
 //! if pause.is_active() { /* skip gameplay; draw the overlay in the UI pass */ }
 //! ```
+//!
+//! The example uses the fixed four-row API. To add Players, use the
+//! context-aware pair `update_with_settings` and `draw_with_settings`
+//! and consume `take_players_request` before resuming play. A mode whose
+//! actors wear no outfits turns the row off with `offer_players`.
 
 use glam::Vec2;
 use input::{GameAction, InputHandler, InputSettings};
@@ -92,8 +97,19 @@ impl Default for PauseMenuLabels<'_> {
     }
 }
 
+/// A pause row a test taps.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum PauseRow {
+    Resume,
+    Settings,
+    Restart,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PauseItem {
+    #[cfg(feature = "player-menu")]
+    Players,
     Resume,
     Settings,
     Restart,
@@ -109,6 +125,8 @@ pub struct PauseMenu {
     selection: u8,
     items: Vec<PauseItem>,
     settings: Option<SettingsMenu>,
+    #[cfg(feature = "player-menu")]
+    players_requested: bool,
     locale_changed: bool,
 }
 
@@ -130,6 +148,8 @@ impl PauseMenu {
                 PauseItem::ExitGame,
             ],
             settings: None,
+            #[cfg(feature = "player-menu")]
+            players_requested: false,
             locale_changed: false,
         }
     }
@@ -148,8 +168,38 @@ impl PauseMenu {
                 PauseItem::ExitGame,
             ],
             settings: Some(SettingsMenu::new(descriptor)),
+            #[cfg(feature = "player-menu")]
+            players_requested: false,
             locale_changed: false,
         }
+    }
+
+    /// Enable a local Players entry for [Self::update_with_settings] and
+    /// [Self::draw_with_settings]. The four-row [Self::update] and [Self::draw]
+    /// API has no local-only modal support and ignores optional entries.
+    #[cfg(feature = "player-menu")]
+    #[must_use]
+    pub fn with_players(mut self) -> Self {
+        self.offer_players(true);
+        self
+    }
+
+    /// Show the Players entry or leave it out, for a mode whose actors wear no outfits.
+    #[cfg(feature = "player-menu")]
+    pub fn offer_players(&mut self, offered: bool) {
+        match self.items.iter().position(|&item| item == PauseItem::Players) {
+            None if offered => self.items.insert(1, PauseItem::Players),
+            Some(index) if !offered => {
+                self.items.remove(index);
+            }
+            _ => {}
+        }
+    }
+
+    /// Consume this frame's request without changing the paused state.
+    #[cfg(feature = "player-menu")]
+    pub fn take_players_request(&mut self) -> bool {
+        std::mem::take(&mut self.players_requested)
     }
 
     /// Drop the Restart and Quit to Title rows from a settings-enabled menu, for a game with
@@ -164,6 +214,21 @@ impl PauseMenu {
     /// Whether the game is currently paused.
     pub fn is_active(&self) -> bool {
         self.active
+    }
+
+    /// Close the pause overlay and any embedded Settings menu without emitting
+    /// a transition action (used when the editor stops a play session).
+    pub fn close(&mut self) {
+        self.active = false;
+        self.selection = 0;
+        #[cfg(feature = "player-menu")]
+        {
+            self.players_requested = false;
+        }
+        self.locale_changed = false;
+        if let Some(settings) = self.settings.as_mut() {
+            settings.close();
+        }
     }
 
     /// Whether the embedded Settings Menu overlay is currently open.
@@ -190,7 +255,14 @@ impl PauseMenu {
     /// input capture, UI-point hit-testing inside `ctx.game_ui_bounds()`, and
     /// embedded [`SettingsMenu`].
     pub fn update_with_settings(&mut self, ctx: &mut GameContext) -> PauseAction {
-        let local_menu_pressed = local_menu_just_pressed(ctx.players, ctx.input);
+        ctx.at_menu_scale(|ctx| self.advance_with_settings(ctx))
+    }
+
+    fn advance_with_settings(&mut self, ctx: &mut GameContext) -> PauseAction {
+        // Someone playing on a phone who switches away cannot hold the game with a key.
+        let left_the_screen = ctx.touch.is_shown() && ctx.input.focus_lost();
+        let local_menu_pressed =
+            local_menu_just_pressed(ctx.players, ctx.input) || (left_the_screen && !self.active);
 
         if !self.active {
             if local_menu_pressed {
@@ -204,7 +276,7 @@ impl PauseMenu {
         ctx.request_modal_input_capture();
         if let Some(settings) = self.settings.as_mut() {
             if settings.is_open() {
-                let outcome = settings.update(ctx);
+                let outcome = settings.advance(ctx);
                 self.locale_changed |= outcome.locale_changed;
                 return PauseAction::Idle;
             }
@@ -243,6 +315,11 @@ impl PauseMenu {
                 .copied()
                 .unwrap_or(PauseItem::Resume);
             return match chosen {
+                #[cfg(feature = "player-menu")]
+                PauseItem::Players => {
+                    self.players_requested = true;
+                    PauseAction::Idle
+                }
                 PauseItem::Settings => {
                     if let Some(settings) = self.settings.as_mut() {
                         settings.open();
@@ -339,6 +416,21 @@ impl PauseMenu {
         MenuPanel::new(title, center, width, row_count).fitted_to(bounds.height)
     }
 
+    /// The middle of the row for `action`'s entry in the game's window, for a test that taps it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn row_centre(&self, ctx: &mut GameContext, row: PauseRow) -> Vec2 {
+        let item = match row {
+            PauseRow::Resume => PauseItem::Resume,
+            PauseRow::Settings => PauseItem::Settings,
+            PauseRow::Restart => PauseItem::Restart,
+        };
+        let index = self.items.iter().position(|&listed| listed == item).expect("the menu lists the row");
+        ctx.at_menu_scale(|ctx| {
+            let row = Self::panel_in("", ctx.game_ui_bounds(), self.items.len()).row_rect(index);
+            (row.position() + row.size() / 2.0) * ctx.ui.pixels_per_point()
+        })
+    }
+
     /// Draw the settings-enabled pause menu (or its embedded [`SettingsMenu`])
     /// inside `ctx.game_ui_bounds()` on [`UiLayer::Modal`].
     pub fn draw_with_settings(&self, ctx: &mut GameContext, style: &MenuStyle) {
@@ -362,6 +454,10 @@ impl PauseMenu {
                 return;
             }
         }
+        ctx.at_menu_scale(|ctx| self.draw_rows(ctx, style, labels));
+    }
+
+    fn draw_rows(&self, ctx: &mut GameContext, style: &MenuStyle, labels: &PauseMenuLabels<'_>) {
         let bounds = ctx.game_ui_bounds();
         let panel = Self::panel_in(labels.title, bounds, self.items.len());
         let screen_points = ctx.ui.window_size();
@@ -375,6 +471,8 @@ impl PauseMenu {
         for (index, &item) in self.items.iter().enumerate() {
             let text = match item {
                 PauseItem::Resume => labels.items[0],
+                #[cfg(feature = "player-menu")]
+                PauseItem::Players => ctx.strings.tr_or("players.title", "Players"),
                 PauseItem::Settings => &settings_label,
                 PauseItem::Restart => labels.items[1],
                 PauseItem::QuitToTitle => labels.items[2],
@@ -382,7 +480,8 @@ impl PauseMenu {
             };
             y = panel.item(ctx.ui, y, text, index as u8 == self.selection, style);
         }
-        panel.hint(ctx.ui, labels.hint, style);
+        // The hint names keys, and each row here is its own button.
+        panel.hint(ctx.ui, ctx.touch.wording(labels.hint, ""), style);
         ctx.ui.end_overlay();
     }
 
@@ -414,11 +513,14 @@ impl PauseMenu {
 }
 
 /// Local-only pause toggle check: emergency `Escape`, any local gamepad
-/// `Start`, or any local keyboard/mouse/assigned-pad binding on
+/// `Start`, the on-screen Menu button, or any local keyboard/mouse/assigned-pad binding on
 /// `GameAction::Menu`. Strictly excludes Party Room remote controllers so a
 /// remote guest cannot pause a match they cannot unpause.
 fn local_menu_just_pressed(players: &InputSettings, input: &InputHandler) -> bool {
-    if input.is_key_just_pressed(KeyCode::Escape) || MenuInput::read_local_start_pressed(input) {
+    if input.is_key_just_pressed(KeyCode::Escape)
+        || MenuInput::read_local_start_pressed(input)
+        || input.touches().controls().is_action_just_activated(GameAction::Menu)
+    {
         return true;
     }
     (0..players.player_count()).any(|slot_index| {

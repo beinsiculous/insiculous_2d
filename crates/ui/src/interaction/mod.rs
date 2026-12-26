@@ -277,6 +277,13 @@ impl InteractionManager {
         self.focus_widget == Some(id)
     }
 
+    /// Live edit buffer for `id` when it currently holds text focus.
+    pub fn focused_edit_text(&self, id: WidgetId) -> Option<&str> {
+        (self.focus_widget == Some(id))
+            .then(|| self.persistent_state.get(&id).map(|state| state.edit.text.as_str()))
+            .flatten()
+    }
+
     /// Whether a widget currently holds an active drag-scrub gesture while the
     /// primary mouse button remains down without focus loss or Escape.
     pub fn is_scrubbing(&self, id: WidgetId) -> bool {

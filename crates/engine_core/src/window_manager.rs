@@ -23,6 +23,8 @@ pub struct WindowConfig {
     pub width: u32,
     /// Window height in pixels
     pub height: u32,
+    /// Optional minimum inner size `(width, height)` for native windows.
+    pub min_size: Option<(u32, u32)>,
     /// Whether the window is resizable
     pub resizable: bool,
     /// Whether the native window starts in borderless fullscreen. Ignored on wasm.
@@ -38,6 +40,7 @@ impl Default for WindowConfig {
             title: "Insiculous 2D".to_string(),
             width: 800,
             height: 600,
+            min_size: None,
             resizable: true,
             fullscreen: false,
             icon_path: None,
@@ -80,6 +83,7 @@ impl From<&crate::game_config::GameConfig> for WindowConfig {
             title: config.title.clone(),
             width: config.width,
             height: config.height,
+            min_size: config.min_size,
             resizable: config.resizable,
             fullscreen: false,
             icon_path: config.window_icon.as_deref().map(|path| config.resolve_asset_path(path)),
@@ -173,6 +177,36 @@ impl WindowManager {
         }
     }
 
+    /// Minimum inner size for a native desktop window, clamped to `monitor_size`
+    /// when a constrained display is smaller than the requested board.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn requested_min_inner_size(&self, monitor_size: Option<PhysicalSize<u32>>) -> Option<Size> {
+        let (min_width, min_height) = self.config.min_size?;
+        if min_width == 0 || min_height == 0 {
+            return None;
+        }
+        if self.physical_inner_size {
+            let (width, height) = match monitor_size {
+                Some(monitor) if monitor.width > 0 && monitor.height > 0 => {
+                    (min_width.min(monitor.width), min_height.min(monitor.height))
+                }
+                _ => (min_width, min_height),
+            };
+            Some(PhysicalSize::new(width, height).into())
+        } else {
+            let scale = if self.scale_factor > 0.0 { self.scale_factor } else { 1.0 };
+            let (width, height) = match monitor_size {
+                Some(monitor) if monitor.width > 0 && monitor.height > 0 => {
+                    let monitor_logical_width = ((monitor.width as f64) / scale).floor().max(1.0) as u32;
+                    let monitor_logical_height = ((monitor.height as f64) / scale).floor().max(1.0) as u32;
+                    (min_width.min(monitor_logical_width), min_height.min(monitor_logical_height))
+                }
+                _ => (min_width, min_height),
+            };
+            Some(LogicalSize::new(width, height).into())
+        }
+    }
+
     fn physical_size_to_preserve(&self) -> Option<PhysicalSize<u32>> {
         let (width, height) = self.size();
         (self.physical_inner_size && width > 0 && height > 0)
@@ -197,18 +231,30 @@ impl WindowManager {
     /// * `Ok(Arc<Window>)` on successful creation
     /// * `Err(RendererError)` if creation fails
     pub fn create(&mut self, event_loop: &ActiveEventLoop) -> Result<Arc<Window>, RendererError> {
+        self.create_with_visibility(event_loop, true)
+    }
+
+    pub(crate) fn create_with_visibility(&mut self, event_loop: &ActiveEventLoop, visible: bool) -> Result<Arc<Window>, RendererError> {
         let window_attributes = WindowAttributes::default()
+            .with_visible(visible)
             .with_title(&self.config.title)
             .with_inner_size(self.requested_inner_size())
             .with_resizable(self.config.resizable);
         #[cfg(not(target_arch = "wasm32"))]
-        let window_attributes = window_attributes
-            .with_window_icon(self.config.icon_path.as_deref().and_then(load_window_icon))
-            .with_fullscreen(
-                self.config
-                    .fullscreen
-                    .then_some(winit::window::Fullscreen::Borderless(None)),
-            );
+        let window_attributes = {
+            let monitor_size = event_loop.primary_monitor().map(|monitor| monitor.size());
+            let mut attributes = window_attributes
+                .with_window_icon(self.config.icon_path.as_deref().and_then(load_window_icon))
+                .with_fullscreen(
+                    self.config
+                        .fullscreen
+                        .then_some(winit::window::Fullscreen::Borderless(None)),
+                );
+            if let Some(min_size) = self.requested_min_inner_size(monitor_size) {
+                attributes = attributes.with_min_inner_size(min_size);
+            }
+            attributes
+        };
 
         match event_loop.create_window(window_attributes) {
             Ok(window) => {
@@ -251,6 +297,15 @@ impl WindowManager {
     /// Get a clone of the window Arc if it exists.
     pub fn window_clone(&self) -> Option<Arc<Window>> {
         self.window.clone()
+    }
+
+    /// The size of the surface the window presents, in physical pixels. An iPhone's window
+    /// calls the part clear of its notch the inner size, and draws on all of it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn surface_size(&self) -> Option<(u32, u32)> {
+        let window = self.window.as_ref()?;
+        let size = if cfg!(target_os = "ios") { window.outer_size() } else { window.inner_size() };
+        Some((size.width, size.height))
     }
 
     /// Update the tracked window size.
@@ -448,5 +503,42 @@ mod tests {
         manager.set_title("Scene* - Insiculous Editor");
 
         assert_eq!(manager.title(), "Scene* - Insiculous Editor");
+    }
+
+    #[test]
+    fn a_fixed_board_window_enforces_physical_minimum_and_clamps_to_smaller_displays() {
+        let config = crate::GameConfig::new("Fixed Board")
+            .with_size(800, 600)
+            .with_min_playfield_size();
+        let manager = WindowManager::new(WindowConfig::from(&config))
+            .with_physical_inner_size(true);
+
+        assert_eq!(
+            manager.requested_min_inner_size(Some(PhysicalSize::new(1920, 1080))),
+            Some(PhysicalSize::new(800, 600).into())
+        );
+        assert_eq!(
+            manager.requested_min_inner_size(Some(PhysicalSize::new(640, 480))),
+            Some(PhysicalSize::new(640, 480).into()),
+            "a constrained monitor clamps the minimum so the window stays on screen"
+        );
+        assert_eq!(
+            manager.requested_min_inner_size(None),
+            Some(PhysicalSize::new(800, 600).into())
+        );
+
+        let mut logical_manager = WindowManager::new(WindowConfig::from(&config));
+        logical_manager.set_scale_factor(2.0);
+        assert_eq!(
+            logical_manager.requested_min_inner_size(Some(PhysicalSize::new(2560, 1440))),
+            Some(LogicalSize::new(800, 600).into())
+        );
+        assert_eq!(
+            logical_manager.requested_min_inner_size(Some(PhysicalSize::new(1280, 960))),
+            Some(LogicalSize::new(640, 480).into())
+        );
+
+        let unconstrained = WindowManager::new(WindowConfig::new("Default"));
+        assert_eq!(unconstrained.requested_min_inner_size(None), None);
     }
 }

@@ -34,6 +34,24 @@ pub enum ContextMenuAction {
     Dock(crate::DockAction),
     /// Create, rename or delete an asset, or open its companion.
     Asset(AssetAction),
+    /// Copy, reset, or paste an inspector component.
+    Component(ComponentMenuAction),
+}
+
+/// Which operation an inspector component header menu item runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComponentMenuKind {
+    Copy,
+    Reset,
+    Paste,
+}
+
+/// An inspector component header operation bound to one entity and component name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComponentMenuAction {
+    pub entity: ecs::EntityId,
+    pub component: String,
+    pub kind: ComponentMenuKind,
 }
 
 /// An asset menu operation; sidecars carry their primary's relative path.
@@ -136,6 +154,50 @@ impl ContextMenu {
     pub fn open_for_tab(&mut self, anchor: Vec2, id: crate::PanelId, dock: &crate::DockArea) {
         self.open = None;
         self.dock_popup = Some(MenuBar::dock_popup(anchor, id, dock));
+    }
+
+    /// Open the actions menu for one eligible inspector component header.
+    pub fn open_for_component(
+        &mut self,
+        anchor: Vec2,
+        entity: ecs::EntityId,
+        component: &str,
+        can_reset: bool,
+        copied_name: Option<&str>,
+    ) {
+        let mut items = vec![
+            ContextMenuItem {
+                label: format!("Copy {component}"),
+                enabled: true,
+                action: ContextMenuAction::Component(ComponentMenuAction {
+                    entity,
+                    component: component.to_string(),
+                    kind: ComponentMenuKind::Copy,
+                }),
+            },
+            ContextMenuItem {
+                label: format!("Reset {component} to Default"),
+                enabled: can_reset,
+                action: ContextMenuAction::Component(ComponentMenuAction {
+                    entity,
+                    component: component.to_string(),
+                    kind: ComponentMenuKind::Reset,
+                }),
+            },
+        ];
+        if let Some(copied) = copied_name {
+            items.push(ContextMenuItem {
+                label: format!("Paste {copied}"),
+                enabled: true,
+                action: ContextMenuAction::Component(ComponentMenuAction {
+                    entity,
+                    component: copied.to_string(),
+                    kind: ComponentMenuKind::Paste,
+                }),
+            });
+        }
+        let note = (!can_reset).then(|| "No default constructor registered for this component.".to_string());
+        self.open(anchor, items, note);
     }
 
     pub fn is_open(&self) -> bool {

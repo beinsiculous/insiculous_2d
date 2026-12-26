@@ -7,8 +7,9 @@
 //! and string rows in [`crate::text_field`].
 
 use std::ops::RangeInclusive;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use ui::{Rect, UIContext};
+use ui::{AccessibleRole, FocusedControl, Rect, StatusAnnouncement, UIContext};
 
 use crate::field_style::{EditResult, EditableFieldStyle, FieldEdit, FieldId};
 use crate::layout::GAP;
@@ -18,6 +19,41 @@ use crate::row_layout::{scrub_step, RowLayout};
 /// A label sits tighter to the field it names than two controls sit to
 /// each other, so this is not the shared [`crate::layout::GAP`].
 const LABEL_GAP: f32 = 6.0;
+
+/// High-bit revision counter for transient control-state announcements so they
+/// never collide with `StatusBar`'s monotonic revisions.
+static CONTROL_ANNOUNCEMENT_REVISION: AtomicU64 = AtomicU64::new(1 << 63);
+
+/// Prefix the currently focused control with the enclosing inspector component name.
+pub(crate) fn prefix_inspector_focus(ui: &mut UIContext, component: Option<&str>) {
+    let Some(control) = ui.focused_control_mut() else {
+        return;
+    };
+    if control.panel != "Inspector" {
+        return;
+    }
+    let Some(component) = component else {
+        return;
+    };
+    let prefix = format!("{component} · ");
+    if !control.name.starts_with(&prefix) {
+        control.name = format!("{prefix}{}", control.name);
+    }
+}
+
+/// Queue a concise polite announcement when a pointer-only inspector control toggles.
+pub(crate) fn announce_inspector_change(ui: &mut UIContext, component: Option<&str>, message: &str) {
+    let text = match component {
+        Some(component) => format!("Inspector: {component} · {message}"),
+        None => format!("Inspector: {message}"),
+    };
+    let revision = CONTROL_ANNOUNCEMENT_REVISION.fetch_add(1, Ordering::Relaxed);
+    ui.push_status_announcement(StatusAnnouncement {
+        revision,
+        text,
+        is_error: false,
+    });
+}
 
 /// Draw a field label at the row position, ellipsized so it can never run
 /// under the control that starts at `control_x`.
@@ -98,6 +134,18 @@ pub fn edit_f32_opts(
     );
 
     let result = ui.float_input(id, value, opts, input_bounds);
+    if ui.is_focused(id) {
+        let shown = ui
+            .focused_edit_text(id)
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{:.2}{}", result.value, opts.suffix));
+        ui.set_focused_control(
+            FocusedControl::new("Inspector", label, AccessibleRole::Spinbutton)
+                .with_value(shown)
+                .with_invalid(result.invalid)
+                .with_state("editing"),
+        );
+    }
     let warnings = if result.out_of_range {
         vec![out_of_range_warning(label, result.value, &opts)]
     } else {
@@ -138,7 +186,13 @@ pub fn edit_bool(
     let toggled = ui.checkbox(id, value, checkbox_bounds);
 
     if toggled {
-        EditResult::Changed(!value)
+        let next_value = !value;
+        announce_inspector_change(
+            ui,
+            None,
+            &format!("{label} {}", if next_value { "checked" } else { "unchecked" }),
+        );
+        EditResult::Changed(next_value)
     } else {
         EditResult::Unchanged
     }
@@ -227,7 +281,13 @@ pub fn edit_cycle(
     if prev_clicked || next_clicked {
         // Each click is a whole gesture, so each is an undo step of its own.
         ui.note_edit_commit(id);
-        EditResult::Changed(cycle_step(index, count, next_clicked))
+        let next_index = cycle_step(index, count, next_clicked);
+        announce_inspector_change(
+            ui,
+            None,
+            &format!("{label} option {} of {}", next_index + 1, count.max(1)),
+        );
+        EditResult::Changed(next_index)
     } else {
         EditResult::Unchanged
     }

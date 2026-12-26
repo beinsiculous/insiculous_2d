@@ -41,6 +41,7 @@ pub struct Hooks {
     pub song_import: Option<std::sync::Arc<std::sync::Mutex<Option<editor_integration::SongImport>>>>,
     pub asset_imported: Option<std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>>,
     pub status_text: Option<std::sync::Arc<std::sync::Mutex<editor::status_bar::StatusMirror>>>,
+    pub focused_control: Option<std::sync::Arc<std::sync::Mutex<Option<editor_integration::FocusedControl>>>>,
 }
 
 thread_local! {
@@ -548,6 +549,20 @@ pub fn playground_status_text() -> String {
         .to_string();
         mirror.pending_errors.clear();
         answer
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn playground_focused_control() -> String {
+    HOOKS.with(|hooks_cell| {
+        let Some(mirror) = hooks_cell.borrow().focused_control.clone() else {
+            return "null".to_string();
+        };
+        let Ok(guard) = mirror.lock() else {
+            return "null".to_string();
+        };
+        engine_core::focused_control_to_json(guard.as_ref())
     })
 }
 

@@ -10,6 +10,12 @@ measurement rounds physical dimensions up before dividing, and wheel deltas stay
 A scale may change mid-frame without moving earlier hit regions; a tooltip remembers the scale
 of its offer. Theme metrics remain points. Widget internals draw through the same boundary.
 
+Use `UIContext::image_region_rotated` for an atlas image turned in quarter turns.
+Pass its **final** bounds in points and its original texture region. Both the clip
+test and the renderer use the turned footprint. The `rotation` field on
+`DrawCommand::Image` is required for direct construction. The existing image
+helpers select `ImageRotation::Upright`.
+
 ## Pattern
 ```rust
 ui.begin_frame(&input, window_size);
@@ -21,6 +27,8 @@ ui.end_frame(); // collects draw commands
 ```
 
 ## File Map
+- `UIContext::set_menu_selection` records the current visible choice for accessibility. Read `menu_selection()` at frame end. Both frame entry points and an opening modal clear the selection. Lower layers cannot replace a modal choice.
+- `UIContext::set_focused_control` and `push_status_announcement` expose canvas-drawn controls (`FocusedControl` with panel, full name, `AccessibleRole`, live value, and states) and ordered `StatusAnnouncement`s under the same per-frame reset and modal-floor arbitration.
 - `context/` — `UIContext` frame lifecycle, widgets (button, slider, checkbox), edit fields (drag-scrub with 4px click threshold, Up/Down nudge, soft vs hard ranges, Tab/Shift-Tab traversal between the fields registered this frame — `InteractionManager` keeps the frame's registration order and a commit schedules the neighbour the next frame claims), the hover tooltip (`tooltip.rs` — `UIContext::tooltip(anchor, text)` takes a widget's rect and one sentence; the panel is drawn from `end_frame` on `UiLayer::Tooltip` once the pointer has rested for `TOOLTIP_DELAY`; the frame's anchor is settled at `end_frame` against the frame's complete blocking regions — a widget the pointer is not on claims nothing, of live nested widgets the smallest wins, and a button down, held or clicked inside one frame, keeps the panel down; long text wraps inside the window, and a cursor exit drops the panel), and the pointer shape (`cursor.rs` — `CursorIcon` with `request_cursor`/`requested_cursor`, reset each `begin_frame`; the host maps it to the platform's), and labels shown whole or not at all (`whole_label.rs`).
 - `font/` — `FontManager` loading and measurement; `GlyphCache` stores rasterized bitmaps as `Arc<[u8]>`.
 - `draw/` — `DrawCommand` and `DrawList` with `UiLayer` z-bands; elevated layers flush after Content at `end_frame` so popups escape panel clipping.

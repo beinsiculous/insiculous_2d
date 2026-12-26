@@ -106,6 +106,14 @@ pub enum ControlRequest {
     FocusSongsList,
 }
 
+/// Draft values for the Bindings section's "Add binding" form.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BindingDraft {
+    pub action: String,
+    pub part: usize,
+    pub instrument: usize,
+}
+
 /// See the module docs.
 #[derive(Debug, Clone)]
 pub struct ConductorState {
@@ -153,6 +161,8 @@ pub struct ConductorState {
     /// The tick the preview is sounding, written by the host each frame while it plays;
     /// `None` while stopped and while a song waits for the web's first click.
     pub playhead_tick: Option<u64>,
+    /// Draft fields for adding a new binding in the Bindings section.
+    pub binding_draft: BindingDraft,
 }
 
 impl Default for ConductorState {
@@ -177,6 +187,7 @@ impl Default for ConductorState {
             sound_fonts: SoundFontScan::default(),
             preview_playing: false,
             playhead_tick: None,
+            binding_draft: BindingDraft::default(),
         }
     }
 }

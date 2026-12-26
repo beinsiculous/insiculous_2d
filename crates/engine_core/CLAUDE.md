@@ -52,6 +52,7 @@ Cross-cutting glue biases toward `engine_core`: `ui` defines `DrawCommand` (rend
 - `ui_element_system.rs` — draws `UiLabel`/`UiPanel`/`UiButton` and buffers `UiButtonPressed` on the event bus after the next frame's flush; suppressed by `UiElementsHidden`.
 - `gamepad_backend.rs` — gilrs hardware poll (0.15 dead zone rescale, stick +Y = up, pumped before `process_queued_events`).
 - `input_settings_io.rs` — JSON persistence for player bindings with missing/corrupt fallback to defaults.
+- `players/` — opt-in per-game local rosters. Clone `Roster::players()` to edit, submit through `apply`, then `poll` for storage status. Keep CPU and remote roles outside this local selection. See `docs/WEB_SAVES.md`.
 - `save_store/` — player save persistence seam (filesystem path natively, localStorage on wasm with fallback to `MemoryStore`; multi-tab merge-on-save via `JsonSaveSlot`).
 - `achievements/` — the registry, its `JsonSaveSlot` persistence, toasts in `toast.rs`, and the manifest export (`--achievements-manifest`, `docs/WEB_SAVES.md` § The manifest).
 - `scores.rs` — high scores (top-10 per mode) with merge-on-save for multi-tab safety, while `reset()` overwrites.
@@ -76,8 +77,11 @@ Cross-cutting glue biases toward `engine_core`: `ui` defines `DrawCommand` (rend
 - `scripting/runner/reload.rs` — `ScriptRunner::reload_source(source_path)`, the editor's mid-session reload: read through the asset base and recompile; a success swaps the one cached unit for every instance of the path, clears its quarantine and failed resolves and forgets its keys in `ScriptErrors`, leaving the blackboard, `frames_run` and the component's params alone; a failure leaves the old unit running and is returned, never recorded. An error on a reloaded instance's first frame quarantines it, its message ending "reloaded script failed on its first frame — Stop and Play to reset its state" (`hook_error_quarantines`).
 - `pause.rs` — shared `PauseMenu`; headless-testable via `&InputSettings + &InputHandler + window_size` (mouse reads live inside paused branch only).
 - `settings_menu/` — the shared `SettingsMenu` (Audio, Visual, Controls, Gameplay): `descriptor.rs` is what a game declares, `rows.rs` the row catalog and its text, `layout.rs` the one geometry drawing and the mouse share, `actions.rs` what a row does. It reads local devices only, never a Party Room guest. A game whose controls are not the engine's declares them with `with_default_bindings`, and both of the Controls tab's resets restore those. `GameConfig::with_default_bindings` takes the same list, to boot on. `PauseMenu::with_settings` embeds it and is driven by `update_with_settings` / `draw_with_settings`. The Screen Shake level scales every ripple the frame tail feeds a `GridBackdrop`; a game with shake of its own multiplies it by `ctx.settings.screen_shake_multiplier()`.
-- `menu_panel.rs` — `MenuPanel` chrome; resting cursor never fights keyboard nav, click selects and confirms.
+- `players_menu/catalog.rs` — `Preview::draw_rotated` takes the original cell size and an `ImageRotation`. Use `Left` for a positive quarter turn of a sprite in world space. The preview fits the final dimensions and aligns the image to physical pixels when the viewport has room.
+- `players_menu/wardrobe.rs` — optional `Wardrobe<Art>` joins each base and its compatible gear with the matching previews. Call `update` with the human slots before dispatch, even with the menu closed. Refresh live and detached actors on `refresh`, then suppress game input on `consumed`. Also end dispatch when `open` succeeds. The host game owns pause timing throughout. Title can prepare both local seats. CPU slots keep default art in play. Guests and named players draw committed looks. Only the preview sees draft art. Missing variants never replace their saved IDs.
+- `menu_panel.rs` — `MenuPanel` chrome. A resting cursor leaves keyboard navigation alone. With `player-menu`, publish the selected label at frame end through AccessKit or the browser canvas description. Preserve that description through Players so focus reads the choice on return. Only changes while the canvas and document have focus go to the separate live region. Refresh the description on blur and when returning to play. Omit the content title on the web so similar choices remain audible. Pause retains its heading and Settings announces the active tab, row, value and notice. Players owns its controls and live status until close. Give each new seat or profile fresh control identities, even if the row count stays the same.
 - `title_art.rs` — a title screen's art over its menu: `TitleArt::load` measures the art's last content row, `title_layout` places art and panel (or falls back to the centred panel), `draw_title_art` fills and draws; one layout serves drawing and the mouse.
+- `players_menu/render.rs` — use the same menu scale for drawing and hit testing. The header arrows page through short lists without activating the highlighted item, including on a phone with only left and right controls. The name picker works without a hardware keyboard. Clipboard paste uses arboard on desktop only.
 - `menu_input.rs` — shared menu-screen input handling (keyboard, arrows, and gamepad navigation with wraparound).
 - `spawn_helpers.rs` — shared entity recipes; `RENDER_UNIT = 80.0` pixels per world unit lives at crate root.
 - `pickups.rs` — generic pickup/collectible tracking (started-collision events vs collector set once per pickup).
@@ -86,6 +90,16 @@ Cross-cutting glue biases toward `engine_core`: `ui` defines `DrawCommand` (rend
 ## Pitfalls and their guard tests
 | Pitfall | Guard Test |
 |---|---|
+| A sideways-only pad needs a way to reach Apply and Cancel on a short phone | `src/players_menu/render/touch_tests.rs touch_alone_can_name_equip_apply_swap_seats_and_cancel_a_pause_edit` |
+| A reminder about taps must never hide a lost save | `src/players_menu/render/touch_tests.rs touch_hints_yield_to_storage_warnings` |
+| A tap must be one edge in one frame, on lifting: a press on landing also confirms the row the next screen draws there | `src/touch/tests.rs a_tap_opens_one_row_and_never_a_row_of_the_screen_it_opened` |
+| Every settings target is at least 24 CSS pixels on a phone, and a tap or the pad does whatever a drag does there | `src/settings_menu/touch_tests.rs every_target_is_big_enough_for_a_finger_on_a_phone`, `src/settings_menu/touch_tests.rs a_tap_sets_a_slider_and_the_pad_steps_it_so_no_drag_is_needed` |
+| A finger that lands on the frame the controls go away is kept, not dropped with the old arrangement | `src/touch/tests.rs a_finger_that_lands_as_the_controls_go_away_is_not_lost` |
+| A finger that sets off across drags a slider and never scrolls the page under it | `src/touch/tests.rs a_finger_that_sets_off_across_never_scrolls` |
+| Every interruption of a finger lets go of what it held: a cancelled touch, lost focus, a hidden tab, the application put away, a turned phone | `src/touch/tests.rs a_cancelled_touch_lost_focus_and_a_turned_phone_each_let_go` |
+| On-screen controls never cover the picture and are never under 24 points, whatever the surface and its insets | `src/touch/placement_tests.rs on_any_screen_controls_are_big_enough_apart_and_clear_of_the_picture` |
+| No frame runs while a native application is put away: its surface may be gone, and `resumed` comes a second time with the window already created | `src/touch/tests.rs a_match_put_away_falls_silent_and_comes_back_paused` |
+| An Android package's assets are copied out once per build, under a name taken from their contents and only when whole: a copy cut short is never read | `src/native/asset_bundle.rs a_copy_cut_short_is_made_again` |
 | A song asked for at `init` on the web may have no files yet: `GameMusic` waits and asks once they land, and a file given up on ends the wait | `tests/game_music.rs a_song_whose_files_are_still_arriving_waits_and_starts_when_they_land`, `a_song_whose_files_never_land_fails_once_and_is_not_asked_for_every_frame` |
 | A stalled download never fails by itself: every fetch needs a deadline, and an abort so it does not run on behind its retry | `src/fetch_retry.rs test_a_stalled_body_is_given_its_length_at_one_megabit_a_second` |
 | Never unify the native and wasm frame drivers: an occluded or minimized native window stops receiving redraws | — none |
@@ -93,6 +107,8 @@ Cross-cutting glue biases toward `engine_core`: `ui` defines `DrawCommand` (rend
 | Web asset preloading must populate `common::vfs` before `run_game` is called | — none |
 | Surface error streak or `DeviceLost` triggers fail-stop and halts the frame loop to prevent dead queue submission | `src/render_manager.rs surface_error_streak_latches_fatal_without_device_lost_callback` |
 | Immediate fatal halt when device is lost regardless of surface error streak | `src/render_manager.rs classify_device_lost_is_fatal_immediately_regardless_of_streak` |
+| An atlas image keeps its final screen footprint for CPU clipping even when the sprite is turned | `src/ui_integration/tests.rs image_turns_retain_the_atlas_region_and_clip_in_screen_coordinates` |
+| In a preview with an odd width or height, a centered quad can sample along texel boundaries | `src/players_menu/tests.rs preview_origins_snap_to_physical_pixels_only_with_room_to_spare` |
 | `sync_main_camera` sanitizes non-finite or negative zoom to 1.0 and deliberately excludes rotation | `src/render_manager.rs sync_main_camera_copies_position_and_sanitized_zoom_only` |
 | Multi-tab concurrent writes to save slots must merge changes on load rather than clobbering | `src/scores.rs test_concurrent_stores_merge_instead_of_clobbering` |
 | Achievement unlocks merge across concurrent managers and atomic saves leave no temp files | `src/achievements/tests.rs concurrent_managers_merge_unlocks_instead_of_clobbering` |
@@ -147,7 +163,8 @@ Cross-cutting glue biases toward `engine_core`: `ui` defines `DrawCommand` (rend
 
 ## Rendering note (Aug 2026, issue #26)
 UI draws in its own **post-tonemap pass**: game sprites render into the HDR
-target and get Reinhard-tonemapped by the bloom composite; UI batches (always
+target and get shoulder-tonemapped by the bloom composite (preserving `[0, 1]`
+authored palette colors 1:1 while compressing `> 1.0` emissives); UI batches (always
 separate from game batches in `game/render.rs`) then draw straight to the
 swapchain via `RenderManager.ui_pipeline` — authored UI colors display as
 exactly that byte (white text = 255, not 188). `render()` takes game and UI

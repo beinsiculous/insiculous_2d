@@ -24,6 +24,7 @@ impl<G: Game> EditorGame<G> {
         if !self.editor.dock_area.is_active(PanelId::ASSET_BROWSER) { self.editor.asset_browser.release_keyboard(); }
         if !self.editor.dock_area.is_active(PanelId::CONSOLE) { self.editor.console.release_keyboard(); }
         if !self.editor.dock_area.is_active(PanelId::SETTINGS) { self.editor.settings.release_keyboard(); }
+        if !self.editor.dock_area.is_active(PanelId::HIERARCHY) { self.editor.hierarchy.release_keyboard(); }
     }
 
     pub(super) fn dock_key_route(&self, key: KeyCode, modifiers: Modifiers) -> Option<KeyRoute> {
@@ -67,6 +68,7 @@ impl<G: Game> EditorGame<G> {
             self.editor.asset_browser.release_keyboard();
             self.editor.console.release_keyboard();
             self.editor.settings.release_keyboard();
+            self.editor.hierarchy.release_keyboard();
         }
         match key {
             DockKey::Cycle => self.editor.dock_area.cycle_tab_focus(),

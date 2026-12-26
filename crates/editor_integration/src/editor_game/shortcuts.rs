@@ -26,6 +26,7 @@ pub(super) enum KeyRoute {
     Console(super::console::ConsoleKey),
     /// The External Tools panel's key, while it holds the keyboard.
     Settings(super::settings_keys::SettingsKey),
+    Hierarchy(super::hierarchy_keys::HierarchyKey),
     DockTabs(super::dock_keys::DockKey),
     InspectorTab(ecs::EntityId),
 }
@@ -114,15 +115,10 @@ impl<G: Game> EditorGame<G> {
         // the Conductor panel and the editor: an arrow steps the tiles and never nudges an entity.
         self.release_inactive_panel_focus();
         if let Some(route) = self.dock_key_route(key, modifiers) { return route; }
-        if let Some(route) = self.asset_browser_key_route(key, modifiers) {
-            return route;
-        }
-        if let Some(route) = self.console_key_route(key) {
-            return route;
-        }
-        if let Some(route) = self.settings_key_route(key) {
-            return route;
-        }
+        if let Some(route) = self.asset_browser_key_route(key, modifiers) { return route; }
+        if let Some(route) = self.console_key_route(key) { return route; }
+        if let Some(route) = self.settings_key_route(key) { return route; }
+        if let Some(route) = self.hierarchy_key_route(key) { return route; }
         // The Conductor panel holding the keyboard decides first, Escape included; a play
         // session clears its focus, so the controls above and the game below keep theirs.
         if let Some(route) = self.conductor_key_route(key, modifiers) {
@@ -170,7 +166,7 @@ impl<G: Game> EditorGame<G> {
             KeyRoute::PlayControl(play_action) => {
                 let stopped = play_action == PlayControlAction::Stop;
                 if self.handle_play_action(play_action, ctx.world) && stopped {
-                    self.call_inner(ctx, |inner, context| inner.on_play_stopped(context));
+                    self.notify_play_stopped(ctx);
                 }
             }
             KeyRoute::ForwardToGame => {
@@ -183,6 +179,7 @@ impl<G: Game> EditorGame<G> {
             KeyRoute::AssetBrowser(browser_key) => self.run_asset_browser_key(browser_key),
             KeyRoute::Console(console_key) => self.run_console_key(console_key),
             KeyRoute::Settings(settings_key) => self.run_settings_key(settings_key),
+            KeyRoute::Hierarchy(hierarchy_key) => self.run_hierarchy_key(hierarchy_key, ctx.world),
             KeyRoute::DockTabs(key) => self.run_dock_key(key),
             KeyRoute::InspectorTab(entity) => self.enter_inspector(entity, ctx),
         }

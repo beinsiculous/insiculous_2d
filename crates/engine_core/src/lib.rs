@@ -31,6 +31,8 @@ pub mod web;
 #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
 mod bookmarks;
 mod game;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native;
 #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
 mod scene_edit;
 #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
@@ -62,6 +64,7 @@ pub mod gamepad_backend;
 pub mod input_settings_io;
 pub mod user_settings;
 pub mod room_cue;
+pub mod party_seats;
 pub mod save_store;
 pub mod scores;
 pub mod sound_emitters;
@@ -80,7 +83,11 @@ pub mod ui_element_system;
 pub mod menu_input;
 pub mod menu_panel;
 pub mod title_art;
+pub mod touch;
 pub mod pause;
+pub mod players;
+#[cfg(feature = "player-menu")]
+pub mod players_menu;
 pub mod settings_menu;
 pub mod spawn_helpers;
 #[cfg(feature = "physics")]
@@ -114,7 +121,7 @@ pub struct EditorInspection {
     pub primary: Option<ecs::EntityId>,
 }
 
-pub use game::{run_game, sprite_draw_position, Game};
+pub use game::{focused_control_to_json, run_game, sprite_draw_position, FocusedControlPayload, Game};
 pub use scene::Scene;
 pub use lifecycle::{Lifecycle, LifecycleManager, LifecycleState};
 pub use assets::{
@@ -141,6 +148,15 @@ macro_rules! game_root {
         $crate::assets::game_root_from(env!("CARGO_MANIFEST_DIR"))
     };
 }
+
+/// The game's assets and saves directories ([`GamePlaces`](native::GamePlaces)) on a desktop
+/// and an iPhone. A macro for the reason [`game_root!`] is one.
+#[macro_export]
+macro_rules! game_places {
+    () => {
+        $crate::native::GamePlaces::from_root($crate::game_root!())
+    };
+}
 pub use scene_serializer::{save_scene_to_file, serialize_to_ron, world_to_scene_data};
 pub use render_manager::{main_camera_pose, main_camera_position, RenderManager};
 pub use window_manager::{WindowConfig, WindowManager};
@@ -149,6 +165,7 @@ pub use game_config::GameConfig;
 pub use localization::{LocaleFile, Strings, FALLBACK_LOCALE};
 pub use ui_element_system::{draw_ui_elements, UiButtonPressed, UiElementsHidden};
 pub use menu_panel::{MenuMouse, MenuPanel, MenuStyle};
+pub use touch::{TouchControls, TouchLayout, TouchView};
 pub use title_art::{draw_title_art, title_layout, TitleArt, TitleLayout, TitleMenu};
 pub use pause::{PauseAction, PauseMenu, PauseMenuLabels};
 pub use settings_menu::{

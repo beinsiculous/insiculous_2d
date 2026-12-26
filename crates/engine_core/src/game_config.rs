@@ -40,6 +40,12 @@ pub struct GameConfig {
     pub width: u32,
     /// Window height in pixels
     pub height: u32,
+    /// Optional minimum inner size `(width, height)` for native desktop windows
+    /// (default `None`). Opt-in for fixed-playfield games so resizing cannot
+    /// crop paddles or board edges; clamped to the monitor on smaller displays
+    /// and ignored on the web and in the editor.
+    #[serde(default)]
+    pub min_size: Option<(u32, u32)>,
     /// Target frames per second (0 = unlimited)
     pub target_fps: u32,
     /// Background clear color (RGBA)
@@ -153,6 +159,10 @@ pub struct GameConfig {
     /// Wayland ignore a window icon.
     #[serde(default)]
     pub window_icon: Option<String>,
+    /// The on-screen controls a touch screen shows (default: none, and touches are
+    /// ignored).
+    #[serde(default)]
+    pub touch_controls: Option<crate::touch::TouchControls>,
 }
 
 impl Default for GameConfig {
@@ -161,6 +171,7 @@ impl Default for GameConfig {
             title: "Insiculous 2D Game".to_string(),
             width: 800,
             height: 600,
+            min_size: None,
             target_fps: 60,
             clear_color: [0.1, 0.1, 0.15, 1.0],
             resizable: true,
@@ -185,6 +196,7 @@ impl Default for GameConfig {
             surface_follows_web_box: false,
             startup_splashes: Vec::new(),
             window_icon: None,
+            touch_controls: None,
         }
     }
 }
@@ -202,6 +214,19 @@ impl GameConfig {
     pub fn with_size(mut self, width: u32, height: u32) -> Self {
         self.width = width;
         self.height = height;
+        self
+    }
+
+    /// Set a minimum inner size for native desktop windows (see `min_size`).
+    pub fn with_min_size(mut self, width: u32, height: u32) -> Self {
+        self.min_size = Some((width, height));
+        self
+    }
+
+    /// Prevent a native desktop window from shrinking below the configured
+    /// playfield size (`width`, `height`), clamping to the display when smaller.
+    pub fn with_min_playfield_size(mut self) -> Self {
+        self.min_size = Some((self.width, self.height));
         self
     }
 
@@ -387,6 +412,13 @@ impl GameConfig {
     /// Give the native window this PNG as its icon (see the field).
     pub fn with_window_icon(mut self, path: impl Into<String>) -> Self {
         self.window_icon = Some(path.into());
+        self
+    }
+
+    /// Declare the controls a touch screen shows (see `touch_controls`). They hold player
+    /// one's actions; the engine places them clear of the picture.
+    pub fn with_touch_controls(mut self, controls: crate::touch::TouchControls) -> Self {
+        self.touch_controls = Some(controls);
         self
     }
 

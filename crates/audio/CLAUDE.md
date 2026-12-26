@@ -140,6 +140,8 @@ returns the existing device-initialization error. Native output uses rodio's def
 ## Pitfalls and their guard tests
 | Pitfall | Guard Test |
 |---|---|
+| A hidden page's game runs on: what it starts while suspended starts held, before any frame, and what it pauses then stays paused at the resume | `src/manager/suspension_tests.rs a_sound_started_while_suspended_waits_for_the_resume`, `src/manager/suspension_tests.rs what_the_game_pauses_while_suspended_stays_paused`, `src/manager/suspension_tests.rs a_song_started_while_suspended_waits_for_the_resume` |
+| A phone puts the application away with everything playing: `suspend` holds every sink and the song, and `resume` plays on only what it held, so music the game had paused stays paused | `src/manager/suspension_tests.rs music_the_game_had_paused_stays_paused`, `src/manager/suspension_tests.rs a_song_plays_on_only_if_the_suspension_paused_it` |
 | `AudioOutput`'s `device: MixerDeviceSink` must be kept alive; dropping it kills all audio playback | — none |
 | `AudioManager` on wasm32 must start disabled because browsers gate audio behind a user gesture, enabling on first user interaction | `src/manager/tests.rs test_enable_output_keeps_handles_ids_buses_and_pending_music_whatever_the_outcome` |
 | Clamping volume and speed at point of use: `SoundSettings` fields are public, so out-of-range volume or speed must be clamped before reaching sinks | `src/manager/tests.rs test_sound_settings_clamp_volume_to_unit_range_and_floor_speed_at_a_tenth` |

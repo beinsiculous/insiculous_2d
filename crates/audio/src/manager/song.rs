@@ -396,6 +396,10 @@ impl AudioManager {
         }
         log::info!("Playing song: {}", playback.label);
         self.songs.playback = Some(playback);
+        if self.is_suspended() {
+            self.pause_song();
+            self.resume_song();
+        }
     }
 
     fn song_output(&self, source: ConductorSource) -> SongOutput {

@@ -86,6 +86,9 @@ impl AudioManager {
         let sink = self.start_sink(output, source, base_volume, self.music_volume, looping);
 
         self.music_sink = Some(sink);
+        if let Some(suspension) = &mut self.suspension {
+            suspension.music_plays_on = true;
+        }
         self.music_base_volume = base_volume;
 
         log::info!("Playing music: {} (looping: {})", path.display(), looping);
@@ -130,6 +133,9 @@ impl AudioManager {
 
     /// Pause the current background music.
     pub fn pause_music(&mut self) {
+        if let Some(suspension) = &mut self.suspension {
+            suspension.music_plays_on = false;
+        }
         if let Some(ref sink) = self.music_sink {
             sink.pause();
         }
@@ -137,6 +143,10 @@ impl AudioManager {
 
     /// Resume the paused background music.
     pub fn resume_music(&mut self) {
+        if let Some(suspension) = &mut self.suspension {
+            suspension.music_plays_on = true;
+            return;
+        }
         if let Some(ref sink) = self.music_sink {
             sink.play();
         }

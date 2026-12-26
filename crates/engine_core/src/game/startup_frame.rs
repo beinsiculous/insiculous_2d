@@ -7,7 +7,7 @@
 use glam::Vec2;
 use ui::DrawCommand;
 
-use super::{Game, GameRunner};
+use super::{build_context, Game, GameRunner};
 
 /// Whether nobody can see the game: a hidden browser tab. A native window never
 /// counts as hidden.
@@ -51,5 +51,28 @@ impl<G: Game> GameRunner<G> {
         let ui_commands = self.update_ui_end();
         self.update_input_end();
         Some(ui_commands)
+    }
+
+    /// The game's `init`, once, before the first `update` or a key handler
+    /// reaches the game, whichever comes first. No frame has elapsed, so its
+    /// `delta_time` is zero on every path. Its requests are absorbed and also
+    /// held for the first `update`; the font it set is captured as the one
+    /// locale switches restore to, before any locale font applies.
+    pub(crate) fn initialize_if_needed(&mut self, window_size: Vec2) {
+        if self.initialized {
+            return;
+        }
+        let Some(asset_manager) = self.asset_manager.as_mut() else {
+            return;
+        };
+        let mut ctx = build_context!(self, asset_manager, 0.0, window_size);
+        self.game.init(&mut ctx);
+        let outcome = ctx.into_outcome();
+        // The stash is `init`'s own asks; `absorb` folds a later handler's in.
+        self.init_requests = Some(outcome.requests.clone());
+        self.absorb(outcome);
+        self.initialized = true;
+        self.localization.base_font = self.ui.default_font();
+        self.capture_and_apply_post_init_settings();
     }
 }

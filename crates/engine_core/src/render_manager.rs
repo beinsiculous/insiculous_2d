@@ -173,6 +173,24 @@ impl RenderManager {
         self.renderer.is_some()
     }
 
+    /// Give the surface up while the application is off the screen; frames are skipped.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn release_surface(&mut self) {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.release_surface();
+        }
+    }
+
+    /// Present to `window` again if the surface was given up.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn restore_surface(&mut self, window: Arc<Window>) -> Result<(), RendererError> {
+        self.surface_error_streak = 0;
+        match &mut self.renderer {
+            Some(renderer) if !renderer.has_surface() => renderer.attach_surface(window),
+            _ => Ok(()),
+        }
+    }
+
     /// Resize the renderer surface.
     ///
     /// Updates both the renderer surface and camera viewport.
@@ -263,6 +281,10 @@ impl RenderManager {
             ui_batches,
         ) {
             Ok(_) => {
+                #[cfg(all(feature = "player-menu", target_arch = "wasm32"))]
+                if renderer.presented_last_frame() {
+                    crate::players_menu::access::frame_presented();
+                }
                 self.note_render_success();
                 Ok(())
             }
@@ -331,15 +353,26 @@ impl RenderManager {
     /// main-camera entity are untouched, and games can still override
     /// `ctx.camera` in `render()` afterwards.
     pub fn sync_main_camera(&mut self, world: &World) {
-        if let Some((position, zoom)) = main_camera_pose(world) {
-            self.camera.position = position;
-            self.camera.zoom = zoom;
-        }
+        apply_main_camera(&mut self.camera, world);
     }
 
     /// Set the camera viewport size.
     pub fn set_viewport_size(&mut self, width: f32, height: f32) {
         self.camera.viewport_size = Vec2::new(width, height);
+    }
+
+    /// The crop for a frame just submitted. Backpressure and surface recovery
+    /// can both return success without presenting a new image.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn presented_picture(&self, picture: common::Rect) -> Option<[u32; 4]> {
+        let renderer = self.renderer.as_ref()?;
+        if !renderer.presented_last_frame() || self.is_fatal() {
+            return None;
+        }
+        let rect =
+            renderer::scissor::quantize_rect(picture.x, picture.y, picture.width, picture.height);
+        renderer::scissor::clamp_scissor(rect, renderer.surface_width(), renderer.surface_height())
+            .map(|(x, y, width, height)| [x, y, width, height])
     }
 
     /// Get the current surface width.
@@ -406,6 +439,13 @@ pub fn main_camera_position(world: &World) -> Option<Vec2> {
     main_camera_pose(world).map(|(position, _)| position)
 }
 
+pub(crate) fn apply_main_camera(camera: &mut Camera, world: &World) {
+    if let Some((position, zoom)) = main_camera_pose(world) {
+        camera.position = position;
+        camera.zoom = zoom;
+    }
+}
+
 /// Position AND zoom of the main-camera entity (the full pose the render
 /// path honors — rotation is deliberately excluded, see
 /// [`RenderManager::sync_main_camera`]).
@@ -450,6 +490,14 @@ mod tests {
         ] {
             assert_eq!(classify_render_error(error, streak), action, "{error:?} at streak {streak}");
         }
+    }
+
+    #[test]
+    fn a_missing_surface_has_no_picture_to_share() {
+        let mut manager = RenderManager::new();
+        assert!(manager.render(&[], &[], &HashMap::new()).is_err());
+        let picture = common::Rect::new(0.5, 1.5, 80.0, 60.0);
+        assert_eq!(manager.presented_picture(picture), None);
     }
 
     #[test]

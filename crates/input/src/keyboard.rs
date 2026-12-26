@@ -1,7 +1,10 @@
 //! Keyboard input handling.
 
 use crate::button_tracker::ButtonTracker;
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::{KeyCode, NativeKeyCode, PhysicalKey};
+
+/// Android's Back, `AKEYCODE_BACK`, which winit has no key code for.
+const ANDROID_BACK: u32 = 4;
 
 /// Represents the state of a keyboard
 #[derive(Debug, Default, Clone)]
@@ -61,10 +64,12 @@ impl KeyboardState {
     }
 }
 
-/// Convert a winit physical key to a key code
+/// Convert a winit physical key to a key code. Android's Back is Escape, so it cancels
+/// and pauses wherever Escape does.
 pub fn convert_physical_key(key: PhysicalKey) -> Option<KeyCode> {
     match key {
         PhysicalKey::Code(code) => Some(code),
+        PhysicalKey::Unidentified(NativeKeyCode::Android(ANDROID_BACK)) => Some(KeyCode::Escape),
         _ => None,
     }
 }
@@ -72,7 +77,6 @@ pub fn convert_physical_key(key: PhysicalKey) -> Option<KeyCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use winit::keyboard::NativeKeyCode;
 
     /// The winit boundary: a winit upgrade that changes `PhysicalKey` breaks
     /// here, not silently in every game's key handling.
@@ -83,5 +87,13 @@ mod tests {
 
         assert_eq!(convert_physical_key(known), Some(KeyCode::KeyA));
         assert_eq!(convert_physical_key(unknown), None);
+    }
+
+    #[test]
+    fn androids_back_is_escape_and_its_other_unnamed_keys_are_nothing() {
+        let android = |code| convert_physical_key(PhysicalKey::Unidentified(NativeKeyCode::Android(code)));
+        const HEADSET_HOOK: u32 = 79;
+        assert_eq!(android(ANDROID_BACK), Some(KeyCode::Escape));
+        assert_eq!(android(HEADSET_HOOK), None);
     }
 }

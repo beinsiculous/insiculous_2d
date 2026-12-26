@@ -54,11 +54,13 @@ impl Game for SettingsTestGame {
         }
         self.last_update = self.menu.update(ctx);
         let style = MenuStyle::from_theme(&ChaosTheme::for_mode(ChaosMode::Normal));
+        #[cfg(feature = "player-menu")]
+        ctx.ui.set_menu_selection("PAUSED", "Settings");
         self.menu.draw_in_context(ctx, &style);
     }
 }
 
-fn sample_descriptor() -> SettingsDescriptor {
+pub(super) fn sample_descriptor() -> SettingsDescriptor {
     SettingsDescriptor::new()
         .with_player_count(2)
         .with_action(ActionLabel::new(
@@ -138,6 +140,8 @@ fn audio_visual_and_per_game_override_controls_update_settings_and_apply_live() 
     tap_key(&mut harness, KeyCode::Enter);
     harness.context(|_, ctx| {
         assert!(ctx.settings.uses_game_av_overrides());
+        #[cfg(feature = "player-menu")]
+        assert!(ctx.ui.menu_selection().contains("Per-Game A/V Overrides"));
     });
 
     // Move down to Master Volume (row 1) and step left twice (-10%).
@@ -145,6 +149,8 @@ fn audio_visual_and_per_game_override_controls_update_settings_and_apply_live() 
     tap_key(&mut harness, KeyCode::ArrowLeft);
     tap_key(&mut harness, KeyCode::ArrowLeft);
     harness.context(|_, ctx| {
+        #[cfg(feature = "player-menu")]
+        assert_eq!(ctx.ui.menu_selection(), "Audio. Master Volume. 90%");
         assert!((ctx.settings.effective().master_volume - 0.90).abs() < 0.01);
         assert!((ctx.settings.studio().master_volume - 1.0).abs() < 0.01);
     });
@@ -257,6 +263,12 @@ fn controls_capture_binds_keyboard_and_b_button_and_cancels_cleanly_on_escape() 
     // Arm capture for MoveUp with Enter (must NOT capture Enter itself).
     tap_key(&mut harness, KeyCode::Enter);
     assert!(harness.game().menu.is_capturing());
+
+    #[cfg(feature = "player-menu")]
+    harness.context(|_, ctx| {
+        let label = ctx.ui.menu_selection();
+        assert!(label.contains("Move Up") && label.contains("Press input"), "{label}");
+    });
 
     // Cancel capture with Escape: exits capture WITHOUT closing SettingsMenu.
     tap_key(&mut harness, KeyCode::Escape);

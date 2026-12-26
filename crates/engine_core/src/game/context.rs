@@ -5,6 +5,8 @@ macro_rules! build_context {
         crate::contexts::GameContext {
             input: &$runner.input,
             key_auto_repeat: false,
+            #[cfg(feature = "player-menu")]
+            player_access: &mut $runner.player_access,
             players: &mut $runner.player_input,
             settings: &mut $runner.settings,
             world: &mut $runner.scene.world,
@@ -15,6 +17,10 @@ macro_rules! build_context {
             ui: &mut $runner.ui,
             delta_time: $delta_time,
             window_size: $window_size,
+            render_camera: $runner.render_manager.camera(),
+            host_camera: None,
+            play_started: false,
+            touch: $runner.touch.view(),
             display_scale: $runner.window_manager.display_scale(),
             ui_scale_for_engine_tail: None,
             chaos_mode: $runner.config.chaos_mode,

@@ -118,11 +118,53 @@ pub fn pair_slots(
     ]
 }
 
+/// Minimum control-column width for a side-by-side Vec2 pair or 2×2 RGBA grid.
+/// Below this (inspector narrower than ~280 pt), paired inputs stack one per row
+/// so every numeric value stays whole instead of truncating.
+pub const PAIR_SIDE_BY_SIDE_MIN_WIDTH: f32 = 156.0;
+
+/// Whether a paired row (Vec2 or RGBA) stacks vertically in `layout`.
+pub fn pair_is_stacked(layout: &RowLayout) -> bool {
+    layout.available() < PAIR_SIDE_BY_SIDE_MIN_WIDTH
+}
+
+/// Vertical space a Vec2 field occupies in `layout`: one row side-by-side, or
+/// a label row plus stacked X and Y rows when narrow.
+pub fn vec2_block_height(layout: &RowLayout, style: &EditableFieldStyle) -> f32 {
+    if pair_is_stacked(layout) {
+        style.row_height * 3.0
+    } else {
+        style.row_height
+    }
+}
+
 /// Vertical space a color field occupies: two channel rows plus the paddings
 /// the drawing code uses (replaces the old `row_height * 1.8` fudge).
 pub fn color_block_height(style: &EditableFieldStyle) -> f32 {
     // top pad + row + inner gap + row + bottom pad
     2.0 + style.color_input_height + 4.0 + style.color_input_height + 4.0
+}
+
+/// Vertical space a color field occupies in `layout`: swatch plus 2×2 grid
+/// beside the label when wide, or a label row above the swatch and 2×2 grid
+/// when narrow.
+pub fn color_block_height_for(layout: &RowLayout, style: &EditableFieldStyle) -> f32 {
+    if pair_is_stacked(layout) {
+        style.row_height + color_block_height(style)
+    } else {
+        color_block_height(style)
+    }
+}
+
+/// One stacked badge+input slot filling `layout`'s control span up to `max_w`.
+pub fn stacked_slot(layout: &RowLayout, badge_width: f32, max_w: f32) -> PairSlot {
+    let input_width = (layout.available() - badge_width - GAP)
+        .clamp(MIN_INPUT_WIDTH, max_w.max(MIN_INPUT_WIDTH));
+    PairSlot {
+        badge_x: layout.control_x,
+        input_x: layout.control_x + badge_width + GAP,
+        input_width,
+    }
 }
 
 /// Derive a drag-scrub / arrow-nudge step from a field's soft range: about

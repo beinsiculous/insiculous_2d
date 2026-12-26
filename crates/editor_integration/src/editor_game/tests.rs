@@ -111,7 +111,7 @@ fn test_pending_title_update_only_on_change() {
 
 /// Run `Game::render` against a headless render context and return the
 /// camera and scissor it wrote.
-fn render_with(editor_game: &mut super::EditorGame<super::test_support::DummyGame>, window_size: Vec2)
+pub(super) fn render_with<G: engine_core::Game>(editor_game: &mut super::EditorGame<G>, window_size: Vec2)
     -> (common::Camera, Option<common::Rect>) {
     let world = World::new();
     let mut sprites = renderer::sprite::SpriteBatcher::new();

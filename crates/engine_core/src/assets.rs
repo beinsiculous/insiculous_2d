@@ -411,6 +411,12 @@ impl AssetManager {
         self.texture_manager.texture_size(handle)
     }
 
+    /// Compare loaded sprites, including procedural and headless textures.
+    #[cfg(feature = "player-menu")]
+    pub(crate) fn same_size_and_filters(&self, first: TextureHandle, second: TextureHandle) -> bool {
+        self.texture_manager.same_size_and_filters(first, second)
+    }
+
     /// Check if a texture exists
     pub fn has_texture(&self, handle: TextureHandle) -> bool {
         self.texture_manager.has_texture(handle)

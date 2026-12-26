@@ -71,6 +71,13 @@ impl PhysicsSystem {
                 self.baselines
                     .insert(entity, PushedState { position, rotation, body: Some(rigid_body), collider: None });
             } else {
+                let authoritative_handle = self.physics_world.rigid_body_handle(entity);
+                if rigid_body.handle != authoritative_handle {
+                    rigid_body.handle = authoritative_handle;
+                    if let Some(live_body) = world.get_mut::<RigidBody>(entity) {
+                        live_body.handle = authoritative_handle;
+                    }
+                }
                 match self.baselines.get_mut(&entity) {
                     Some(baseline) => {
                         // External Transform2D edit → teleport the live body.
@@ -107,18 +114,67 @@ impl PhysicsSystem {
 
             // Collider: add when missing, rebuild when edited, drop when removed.
             self.sync_collider(world, entity, true);
-        } else if world.get::<Collider>(entity).is_some() {
-            // Collider without rigid body (static collision geometry).
-            // Note: standalone colliders are placed by their offset only, so
-            // Transform2D edits don't apply to them (pre-existing behavior);
-            // shape/property edits still rebuild.
+        } else if let Some(collider_offset) = world.get::<Collider>(entity).map(|collider| collider.offset) {
+            let (position, rotation) = transform
+                .as_ref()
+                .map(|t| (t.position, t.rotation))
+                .unwrap_or((Vec2::ZERO, 0.0));
+            // If a RigidBody was removed (or an added one undone) while its
+            // Collider remained, tear down the old body before rebuilding as
+            // standalone static collision geometry at the entity's transform.
+            if self.physics_world.has_rigid_body(entity) {
+                self.physics_world.remove_entity(entity);
+                self.pending_ops.retain(|(queued, _)| *queued != entity);
+                self.baselines.remove(&entity);
+                self.pushed_edits_last_update += 1;
+            }
+            let pose_changed = self
+                .baselines
+                .get(&entity)
+                .is_some_and(|baseline| baseline.position != position || baseline.rotation != rotation);
             self.baselines.entry(entity).or_insert(PushedState {
-                position: Vec2::ZERO,
-                rotation: 0.0,
+                position,
+                rotation,
                 body: None,
                 collider: None,
             });
+            let previous_collider = self
+                .baselines
+                .get(&entity)
+                .and_then(|baseline| baseline.collider.as_ref())
+                .and_then(|collider| collider.handle);
             self.sync_collider(world, entity, false);
+            let current_offset = world
+                .get::<Collider>(entity)
+                .map(|collider| collider.offset)
+                .unwrap_or(collider_offset);
+            let new_collider = self
+                .baselines
+                .get(&entity)
+                .and_then(|baseline| baseline.collider.as_ref())
+                .and_then(|collider| collider.handle);
+            if pose_changed || new_collider != previous_collider {
+                self.physics_world
+                    .set_standalone_collider_transform(entity, position, rotation, current_offset);
+                if let Some(baseline) = self.baselines.get_mut(&entity) {
+                    baseline.position = position;
+                    baseline.rotation = rotation;
+                }
+                if pose_changed && new_collider == previous_collider {
+                    self.pushed_edits_last_update += 1;
+                }
+            }
+        } else {
+            let had_physics = self.physics_world.has_rigid_body(entity)
+                || self.physics_world.has_collider(entity);
+            if had_physics || self.baselines.contains_key(&entity) {
+                self.physics_world.remove_entity(entity);
+                self.pending_ops.retain(|(queued, _)| *queued != entity);
+                self.baselines.remove(&entity);
+                if had_physics {
+                    self.pushed_edits_last_update += 1;
+                }
+            }
         }
     }
 

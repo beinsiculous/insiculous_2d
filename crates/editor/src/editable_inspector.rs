@@ -1,12 +1,6 @@
 //! Editable component inspector with field modification support.
-//!
-//! This module provides editable UI widgets for modifying component
-//! properties directly in the editor. Supports all common component
-//! field types used in Transform2D, Sprite, RigidBody, and Collider.
-//! Field identity and styling types live in [`crate::field_style`]; horizontal
-//! placement is computed by the pure [`crate::row_layout`] module so controls
-//! track the panel's actual width; Vec2/color composite rows live in
-//! [`crate::composite_rows`].
+//! Field identity and styling live in [`crate::field_style`]; horizontal layout in
+//! [`crate::row_layout`]; Vec2/color composite rows in [`crate::composite_rows`].
 
 use std::ops::RangeInclusive;
 
@@ -17,7 +11,7 @@ pub use crate::composite_rows::{edit_color, edit_vec2};
 pub use crate::field_style::{EditResult, EditableFieldStyle, FieldEdit, FieldId, WidgetSlot};
 use crate::inspector::InspectorStyle;
 pub use crate::inspector_toggles::{ColorRowFrame, InspectorToggles};
-use crate::row_layout::{color_block_height, field_row, scrub_step, RowLayout};
+use crate::row_layout::{color_block_height_for, field_row, scrub_step, vec2_block_height, RowLayout};
 
 /// One inspector render pass: the UI context, the two styles and the
 /// content column every component block shares. The host builds it once
@@ -39,12 +33,8 @@ pub struct InspectorFrame<'a> {
 
 /// The disclosure markers a header and an Advanced row carry: a section
 /// that is open points down, a collapsed one points at its own name.
-const OPEN_MARKER: &str = "\u{25be}";
-const CLOSED_MARKER: &str = "\u{25b8}";
-
-/// Horizontal space at a header's right edge left to the remove [X], so a
-/// click meant for it never lands on the collapse toggle instead.
-const HEADER_REMOVE_ZONE: f32 = 24.0;
+pub(crate) const OPEN_MARKER: &str = "\u{25be}";
+pub(crate) const CLOSED_MARKER: &str = "\u{25b8}";
 
 /// Fallback content width for inspectors constructed without an explicit
 /// panel width (tests, standalone widget demos).
@@ -53,7 +43,9 @@ const DEFAULT_INSPECTOR_WIDTH: f32 = 300.0;
 pub use crate::field_widgets::{
     component_header, cycle_step, edit_bool, edit_cycle, edit_f32, edit_f32_opts, wrap_degrees,
 };
-pub(crate) use crate::field_widgets::{draw_field_label, out_of_range_warning};
+pub(crate) use crate::field_widgets::{
+    announce_inspector_change, draw_field_label, out_of_range_warning, prefix_inspector_focus,
+};
 
 // Read-only string/u32 displays live in `text_field.rs` (moved for file
 // size), re-exported from the crate root as before.
@@ -66,31 +58,35 @@ pub(crate) const NESTED_COMPONENT_STRIDE: usize = 1_000;
 ///
 /// This provides a fluent API for building inspectors for specific component types.
 pub struct EditableInspector<'a> {
-    ui: &'a mut UIContext,
-    style: &'a EditableFieldStyle,
-    component_index: usize,
-    field_index: usize,
-    current_y: f32,
-    x: f32,
-    width: f32,
+    pub(crate) ui: &'a mut UIContext,
+    pub(crate) style: &'a EditableFieldStyle,
+    pub(crate) component_index: usize,
+    pub(crate) field_index: usize,
+    pub(crate) current_y: f32,
+    pub(crate) x: f32,
+    pub(crate) width: f32,
     /// Soft-range warnings raised by this component's fields this frame;
     /// drained by the registry block into `InspectorExtras`.
     warnings: Vec<String>,
-    scroll_target: Option<&'static str>,
-    scroll_target_y: Option<f32>,
-    read_only: bool,
-    collapsed: bool,
+    pub(crate) scroll_target: Option<&'static str>,
+    pub(crate) scroll_target_y: Option<f32>,
+    pub(crate) read_only: bool,
+    pub(crate) collapsed: bool,
     advanced_open: bool,
     /// The field index this component's colour editor is open on.
     color_editor_field: Option<usize>,
     /// The colour the popup edited to, for that row to write out.
     color_editor_pending: Option<Vec4>,
-    toggles: InspectorToggles,
+    pub(crate) header_actions: Option<crate::component_header::HeaderActions>,
+    pub(crate) toggles: InspectorToggles,
+    pub(crate) current_component: Option<String>,
+    focus_mark: u32,
 }
 
 impl<'a> EditableInspector<'a> {
     /// Create a new editable inspector builder.
     pub fn new(ui: &'a mut UIContext, style: &'a EditableFieldStyle, x: f32, y: f32) -> Self {
+        let focus_mark = ui.focused_control_generation();
         Self {
             ui,
             style,
@@ -107,7 +103,10 @@ impl<'a> EditableInspector<'a> {
             advanced_open: false,
             color_editor_field: None,
             color_editor_pending: None,
+            header_actions: None,
             toggles: InspectorToggles::default(),
+            current_component: None,
+            focus_mark,
         }
     }
 
@@ -199,6 +198,8 @@ impl<'a> EditableInspector<'a> {
         let row = Rect::new(layout.pos.x, layout.pos.y, self.width, self.style.row_height);
         if self.ui.interact(id, row, true).clicked {
             self.toggles.advanced = true;
+            let state = if self.advanced_open { "closed" } else { "opened" };
+            announce_inspector_change(self.ui, self.current_component.as_deref(), &format!("Advanced {state}"));
         }
         self.advance(self.style.row_height);
         if self.advanced_open {
@@ -222,54 +223,6 @@ impl<'a> EditableInspector<'a> {
         self.current_y
     }
 
-    /// Add a component header. The header row is the section's collapse
-    /// toggle, in both states — collapsing is a view choice, not an edit.
-    pub fn header(&mut self, type_name: &str) {
-        if self.scroll_target == Some(type_name) && self.scroll_target_y.is_none() {
-            self.scroll_target_y = Some(self.current_y);
-        }
-        let marker = if self.collapsed { CLOSED_MARKER } else { OPEN_MARKER };
-        let header_y = self.current_y;
-        let header_row = Rect::new(self.x, header_y, self.width, self.style.row_height);
-        self.ui.rect_rounded(header_row, self.style.header_fill, 2.0);
-        self.current_y = component_header(
-            self.ui,
-            &format!("{marker} {type_name}"),
-            self.x,
-            header_y,
-            self.style,
-        );
-        let toggle = Rect::new(
-            self.x,
-            header_y,
-            (self.width - HEADER_REMOVE_ZONE).max(0.0),
-            self.style.row_height,
-        );
-        let toggle_id = FieldId::slot(self.component_index, WidgetSlot::Header);
-        if self.ui.interact(toggle_id, toggle, true).clicked {
-            self.toggles.header = true;
-        }
-        self.field_index = 0;
-    }
-
-    /// Add a component header with an [X] remove button.
-    ///
-    /// Returns `true` if the remove button was clicked.
-    pub fn header_with_remove(&mut self, type_name: &str) -> bool {
-        let header_y = self.current_y;
-        self.header(type_name);
-        if self.read_only {
-            return false;
-        }
-        crate::component_editors::remove_button(
-            self.ui,
-            self.component_index,
-            self.x,
-            header_y,
-            self.width,
-        )
-    }
-
     /// Position of the next field, indented from the inspector origin.
     fn field_pos(&self) -> Vec2 {
         Vec2::new(self.x + self.style.indent, self.current_y)
@@ -282,10 +235,8 @@ impl<'a> EditableInspector<'a> {
 
     /// Widget ID and row layout for the next field (subfield 0).
     fn next_field(&mut self) -> (FieldId, RowLayout) {
-        (
-            FieldId::new(self.component_index, self.field_index, 0),
-            self.row(),
-        )
+        self.focus_mark = self.ui.focused_control_generation();
+        (FieldId::new(self.component_index, self.field_index, 0), self.row())
     }
 
     /// Draw the rows of item `index` of a list this component holds, under ids of their own.
@@ -304,6 +255,11 @@ impl<'a> EditableInspector<'a> {
 
     /// Advance the field index and Y coordinate.
     fn advance(&mut self, height: f32) {
+        let generation = self.ui.focused_control_generation();
+        if generation != self.focus_mark {
+            prefix_inspector_focus(self.ui, self.current_component.as_deref());
+            self.focus_mark = generation;
+        }
         self.field_index += 1;
         self.current_y += height;
     }
@@ -436,13 +392,14 @@ impl<'a> EditableInspector<'a> {
 
     /// Add an editable Vec2 field.
     pub fn vec2(&mut self, label: &str, value: Vec2, range: RangeInclusive<f32>) -> EditResult<Vec2> {
+        let row_height = vec2_block_height(&self.row(), self.style);
         if self.is_quiet() {
-            self.quiet_row(label, &crate::read_only_rows::vec2_text(value), self.style.row_height);
+            self.quiet_row(label, &crate::read_only_rows::vec2_text(value), row_height);
             return EditResult::Unchanged;
         }
         let (id, layout) = self.next_field();
         let edit = edit_vec2(self.ui, id, label, value, range, layout, self.style);
-        self.advance(self.style.row_height);
+        self.advance(row_height);
         self.route(edit)
     }
 
@@ -572,8 +529,9 @@ impl<'a> EditableInspector<'a> {
 
     /// Add an editable color (Vec4) field.
     pub fn color(&mut self, label: &str, value: Vec4) -> EditResult<Vec4> {
+        let block_height = color_block_height_for(&self.row(), self.style);
         if self.is_quiet() {
-            self.quiet_row(label, &crate::read_only_rows::color_text(value), color_block_height(self.style));
+            self.quiet_row(label, &crate::read_only_rows::color_text(value), block_height);
             return EditResult::Unchanged;
         }
         let (id, layout) = self.next_field();
@@ -589,7 +547,7 @@ impl<'a> EditableInspector<'a> {
         if is_target {
             self.toggles.color_row_seen = Some(frame);
         }
-        self.advance(color_block_height(self.style));
+        self.advance(block_height);
         match self.color_editor_pending.filter(|_| is_target) {
             Some(edited) => EditResult::Changed(edited),
             None => row.result,

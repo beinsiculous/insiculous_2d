@@ -5,9 +5,11 @@ mod capture;
 #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
 pub use capture::CapturedFrame;
 
+mod surface;
+
 use std::sync::Arc;
 use wgpu::{
-    Adapter, CurrentSurfaceTexture, Device, Queue, Surface, SurfaceConfiguration, TextureFormat, TextureUsages,
+    Adapter, Device, Queue, Surface, SurfaceConfiguration, TextureFormat, TextureUsages,
 };
 use winit::window::Window;
 
@@ -44,8 +46,10 @@ pub struct Renderer {
     /// Kept alive for the surface's whole life: on the WebGPU backend
     /// (Chromium's Dawn) dropping the instance invalidates presentation
     /// silently — frames submit without errors but never reach the canvas.
-    _instance: wgpu::Instance,
-    surface: Surface<'static>, // 'static is safe because we control the lifetime
+    instance: wgpu::Instance,
+    /// `None` while the platform has taken the window's surface away; the device, and every
+    /// texture on it, stays.
+    surface: Option<Surface<'static>>,
     adapter: Adapter,
     device: Arc<Device>,
     queue: Arc<Queue>,
@@ -84,6 +88,7 @@ pub struct Renderer {
     device_lost: crate::device_status::DeviceLossLatch,
     /// Holds the web loop to a GPU slower than the frame rate; stays empty natively.
     unfinished_frames: crate::unfinished_frames::UnfinishedFrames,
+    presented_last_frame: bool,
     /// Set when a zero-size resize request was skipped: the next non-zero
     /// resize must reconfigure even at an unchanged size (hidden-canvas
     /// round trip on the web).
@@ -252,8 +257,8 @@ impl Renderer {
 
         Ok(Self {
             window,
-            _instance: instance,
-            surface,
+            instance,
+            surface: Some(surface),
             adapter,
             device,
             queue,
@@ -277,6 +282,7 @@ impl Renderer {
             viewport_scissor: None,
             device_lost,
             unfinished_frames: Default::default(),
+            presented_last_frame: false,
             pending_reconfigure: false,
         })
     }
@@ -330,32 +336,10 @@ impl Renderer {
         self.viewport_scissor = scissor;
     }
 
-    /// Acquire the current surface texture for rendering.
-    ///
-    /// Returns:
-    /// - `Ok(Some(frame))` - Successfully acquired frame, proceed with rendering
-    /// - `Ok(None)` - Transient error, skip this frame
-    /// - `Err(_)` - Fatal or recoverable error that needs handling
-    fn acquire_frame(&self) -> Result<Option<wgpu::SurfaceTexture>, RendererError> {
-        if self.device_lost.is_lost() {
-            return Err(RendererError::DeviceLost);
-        }
-        match self.surface.get_current_texture() {
-            CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => Ok(Some(frame)),
-            CurrentSurfaceTexture::Lost => {
-                // Surface was lost, return error so caller can recreate it
-                Err(RendererError::SurfaceError("Surface lost".to_string()))
-            }
-            // A covered or minimized window stays that way for many frames; it is not a fault.
-            CurrentSurfaceTexture::Occluded => Ok(None),
-            // A validation error has already gone to the uncaptured-error handler.
-            skipped @ (CurrentSurfaceTexture::Timeout
-            | CurrentSurfaceTexture::Outdated
-            | CurrentSurfaceTexture::Validation) => {
-                log::warn!("Surface error: {:?}, skipping frame", skipped);
-                Ok(None)
-            }
-        }
+    /// Whether the last sprite render actually presented a frame. A skipped
+    /// frame can succeed while the previously drawn pixels remain on screen.
+    pub fn presented_last_frame(&self) -> bool {
+        self.presented_last_frame
     }
 
     /// Render a frame with a sprite pipeline
@@ -368,6 +352,7 @@ impl Renderer {
         sprite_batches: &[&crate::sprite::SpriteBatch],
         ui_batches: &[&crate::sprite::SpriteBatch],
     ) -> Result<(), RendererError> {
+        self.presented_last_frame = false;
         #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
         let capture = self.capture.take();
         // A lost device must fail before prepare_sprites' write_buffer calls
@@ -389,17 +374,14 @@ impl Renderer {
             ui_pipeline.cache_texture_bind_group(crate::texture::TextureHandle::WHITE, white_texture);
         }
 
-        // Prepare sprites - update instance buffers with sprite data
         sprite_pipeline.prepare_sprites(&self.queue, sprite_batches);
         ui_pipeline.prepare_sprites(&self.queue, ui_batches);
 
-        // Get a frame (returns None if we should skip this frame)
         let frame = match self.acquire_frame()? {
             Some(frame) => frame,
             None => return Ok(()),
         };
 
-        // Swapchain view: final destination for the composite pass.
         let swapchain_view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -488,6 +470,7 @@ impl Renderer {
         self.queue
             .on_submitted_work_done(self.unfinished_frames.submitted());
         self.queue.present(frame);
+        self.presented_last_frame = true;
 
         Ok(())
     }
@@ -527,76 +510,9 @@ impl Renderer {
         self.config.height
     }
 
-    /// Get a reference to the surface (for diagnostic purposes)
-    pub fn surface(&self) -> &Surface<'_> {
-        &self.surface
-    }
-
-    /// Resize the surface and recreate the offscreen HDR / depth / bloom targets.
-    ///
-    /// Same-size requests are skipped — `surface.configure` tears down and
-    /// recreates the swapchain, and on the web ResizeObserver echoes arrive
-    /// every frame. Zero-size requests are skipped too (wgpu validation
-    /// error) but arm a forced reconfigure for the next non-zero size, so a
-    /// hidden canvas coming back at its old size still gets a fresh surface.
-    pub fn resize(&mut self, width: u32, height: u32) {
-        if self.device_lost.is_lost() {
-            return;
-        }
-        if width == 0 || height == 0 {
-            self.pending_reconfigure = true;
-            return;
-        }
-        let current = (self.config.width, self.config.height);
-        let Some((w, h)) = crate::device_status::resize_action(
-            current,
-            (width, height),
-            self.pending_reconfigure,
-        ) else {
-            return;
-        };
-        self.pending_reconfigure = false;
-        self.config.width = w;
-        self.config.height = h;
-        self.surface.configure(&self.device, &self.config);
-        self.render_targets.resize(&self.device, w, h);
-    }
-
-    /// Reconfigure surface presentation mode when `vsync` differs from the
-    /// active setting, updating `self.config.present_mode` so later resizes and
-    /// surface recreations preserve the choice. No-op if unchanged or device lost.
-    pub fn set_vsync(&mut self, vsync: bool) {
-        if self.device_lost.is_lost() {
-            return;
-        }
-        let target = if vsync {
-            wgpu::PresentMode::Fifo
-        } else {
-            wgpu::PresentMode::AutoNoVsync
-        };
-        if self.config.present_mode == target {
-            return;
-        }
-        self.config.present_mode = target;
-        self.surface.configure(&self.device, &self.config);
-    }
-
-    /// Whether the surface is currently configured for vsync (`PresentMode::Fifo`).
-    pub fn vsync(&self) -> bool {
-        self.config.present_mode == wgpu::PresentMode::Fifo
-    }
-
-    /// Handle surface lost error by recreating the surface
-    pub fn recreate_surface(&mut self) -> Result<(), RendererError> {
-        // A lost device turns "recreate" into an immediate fatal error —
-        // reconfiguring a dead device is more traffic at a dead queue.
-        if self.device_lost.is_lost() {
-            return Err(RendererError::DeviceLost);
-        }
-        // Reconfigure the surface
-        self.surface.configure(&self.device, &self.config);
-        log::debug!("Surface recreated after loss");
-        Ok(())
+    /// The surface, `None` while the platform has taken it away (for diagnostic purposes).
+    pub fn surface(&self) -> Option<&Surface<'static>> {
+        self.surface.as_ref()
     }
 
     /// Has wgpu reported the GPU device lost? Once true, every render-path

@@ -36,6 +36,7 @@ use renderer::sprite::SpriteBatcher;
 mod harness;
 mod app_handler;
 mod context;
+pub(crate) mod editor_focus;
 pub(super) use context::build_context;
 // `pub(crate)` for `step_world_systems`: the scripting tests drive the tail's
 // system order rather than a copy of it.
@@ -49,9 +50,14 @@ mod tiled_sprite;
 mod save_documents;
 mod settings_sync;
 mod startup_frame;
+#[cfg(not(target_arch = "wasm32"))]
+mod audio_reconnect;
+#[cfg(not(target_arch = "wasm32"))]
+mod suspension;
+mod touch;
 #[cfg(target_arch = "wasm32")]
 mod web;
-
+pub use editor_focus::{focused_control_to_json, FocusedControlPayload};
 pub use game_trait::Game;
 pub use render::sprite_draw_position;
 pub use tiled_sprite::append_tiled_sprite;
@@ -80,9 +86,7 @@ use crate::Scene;
 /// struct MyGame;
 ///
 /// impl Game for MyGame {
-///     fn update(&mut self, _ctx: &mut GameContext) {
-///         // Game logic here
-///     }
+///     fn update(&mut self, _ctx: &mut GameContext) {}
 /// }
 ///
 /// fn main() {
@@ -97,6 +101,8 @@ pub fn run_game<G: Game>(game: G, config: GameConfig) -> Result<(), crate::Engin
     #[cfg(not(target_arch = "wasm32"))]
     let (config, export) = {
         let mut config = config;
+        // A phone has one window, the screen's size, and its own idea of when to draw.
+        config.allow_window_settings &= !cfg!(any(target_os = "android", target_os = "ios"));
         let export = manifest_export_path()
             .map_err(|e| crate::EngineError::InitializationError(e.to_string()))?;
         if export.is_some() {
@@ -122,7 +128,10 @@ pub fn run_game<G: Game>(game: G, config: GameConfig) -> Result<(), crate::Engin
         return Ok(());
     }
 
-    let event_loop = EventLoop::<WakeUp>::with_user_event()
+    let mut event_loop = EventLoop::<WakeUp>::with_user_event();
+    #[cfg(target_os = "android")]
+    crate::native::android::attach(&mut event_loop)?;
+    let event_loop = event_loop
         .build()
         .map_err(|e| crate::EngineError::InitializationError(e.to_string()))?;
 
@@ -150,8 +159,8 @@ pub fn run_game<G: Game>(game: G, config: GameConfig) -> Result<(), crate::Engin
     Ok(())
 }
 
-/// The event that drives a frame when animation frames are not coming — a
-/// hidden browser tab. Native builds never send one.
+/// Drives a frame when animation frames are not coming, in a hidden browser tab. Native builds
+/// never send one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WakeUp;
 
@@ -163,21 +172,21 @@ pub struct WakeUp;
 /// - `RenderManager`: Renderer lifecycle and sprite rendering
 /// - `AssetManager`: Texture and asset loading
 /// - `AudioManager`: Sound playback
-/// - `GameLoopManager`: Frame timing and delta calculation
+/// - `GameLoopManager`: Frame timing
 pub(crate) struct GameRunner<G: Game> {
-    /// The user's game implementation
+    #[cfg(feature = "player-menu")]
+    player_access: crate::players_menu::access::Access,
     game: G,
-    /// Game configuration (title, size, etc.)
     config: GameConfig,
-    /// Window management
     window_manager: WindowManager,
-    /// Rendering management
     render_manager: RenderManager,
-    /// Asset loading and management
     asset_manager: Option<AssetManager>,
     /// Audio playback management. Falls back to a disabled (no-op) manager
     /// when no audio device is available, so the game always runs.
     audio_manager: AudioManager,
+    /// Spaced reconnect probes after a native output stream is lost.
+    #[cfg(not(target_arch = "wasm32"))]
+    audio_reconnect: audio_reconnect::AudioReconnect,
     /// The song sources the game triggers under, reconciled against the world in the
     /// frame tail.
     sound_sources: crate::sound_sources::SoundSources,
@@ -185,8 +194,9 @@ pub(crate) struct GameRunner<G: Game> {
     sound_emitters: crate::sound_emitters::SoundEmitters,
     #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
     harness: harness::Harness,
-    /// Input handling
     input: InputHandler,
+    /// The on-screen controls and the fingers on them.
+    touch: crate::touch::TouchScreen,
     /// Gamepad hardware backend (gilrs); disabled no-op when unavailable.
     gamepad_backend: crate::gamepad_backend::GamepadBackend,
     /// Player-aware input bindings (universal per-player mapping layer),
@@ -219,6 +229,8 @@ pub(crate) struct GameRunner<G: Game> {
     /// and read only on the web, where the frame rate is the browser's.
     #[cfg(target_arch = "wasm32")]
     idle_seconds: f32,
+    #[cfg(target_arch = "wasm32")]
+    editor_focus_sync: editor_focus::EditorFocusSync,
     /// Engine time multiplier mirrored onto `GameContext.time_scale`
     /// (read-write, persisted like chaos_mode). Scales particle stepping.
     time_scale: f32,
@@ -228,6 +240,9 @@ pub(crate) struct GameRunner<G: Game> {
     /// driver stops the loop instead of submitting to a dead queue — the
     /// failure mode that crashed Firefox's parent-process WebGPU.
     render_fatal: bool,
+    /// The platform has put the application away, and no frame runs.
+    #[cfg(not(target_arch = "wasm32"))]
+    suspended: bool,
     /// Main game scene containing ECS world
     scene: Scene,
     /// Achievement / trophy manager
@@ -277,11 +292,8 @@ pub(crate) struct GameRunner<G: Game> {
     scripts: crate::scripting::ScriptRunner,
 }
 
-
 impl<G: Game> GameRunner<G> {
     fn new(game: G, config: GameConfig) -> Self {
-        // Audio init failure is non-fatal: falls back to a disabled manager
-        // whose playback calls are no-ops, so init()/update() always run.
         Self::with_audio_manager(game, config, AudioManager::new_or_disabled())
     }
 
@@ -322,18 +334,25 @@ impl<G: Game> GameRunner<G> {
         #[cfg(feature = "physics")]
         game.register_scripts(scripts.registry_mut());
 
+        let touch = touch::screen_for(&config);
+
         Self {
             game,
             config,
+            #[cfg(feature = "player-menu")]
+            player_access: Default::default(),
             window_manager,
             render_manager: RenderManager::new(),
             asset_manager: None,
             audio_manager,
+            #[cfg(not(target_arch = "wasm32"))]
+            audio_reconnect: audio_reconnect::AudioReconnect::default(),
             sound_sources: crate::sound_sources::SoundSources::new(),
             sound_emitters: crate::sound_emitters::SoundEmitters::new(),
             #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
             harness: harness::Harness::default(),
             input: InputHandler::new(),
+            touch,
             gamepad_backend: crate::gamepad_backend::GamepadBackend::new_or_disabled(),
             player_input,
             settings,
@@ -349,9 +368,13 @@ impl<G: Game> GameRunner<G> {
             audio_gesture_attempts: 0,
             #[cfg(target_arch = "wasm32")]
             idle_seconds: 0.0,
+            #[cfg(target_arch = "wasm32")]
+            editor_focus_sync: editor_focus::EditorFocusSync::default(),
             time_scale: 1.0,
             requests: crate::contexts::FrameRequests::default(),
             render_fatal: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            suspended: false,
             scene: Scene::new("main"),
             achievements,
             scores,
@@ -382,7 +405,6 @@ impl<G: Game> GameRunner<G> {
             renderer::RendererError::WindowCreationError("No window".to_string())
         })?;
 
-        // Initialize render manager
         let vsync = if self.config.allow_window_settings { self.settings.effective().vsync } else { self.config.vsync };
         self.render_manager.init(
             window,
@@ -402,7 +424,6 @@ impl<G: Game> GameRunner<G> {
             self.config.height as f32,
         );
 
-        // Create asset manager with renderer's device and queue
         if let (Some(device), Some(queue)) = (self.render_manager.device(), self.render_manager.queue()) {
             let asset_config = AssetConfig::from(&self.config);
             self.asset_manager = Some(AssetManager::with_config(device, queue, asset_config));
@@ -416,7 +437,6 @@ impl<G: Game> GameRunner<G> {
         Vec2::new(w as f32, h as f32)
     }
 
-
     fn update_and_render(&mut self) {
         // Adopt the async-created renderer once its browser task lands
         // (web only; no-op after initialization).
@@ -426,6 +446,7 @@ impl<G: Game> GameRunner<G> {
         // Update game loop timing
         let delta_time = self.game_loop_manager.update();
         let wall_delta_seconds = self.game_loop_manager.raw_delta_time();
+        self.settle_touch_screen();
         let window_size = self.window_size();
 
         // Check if managers are available (audio is optional)
@@ -499,8 +520,13 @@ impl<G: Game> GameRunner<G> {
         }
         self.input.process_queued_events();
         self.input.advance_remote_timeouts(wall_delta_seconds);
+        self.touch.update(&mut self.input, &self.player_input, window_size);
 
         self.audio_manager.update_at(now);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.suspended {
+            self.audio_reconnect.poll(&mut self.audio_manager, wall_delta_seconds);
+        }
 
         if let Some(ui_commands) = self.step_startup(delta_time, window_size) {
             return ui_commands;
@@ -564,40 +590,9 @@ impl<G: Game> GameRunner<G> {
         self.post_update(delta_time, window_size);
     }
 
-    /// The game's `init`, once, before the first `update` or a key handler
-    /// reaches the game, whichever comes first. No frame has elapsed, so its
-    /// `delta_time` is zero on every path. Its requests are absorbed and also
-    /// held for the first `update`; the font it set is captured as the one
-    /// locale switches restore to, before any locale font applies.
-    pub(crate) fn initialize_if_needed(&mut self, window_size: Vec2) {
-        if self.initialized {
-            return;
-        }
-        let Some(asset_manager) = self.asset_manager.as_mut() else {
-            return;
-        };
-        let mut ctx = build_context!(self, asset_manager, 0.0, window_size);
-        self.game.init(&mut ctx);
-        let outcome = ctx.into_outcome();
-        // The stash is `init`'s own asks; `absorb` folds a later handler's in.
-        self.init_requests = Some(outcome.requests.clone());
-        self.absorb(outcome);
-        self.initialized = true;
-        self.localization.base_font = self.ui.default_font();
-        self.capture_and_apply_post_init_settings();
-    }
-
-    /// End UI frame and return draw commands
-    fn update_ui_end(&mut self) -> Vec<DrawCommand> {
-        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
-        self.draw_harness();
-        self.ui.end_frame();
-        self.ui.draw_list().commands().to_vec()
-    }
-
-    /// Clear input state for next frame
     fn update_input_end(&mut self) {
+        #[cfg(all(feature = "player-menu", not(target_arch = "wasm32")))]
+        self.player_access.finish_frame(self.window_manager.window().map(AsRef::as_ref));
         self.input.end_frame();
     }
-
 }

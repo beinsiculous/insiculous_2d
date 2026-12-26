@@ -8,8 +8,21 @@
 use std::collections::BTreeSet;
 
 use ecs::EntityId;
-use glam::Vec4;
+use glam::{Vec2, Vec4};
 use ui::Rect;
+
+use crate::context_menu::ComponentMenuAction;
+use crate::stored_component::StoredComponent;
+
+/// Request queued by an inspector header button or right-click to open the
+/// component actions context menu after the inspector walk finishes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComponentMenuRequest {
+    pub entity: EntityId,
+    pub component: String,
+    pub anchor: Vec2,
+    pub can_reset: bool,
+}
 
 /// The colour row the colour editor is open on: which entity, which
 /// component by registry type name, and which field of it.
@@ -47,6 +60,12 @@ pub struct InspectorState {
     /// Registry type names whose Advanced disclosure is open.
     advanced_open: BTreeSet<String>,
     color_editor: Option<OpenColorEditor>,
+    /// One-slot component clipboard populated by Copy on a component header.
+    component_clipboard: Option<StoredComponent>,
+    /// Pending context-menu open request from a component header.
+    pending_component_menu: Option<ComponentMenuRequest>,
+    /// Pending component action from a header button or context menu choice.
+    pending_component_action: Option<ComponentMenuAction>,
 }
 
 impl InspectorState {
@@ -179,6 +198,49 @@ impl InspectorState {
     /// Whether a close is waiting on the row's next walk.
     pub fn color_editor_closing(&self) -> bool {
         self.color_editor.as_ref().is_some_and(|open| open.closing)
+    }
+
+    /// Store a portable copy (runtime handles stripped) in the single-slot clipboard.
+    pub fn copy_component(&mut self, component: StoredComponent) {
+        self.component_clipboard = Some(crate::stored_component::ops::strip_runtime_state(component));
+    }
+
+    /// The component snapshot currently on the clipboard, if any.
+    pub fn copied_component(&self) -> Option<&StoredComponent> {
+        self.component_clipboard.as_ref()
+    }
+
+    /// The registry type name of the copied component, if any.
+    pub fn copied_component_name(&self) -> Option<&str> {
+        self.component_clipboard.as_ref().map(StoredComponent::type_name)
+    }
+
+    /// Reconcile a copied `Sprite` or `SpriteAnimation` against a reloaded sheet
+    /// so pasting after a reload never reintroduces stale grid or clip data.
+    pub fn patch_sheet_reload(&mut self, patch: &crate::commands::SheetReloadPatch<'_>) {
+        if let Some(component) = &mut self.component_clipboard {
+            patch.patch_stored_component(component);
+        }
+    }
+
+    /// Queue opening the component actions menu at `request.anchor`.
+    pub fn request_component_menu(&mut self, request: ComponentMenuRequest) {
+        self.pending_component_menu = Some(request);
+    }
+
+    /// Take any queued component actions menu request.
+    pub fn take_component_menu(&mut self) -> Option<ComponentMenuRequest> {
+        self.pending_component_menu.take()
+    }
+
+    /// Queue a component header operation to execute against the live world.
+    pub fn queue_component_action(&mut self, action: ComponentMenuAction) {
+        self.pending_component_action = Some(action);
+    }
+
+    /// Take any queued component header operation.
+    pub fn take_component_action(&mut self) -> Option<ComponentMenuAction> {
+        self.pending_component_action.take()
     }
 }
 

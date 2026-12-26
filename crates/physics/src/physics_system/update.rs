@@ -17,7 +17,10 @@ impl System for PhysicsSystem {
         // longer in the ECS, sync new ones to physics, and push any external
         // ECS-side edits (Transform2D/Collider) into rapier.
         self.pushed_edits_last_update = 0;
-        let entities: Vec<EntityId> = world.entities();
+        let mut entities: Vec<EntityId> = world.entities();
+        // Sort before syncing so Rapier assigns rigid-body and collider handles in
+        // deterministic order across processes despite HashMap randomization.
+        entities.sort_unstable();
         let alive: HashSet<EntityId> = entities.iter().copied().collect();
         self.prune_removed_entities(&alive);
 

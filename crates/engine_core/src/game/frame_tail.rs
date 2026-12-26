@@ -137,6 +137,9 @@ impl<G: Game> GameRunner<G> {
 
         self.achievements.draw_toasts(&mut self.ui, window_size);
         self.achievements.tick(delta_time);
+        if self.audio_manager.awaits_gesture() && !self.input.gamepads().connected_ids().is_empty() {
+            draw_web_audio_prompt(&mut self.ui, window_size);
+        }
         if self.requests.engine_ui_clip.take().is_some() {
             self.ui.pop_clip_rect();
         }
@@ -167,6 +170,35 @@ impl<G: Game> GameRunner<G> {
         // `init()` (`initialize_if_needed`), before any locale font applied.
         self.apply_locale_font();
     }
+}
+
+/// Prompt shown over a web game while audio awaits a browser user gesture and a
+/// gamepad is connected (browsers do not treat gamepad input as user activation).
+const WEB_AUDIO_GAMEPAD_PROMPT: &str = "Press any key, click, or tap to enable sound";
+
+fn draw_web_audio_prompt(ui: &mut ui::UIContext, window_size: Vec2) {
+    let font_size = 14.0;
+    let padding_x = 14.0;
+    let padding_y = 6.0;
+    let text_size = ui.measure_text_styled(WEB_AUDIO_GAMEPAD_PROMPT, font_size);
+    let width = (text_size.x + padding_x * 2.0).min((window_size.x - 16.0).max(80.0));
+    let height = text_size.y.max(font_size) + padding_y * 2.0;
+    let bounds = ui::Rect::new(
+        (window_size.x - width) * 0.5,
+        (window_size.y - height - 10.0).max(8.0),
+        width,
+        height,
+    );
+    ui.rect_rounded(bounds, ui::Color::new(0.08, 0.08, 0.12, 0.88), 6.0);
+    ui.rect_border(bounds, ui::Color::new(0.85, 0.78, 0.45, 0.9), 1.0, 6.0);
+    ui.label_in_bounds_styled(
+        WEB_AUDIO_GAMEPAD_PROMPT,
+        bounds,
+        ui::TextAlign::Center,
+        ui::Color::new(0.98, 0.96, 0.90, 1.0),
+        font_size,
+        0.0,
+    );
 }
 
 #[cfg(test)]
@@ -222,5 +254,33 @@ mod tests {
         let animation = world.get::<SpriteAnimation>(door).expect("animation");
         assert_eq!(animation.current_clip.as_deref(), Some("hum"));
         assert!(animation.playing, "the next state's clip is already playing");
+    }
+
+    #[test]
+    fn web_audio_gamepad_prompt_draws_inside_the_window_with_expected_copy() {
+        let mut ui = ui::UIContext::new();
+        let font = ui
+            .load_font(include_bytes!("../../../../examples/assets/fonts/font.ttf"))
+            .expect("the shipped example font loads");
+        ui.set_default_font(font);
+        let window_size = Vec2::new(800.0, 600.0);
+        ui.begin_frame(&input::InputHandler::new(), window_size);
+        draw_web_audio_prompt(&mut ui, window_size);
+        ui.end_frame();
+
+        let commands = ui.draw_list().commands();
+        assert!(
+            commands.iter().any(|command| matches!(
+                command,
+                ui::DrawCommand::Text { data, .. } if data.text == WEB_AUDIO_GAMEPAD_PROMPT
+            )),
+            "prompt text must be drawn"
+        );
+        for command in commands {
+            if let ui::DrawCommand::RectBorder { bounds, .. } = command {
+                assert!(bounds.x >= 0.0 && bounds.right() <= window_size.x);
+                assert!(bounds.y >= 0.0 && bounds.bottom() <= window_size.y);
+            }
+        }
     }
 }

@@ -437,6 +437,13 @@ impl Conductor {
     /// Drain this block's commands, then fire the scheduled events due in it — up to
     /// the loop seam, since the wrap moves loop-end triggers onto the next downbeat.
     fn begin_block(&mut self, now: Instant) {
+        if self.transport == TransportState::Playing {
+            if let Some(loaded) = self.loaded.as_mut() {
+                let wraps_before = loaded.sequencer.loop_wraps();
+                loaded.sequencer.cross_seam_if_due(&mut loaded.background);
+                loaded.reconcile_seam(wraps_before, &mut self.transport);
+            }
+        }
         for _ in 0..self.config.capacities.commands_per_block {
             let Some(command) = self.receiver.try_recv() else {
                 break;
@@ -467,17 +474,7 @@ impl Conductor {
         if self.transport == TransportState::Playing {
             let wraps_before = loaded.sequencer.loop_wraps();
             loaded.sequencer.advance(frames, &mut loaded.background);
-            if loaded.sequencer.loop_wraps() != wraps_before {
-                loaded.release_slots();
-                loaded
-                    .triggers
-                    .on_loop_wrap(loaded.sequencer.end_sample(), &loaded.song);
-            }
-            if loaded.sequencer.has_ended() {
-                loaded.release_slots();
-                loaded.triggers.clear_pending();
-                self.transport = TransportState::Stopped;
-            }
+            loaded.reconcile_seam(wraps_before, &mut self.transport);
         } else {
             loaded.background.render(frames);
         }
@@ -554,6 +551,19 @@ impl Conductor {
 }
 
 impl LoadedSong {
+    fn reconcile_seam(&mut self, wraps_before: u64, transport: &mut TransportState) {
+        if self.sequencer.loop_wraps() != wraps_before {
+            self.release_slots();
+            self.triggers
+                .on_loop_wrap(self.sequencer.end_sample(), &self.song);
+        }
+        if self.sequencer.has_ended() {
+            self.release_slots();
+            self.triggers.clear_pending();
+            *transport = TransportState::Stopped;
+        }
+    }
+
     fn release_all(&mut self) {
         self.background.release_all();
         self.release_slots();

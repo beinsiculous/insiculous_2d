@@ -73,7 +73,7 @@ impl<G: Game> EditorGame<G> {
         }
         if let Some(action) = play_action {
             if self.handle_play_action(action, ctx.world) {
-                self.call_inner(ctx, |inner, context| inner.on_play_stopped(context));
+                self.notify_play_stopped(ctx);
             }
         }
     }
@@ -199,6 +199,9 @@ impl<G: Game> EditorGame<G> {
             ctx.ui.set_default_font(game_font);
         }
         ctx.ui.set_pixels_per_point(1.0);
+        if self.play_frames == 0 {
+            ctx.mark_play_started();
+        }
         let was_inner_modal = self.inner_modal_active;
         let focus_before_inner = ctx.ui.focused_widget();
         let traversal_before_inner = ctx.ui.current_traversal_count();
@@ -248,6 +251,27 @@ impl<G: Game> EditorGame<G> {
 
         self.draw_status_bar(ctx.ui, window_size);
         self.sync_status_text_mirror();
+        self.sync_editor_accessibility(ctx.ui);
+    }
+
+    /// Forward status-bar events to `UIContext` (outside Play) and update the
+    /// bridge's focused-control mirror.
+    pub(super) fn sync_editor_accessibility(&mut self, ui: &mut ui::UIContext) {
+        let events = self.editor.status_bar.take_accessibility_events();
+        if !self.editor.is_playing() {
+            for event in events {
+                ui.push_status_announcement(ui::StatusAnnouncement {
+                    revision: event.revision,
+                    text: event.text,
+                    is_error: event.error,
+                });
+            }
+        }
+        if let Some(mirror) = &self.focused_control_mirror {
+            if let Ok(mut guard) = mirror.lock() {
+                *guard = ui.focused_control().cloned();
+            }
+        }
     }
 
     /// Prepare the frame: freeze engine-side time, re-assert the editor font,
@@ -348,7 +372,7 @@ impl<G: Game> EditorGame<G> {
         }
         self.render_scene_confirm_dialog(ctx);
         if self.render_stop_confirm_dialog(ctx) {
-            self.call_inner(ctx, |inner, context| inner.on_play_stopped(context));
+            self.notify_play_stopped(ctx);
         }
 
         self.editor.drag_drop.begin_frame(

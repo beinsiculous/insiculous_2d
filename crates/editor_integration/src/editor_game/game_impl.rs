@@ -155,6 +155,10 @@ impl<G: Game> Game for EditorGame<G> {
         if exit_confirmation_was_up || self.exit_confirmation_up() {
             ctx.time_scale = self.hold_editor_time(ctx.time_scale);
         } else {
+            if self.editor.is_playing() {
+                ctx.set_game_ui_camera(self.scene_viewport()
+                    .to_window_render_camera(ctx.window_size, self.resolved_ui_scale));
+            }
             self.update_inner_game(ctx);
         }
         self.finish_frame(ctx, suppress_editor_pointer);
@@ -168,9 +172,7 @@ impl<G: Game> Game for EditorGame<G> {
         // them. Games that hand-write `ctx.camera` in a custom `render()`
         // are overridden here — the supported path inside the editor is a
         // main-camera entity (mirrored onto the viewport while Playing).
-        let mut viewport = self.editor.viewport.clone();
-        viewport.set_viewport_bounds(self.editor.scene_view_bounds()
-            .unwrap_or(common::Rect::new(0.0, 0.0, 0.0, 0.0)));
+        let viewport = self.scene_viewport();
         *ctx.camera = viewport.to_window_render_camera(ctx.window_size, self.resolved_ui_scale);
         // Bound the game-world passes to the scene panel: the
         // game stops painting over editor chrome and the GPU stops shading
@@ -226,6 +228,12 @@ impl<G: Game> Game for EditorGame<G> {
 }
 
 impl<G: Game> EditorGame<G> {
+    fn scene_viewport(&self) -> editor::SceneViewport {
+        let mut viewport = self.editor.viewport.clone();
+        viewport.set_viewport_bounds(self.editor.scene_view_bounds().unwrap_or_default());
+        viewport
+    }
+
     /// Dismiss transient editor popups and narrow dock overlays so an active
     /// inner-game modal never sits beneath a stale Floating blocking rectangle.
     pub(super) fn dismiss_editor_popups(&mut self) {
@@ -248,6 +256,7 @@ impl<G: Game> EditorGame<G> {
         self.settle_asset_browser(ctx.ui);
         self.settle_console(ctx.ui);
         self.settle_settings(ctx.ui);
+        self.settle_hierarchy(ctx.ui);
         // After the confirm dialogs, which own the frame while they are up,
         // and before every other widget: a blocking rect is consulted at
         // each widget's own interact call, so the popup's rect has to exist

@@ -4,7 +4,10 @@ Event-based input system with a generic action-mapping layer and a
 player-aware settings layer (the universal mapping games consume).
 
 ## Key Types
-- `InputHandler` — raw device state: keyboard, mouse, gamepads + event queue
+- `InputHandler` — raw device state: keyboard, mouse, gamepads + event queue.
+  A host queues `InputEvent::RemoteSeatsChanged { seat_mask }` on every membership change
+  and with 0 at teardown. `remote_players().seat_connected(player)` survives input
+  timeouts and focus loss. It protects local profiles without changing the merged controls.
 - `InputSettings` (player.rs) — **the layer games use**: one `PlayerBindings`
   per local player (`PlayerId::P1/P2`), backed by `InputMapping<GameAction, PlayerSource>`,
   with device-relative sources (`PlayerSource::PadButton/PadAxis` resolve against the player's single
@@ -50,7 +53,7 @@ player-aware settings layer (the universal mapping games consume).
 - `InputMapping::new()` is **empty** — no implicit default bindings
 - `InputSettings::aim(player, [left, right, down, up], dead_zone, input)` reads a game's own four
   `GameAction::Custom` actions as a second stick, so aim is an ordinary binding. The stick and the
-  keys never add up: a stick resting off centre would turn what a key aims. Only this machine's devices reach it: a Party Room phone sends no custom action.
+  keys never add up: a stick resting off centre would turn what a key aims. Party Room phones can send custom actions 0 to 3.
 - `reset_player_to` / `reset_all_to` restore a game's own defaults. The
   first is recorded as `ReplacePlayer`, because recovery replays `ResetPlayer` from the engine's
   defaults. The second carries its defaults in `ResetAll`: replayed one player at a time, two
@@ -70,6 +73,8 @@ player-aware settings layer (the universal mapping games consume).
 ## Pitfalls and their guard tests
 | Pitfall | Guard Test |
 |---|---|
+| A finger lifts without an event when focus is lost, a tab is hidden or the window is arranged anew: what it held must go with it, and a queued event of its own must not bring it back | `src/touch_tests.rs focus_loss_lifts_every_finger_and_a_resting_one_stays_lifted`, `src/touch_tests.rs a_touch_queued_before_the_picture_moved_never_lands_on_the_new_one` |
+| Android's Back is no winit key code; it is Escape, for the input queue and `Game::on_key_pressed` alike, and Android's other unnamed keys stay nothing | `src/keyboard.rs androids_back_is_escape_and_its_other_unnamed_keys_are_nothing` |
 | `InputHandler::update()` fuses event processing and frame cleanup, clearing one-shot flags before `just_*` checks can read them | `tests/input_event_queue.rs test_update_clears_edges_but_keeps_held_inputs` |
 | `GamepadState::axis_value` returns the raw axis without dead-zone filtering; only digital thresholded sources are filtered | `tests/input_handler_integration.rs test_axis_activation_threshold_is_half_deflection_by_default` |
 | Calling `end_frame()` before querying action activation clears one-shot flags and breaks edge detection | `tests/input_handler_integration.rs test_action_edges_fire_once_per_press_and_release_across_frames` |

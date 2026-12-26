@@ -80,6 +80,8 @@ pub struct StatusBar {
     revision: u64,
     /// Errors not yet handed to the host, including several raised in one frame.
     pending_errors: Vec<StatusText>,
+    /// All status messages and errors awaiting the frame's UI accessibility feed.
+    pending_accessibility: Vec<StatusText>,
     /// Version string (right section).
     version: String,
     /// Runtime stats updated each frame.
@@ -104,6 +106,7 @@ impl StatusBar {
             copy_feedback: None,
             revision: 0,
             pending_errors: Vec::new(),
+            pending_accessibility: Vec::new(),
             version: String::from("v0.1.0"),
             stats: StatusBarStats::default(),
         }
@@ -117,6 +120,7 @@ impl StatusBar {
         self.link = None;
         self.copy_feedback = None;
         self.revision = self.revision.wrapping_add(1);
+        self.pending_accessibility.push(self.snapshot());
     }
 
     /// Show a persistent status message (stays until explicitly cleared or replaced by a
@@ -136,7 +140,9 @@ impl StatusBar {
         self.link = link;
         self.copy_feedback = None;
         self.revision = self.revision.wrapping_add(1);
-        self.pending_errors.push(self.snapshot());
+        let snapshot = self.snapshot();
+        self.pending_errors.push(snapshot.clone());
+        self.pending_accessibility.push(snapshot);
     }
 
     /// Acknowledge a copy without replacing the message or its link.
@@ -184,9 +190,11 @@ impl StatusBar {
 
     /// Drain errors waiting for a host's accessibility mirror, in emission order. Replacing
     /// or clearing the bar does not discard an error the host has not received.
-    pub fn take_pending_errors(&mut self) -> Vec<StatusText> {
-        std::mem::take(&mut self.pending_errors)
-    }
+    pub fn take_pending_errors(&mut self) -> Vec<StatusText> { std::mem::take(&mut self.pending_errors) }
+
+    /// Drain all status messages and errors awaiting the UI accessibility feed without
+    /// starving `take_pending_errors` for the web Copy/error mirror.
+    pub fn take_accessibility_events(&mut self) -> Vec<StatusText> { std::mem::take(&mut self.pending_accessibility) }
 
     /// Clear the current status message.
     pub fn clear_message(&mut self) {
@@ -196,6 +204,7 @@ impl StatusBar {
         self.link = None;
         self.copy_feedback = None;
         self.revision = self.revision.wrapping_add(1);
+        self.pending_accessibility.push(self.snapshot());
     }
 
     /// What a click on the shown message opens, if it names a file.

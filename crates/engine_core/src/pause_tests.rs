@@ -380,3 +380,17 @@ fn the_plain_pause_window_fits_a_short_view_and_takes_no_mouse_in_one_with_no_ro
         assert!(!has_text, "no row is drawn at no height");
     }
 }
+
+#[cfg(feature = "player-menu")]
+#[test]
+fn a_mode_without_outfits_leaves_the_players_row_out_and_the_next_mode_has_it_back() {
+    let mut pause = PauseMenu::new().with_players();
+    let offered = pause.items.clone();
+    assert_eq!(offered[1], PauseItem::Players);
+    pause.offer_players(false);
+    assert_eq!(pause.items, PauseMenu::new().items);
+    pause.offer_players(false);
+    pause.offer_players(true);
+    pause.offer_players(true);
+    assert_eq!(pause.items, offered);
+}

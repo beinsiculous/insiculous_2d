@@ -480,10 +480,7 @@ impl InputSettings {
         let local_active = self
             .player(player)
             .is_some_and(|bindings| bindings.is_active(action, input));
-        let remote_active = input
-            .remote_players()
-            .player(player)
-            .is_some_and(|remote_state| remote_state.is_action_active(action));
+        let remote_active = input.controllers_of(player).any(|state| state.is_action_active(action));
         local_active || remote_active
     }
 
@@ -501,14 +498,9 @@ impl InputSettings {
         let local_was_active = self
             .player(player)
             .is_some_and(|bindings| bindings.was_active(action, input));
-        let remote_just_activated = input
-            .remote_players()
-            .player(player)
-            .is_some_and(|remote_state| remote_state.is_action_just_activated(action));
-        let remote_was_active = input
-            .remote_players()
-            .player(player)
-            .is_some_and(|remote_state| remote_state.was_action_active(action));
+        let remote_just_activated =
+            input.controllers_of(player).any(|state| state.is_action_just_activated(action));
+        let remote_was_active = input.controllers_of(player).any(|state| state.was_action_active(action));
         (local_just_pressed || remote_just_activated) && !(local_was_active || remote_was_active)
     }
 
@@ -525,6 +517,22 @@ impl InputSettings {
             .iter()
             .filter(|(player_id, _)| player_id.index() >= self.players.len())
             .any(|(player_id, _)| self.just_activated(player_id, action, input))
+    }
+
+    /// Check if the action became active this frame for any of the first `seats` players, at this
+    /// machine or on a phone. Guests in later seats are not heard.
+    pub fn just_activated_first(&self, seats: usize, action: GameAction, input: &InputHandler) -> bool {
+        (0..seats.min(u8::MAX as usize)).any(|seat| self.just_activated(PlayerId(seat as u8), action, input))
+    }
+
+    /// Check if the action became active this frame at this machine: on any player's own bindings
+    /// or its on-screen controls. No guest's phone counts, and neither does a key the player has
+    /// moved the action away from.
+    pub fn just_activated_locally(&self, action: GameAction, input: &InputHandler) -> bool {
+        input.on_screen_controls().is_action_just_activated(action)
+            || self.players.iter().any(|bindings| {
+                bindings.is_just_pressed(action, input) && !bindings.was_active(action, input)
+            })
     }
 
     // ================== Analog Queries ==================
@@ -565,14 +573,13 @@ impl InputSettings {
             (right - left, up - down)
         };
         let bindings = self.player(player);
-        let remote = input.remote_players().player(player);
         let stick = direction(&|action| bindings.map_or(0.0, |own| own.bound_axis_magnitude(action, input)));
         if stick.0.hypot(stick.1) > dead_zone {
             return stick;
         }
         direction(&|action| {
             let held = bindings.is_some_and(|own| own.is_active_digital(action, input))
-                || remote.is_some_and(|phone| phone.is_action_active(action));
+                || input.controllers_of(player).any(|state| state.is_action_active(action));
             if held { 1.0 } else { 0.0 }
         })
     }
@@ -595,28 +602,14 @@ impl InputSettings {
             let analog = bindings.analog_move_axis(negative, positive, remote_axis, input);
             (digital, analog)
         });
-        let (remote_digital, remote_analog) = input
-            .remote_players()
-            .player(player)
-            .map_or((0.0, 0.0), |remote_state| {
-                let digital = (remote_state.is_action_active(positive) as i8
-                    - remote_state.is_action_active(negative) as i8) as f32;
-                let analog = match remote_axis {
-                    GamepadAxis::LeftStickX => remote_state.move_x(),
-                    GamepadAxis::LeftStickY => remote_state.move_y(),
-                    _ => 0.0,
-                };
-                (digital, analog)
-            });
-        // If a remote sender sets both a movement bit and a same-sign analog axis,
-        // keep the analog magnitude instead of flattening a half-deflected stick to 1.0.
-        let remote_combined = if (remote_analog > 0.0 && remote_digital > 0.0)
-            || (remote_analog < 0.0 && remote_digital < 0.0)
-        {
-            remote_analog
-        } else {
-            remote_digital + remote_analog
-        };
+        let remote_combined: f32 = input
+            .controllers_of(player)
+            .map(|state| match remote_axis {
+                GamepadAxis::LeftStickX => state.movement().0,
+                GamepadAxis::LeftStickY => state.movement().1,
+                _ => state.digital_direction(negative, positive),
+            })
+            .sum();
         (local_digital + local_analog + remote_combined).clamp(-1.0, 1.0)
     }
 }

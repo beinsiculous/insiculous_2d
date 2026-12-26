@@ -492,3 +492,85 @@ fn test_a_compounds_arm_is_edited_undone_and_reloaded() {
     assert!(history.redo(&mut world));
     assert_eq!(shape(&world), jaw(&[-30.0, 45.0]));
 }
+
+#[test]
+fn test_component_reset_and_menu_actions_work_while_paused_and_refuse_while_playing() {
+    let mut editor = EditorContext::new();
+    let mut world = World::new();
+    let entity = world.create_entity();
+    world
+        .add_component(&entity, common::Transform2D::new(Vec2::new(0.0, -25.0)))
+        .expect("transform component");
+    editor.selection.select(entity);
+
+    let mut ui = UIContext::new();
+    let mut input = input::InputHandler::new();
+    let mut history = CommandHistory::new();
+
+    // Playing: header action buttons are omitted and queued actions are refused.
+    editor.set_play_state(editor::EditorPlayState::Playing);
+    inspector_frame_on(&mut ui, &mut editor, &mut world, &input, &mut history, |_| {});
+    assert!(
+        position_of(&ui, "\u{21ba}").is_none(),
+        "reset button must not render while Playing"
+    );
+    editor
+        .inspector_state
+        .queue_component_action(editor::context_menu::ComponentMenuAction {
+            entity,
+            component: "Transform2D".to_string(),
+            kind: editor::context_menu::ComponentMenuKind::Reset,
+        });
+    inspector_frame_on(&mut ui, &mut editor, &mut world, &input, &mut history, |_| {});
+    assert_eq!(
+        world.get::<common::Transform2D>(entity).map(|transform| transform.position),
+        Some(Vec2::new(0.0, -25.0))
+    );
+    assert!(!history.can_undo());
+    assert!(editor.status_bar.is_showing_error());
+    assert_eq!(
+        editor.status_bar.message(),
+        Some("Pause or stop Play before changing components")
+    );
+
+    // Paused: both the header reset button and context-menu action succeed on the session stack.
+    editor.set_play_state(editor::EditorPlayState::Paused);
+    history.begin_session();
+    inspector_frame_on(&mut ui, &mut editor, &mut world, &input, &mut history, |_| {});
+    let reset_button = position_of(&ui, "\u{21ba}").expect("reset button draws while Paused");
+    click_at(&mut ui, &mut editor, &mut world, &mut input, &mut history, reset_button);
+    assert_eq!(
+        world.get::<common::Transform2D>(entity).map(|transform| transform.position),
+        Some(Vec2::ZERO)
+    );
+    assert!(history.undo(&mut world));
+    assert_eq!(
+        world.get::<common::Transform2D>(entity).map(|transform| transform.position),
+        Some(Vec2::new(0.0, -25.0))
+    );
+
+    editor
+        .inspector_state
+        .queue_component_action(editor::context_menu::ComponentMenuAction {
+            entity,
+            component: "Transform2D".to_string(),
+            kind: editor::context_menu::ComponentMenuKind::Reset,
+        });
+    inspector_frame_on(&mut ui, &mut editor, &mut world, &input, &mut history, |_| {});
+    assert_eq!(
+        world.get::<common::Transform2D>(entity).map(|transform| transform.position),
+        Some(Vec2::ZERO)
+    );
+    assert_eq!(history.session_entry_count(), 1);
+    let dropped = history.rebase_session_entries(&mut world, |target| {
+        target
+            .get_mut::<common::Transform2D>(entity)
+            .expect("authored transform")
+            .position = Vec2::new(88.0, 12.0);
+    });
+    assert_eq!(dropped, 0);
+    assert_eq!(
+        world.get::<common::Transform2D>(entity).map(|transform| transform.position),
+        Some(Vec2::ZERO)
+    );
+}

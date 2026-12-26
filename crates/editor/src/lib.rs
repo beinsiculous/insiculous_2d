@@ -47,6 +47,7 @@ pub mod commands;
 pub mod conductor;
 pub mod console;
 mod component_editors;
+mod component_header;
 mod composite_rows;
 mod context;
 pub mod context_menu;
@@ -101,6 +102,8 @@ pub mod world_lines;
 pub mod world_snapshot;
 
 #[cfg(test)]
+mod accessibility_tests;
+#[cfg(test)]
 mod test_support;
 
 // Re-export main types
@@ -130,11 +133,12 @@ pub use editable_inspector::{
     wrap_degrees, EditableFieldStyle, EditableInspector, EditResult, FieldEdit, FieldId,
     ColorRowFrame, InspectorFrame, InspectorToggles, WidgetSlot,
 };
+pub use component_header::{header_actions_zone, header_button_rect, supports_component_ops};
 pub use color_editor_popup::{
     color_editor_bounds, color_editor_channel_bounds, color_editor_channel_id, render_color_editor,
 };
 pub use field_widgets::CycleRow;
-pub use inspector_state::{ColorEditorTarget, InspectorState};
+pub use inspector_state::{ColorEditorTarget, ComponentMenuRequest, InspectorState};
 pub use row_layout::{
     color_block_height, ellipsize, field_row, pair_slots, remove_button_x, scrub_step, PairSlot,
     RowLayout,
@@ -169,9 +173,11 @@ pub use selection_outline::{
 };
 pub use status_bar::{StatusBar, StatusBarStats, STATUS_BAR_HEIGHT};
 pub use stored_component::{
-    available_components, capture_all_components, categorized_components,
-    edit_all_components, registered_component_type_ids,
-    restore_components, ComponentCategory, ComponentKind, ComponentRef, StoredComponent,
+    apply_component_menu_action, available_components, capture_all_components,
+    categorized_components, component_ref_by_name, default_stored_component,
+    edit_all_components, registered_component_type_ids, restore_components,
+    validate_component_write, ComponentActionOutcome, ComponentCategory, ComponentKind,
+    ComponentRef, StoredComponent,
 };
 pub use script_editor::{
     instantiate_script_ref, named_entities_by_name, NamedEntityLookup, ScriptCatalogEntry,

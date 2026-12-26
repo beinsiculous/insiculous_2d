@@ -34,6 +34,7 @@ pub use crate::{
     // Shared arcade scaffolding
     menu_input::MenuInput,
     menu_panel::{MenuMouse, MenuPanel, MenuStyle},
+    touch::{TouchControls, TouchLayout, TouchView},
     title_art::{draw_title_art, title_layout, TitleArt, TitleLayout, TitleMenu},
     pause::{PauseAction, PauseMenu, PauseMenuLabels},
     settings_menu::{
@@ -44,6 +45,7 @@ pub use crate::{
         CombinedSaveStatus, EffectiveSettings, GameSettingValue, GameSettingsOverride, LoadStatus,
         ScreenShakeLevel, SettingsManager, StudioSettings,
     },
+    party_seats::{draw_party_lobby, draw_seat_badge, result_cue, result_cues, seat_color, seat_color_hex, seat_cue, seat_label, watching_cues, window_above_party_lobby, PartySeats, CLASSIC_SEATS, MAX_PARTY_SEATS, PARTY_SEAT_GRACE_SECONDS},
     room_cue::{emit_room_cue, RoomCue, RoomCueKind, ROOM_CUE_EVENT, ROOM_PROTOCOL_VERSION},
     spawn_helpers::spawn_background,
     RENDER_UNIT,
@@ -92,7 +94,7 @@ pub use input::prelude::{
     DEFAULT_REMOTE_INPUT_TIMEOUT_SECONDS, REMOTE_ACTION_1, REMOTE_ACTION_2, REMOTE_ACTION_3,
     REMOTE_ACTION_4, REMOTE_ACTION_CANCEL, REMOTE_ACTION_CUSTOM, REMOTE_ACTION_KNOWN_MASK, REMOTE_ACTION_MENU,
     REMOTE_ACTION_MOVE_DOWN, REMOTE_ACTION_MOVE_LEFT, REMOTE_ACTION_MOVE_RIGHT,
-    REMOTE_ACTION_MOVE_UP, REMOTE_ACTION_SELECT,
+    REMOTE_ACTION_MOVE_UP, REMOTE_ACTION_SELECT, TouchPhase,
 };
 
 // Re-export renderer types
@@ -109,7 +111,7 @@ pub use crate::sound_sources::SoundSources;
 pub use crate::game_music::{BeatPulse, GameMusic};
 
 // Re-export UI types (UIRect and UIColor are aliases to common types for backwards compatibility)
-pub use ui::{FontHandle, TextAlign, UIContext, Theme as UITheme, WidgetId};
+pub use ui::{FontHandle, ImageRotation, TextAlign, UIContext, Theme as UITheme, WidgetId};
 pub use common::Rect as UIRect;
 pub use common::Color as UIColor;
 
