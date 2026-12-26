@@ -12,10 +12,11 @@ Claude Fable by default) owns the plan, the gates, the adjudication, the
 accepted fixes and every commit. The **executor** (Gemini through `agy`, or a
 Claude Code session given a handoff, driven by the user in another window)
 writes the code for one batch at a time from a handoff prompt. The
-**reviewers** are the planner and the quality reviewer (`kimi` by default;
-`claude` when Kimi plans), through the `adversarial-review` skill's code mode.
-The **artist / UI expert** (Astra, `codex`) reviews every plan and batch that
-has a screen or an asset in it, and can be the executor of an art batch. The
+**reviewers** are the planner and an open model (`kimi` or `deepseek`, in turn;
+`deepseek` when Kimi plans), through the `adversarial-review` skill's code mode.
+The **co-artists** are Claude Opus and Astra (`codex`). Astra reviews every plan
+and batch that has a screen or an asset in it, and either can be the executor of
+an art batch. **Sound** batches go to Gemini Neon. The
 user adjudicates every finding and decides when a plan or a batch is settled;
 nothing here removes them from a judgment point.
 
@@ -101,15 +102,17 @@ an abandoned one.
 
 **An art batch uses `prompts/handoff-art-batch.md` instead** — the same shape with the art
 contract in place of the Rust one: the first rule is that every pixel is drawn in Aseprite
-(`aseprite -b` and Lua, or the editor), never by an image-generation model, and the planner
+(`aseprite -b` and Lua, or the editor) or baked from a model by a committed generator
+script, never by an image-generation model, and the planner
 enforces it by re-exporting every master with `scripts/export_sheet.py --check` — a PNG that
 differs by one byte is rejected; step 0 reports the checkout's head and the Aseprite version; the
 brief carries the master, the concepts, the cell size, the clips with their timing and which play
 once, the ramps and the standing rulings; the gates are the layout checker, the re-export check
 and the palette check against the handoff head's § 4 — tooling that lands with the art revamp's
-batch 1 in `deion_assets`; an art handoff is not dispatched before it exists. Its executor is Astra
-(`codex`) in its own session, and its reviewers are kimi and gemini, never codex (`roles`: a vendor
-never reviews its own vendor's work; the planner's own review is the UI eye).
+batch 1 in `deion_assets`; an art handoff is not dispatched before it exists. Its executor is
+Astra (`codex`) or Claude Opus, in its own session; the other one critiques the drafts, and the
+independent reviewers are an open model (kimi or deepseek, in turn) and gemini (`roles`: a vendor
+never reviews its own vendor's work).
 
 While a batch is out — including any second pass — the planner **neither edits
 nor runs cargo** in that checkout. Verification is the executor's job until

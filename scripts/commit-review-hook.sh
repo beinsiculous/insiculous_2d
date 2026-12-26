@@ -40,9 +40,21 @@ for arg in "$@"; do
         *) echo "error: unknown argument '$arg'" >&2; exit 1 ;;
     esac
 done
-# The counterpart CLI that reviews this harness's work.
-REVIEWER=kimi
-[ "$HARNESS" = "kimi" ] && REVIEWER=claude
+# The open model that reviews this session's work. The author is the model, not the program:
+# claude-ds and claude-kimi are Claude Code running another vendor's model, and say whose.
+author="$HARNESS"
+[ "$HARNESS" = "claude" ] && author="${INSICULOUS_AUTHOR_VENDOR:-claude}"
+if [ "$author" = "deepseek" ]; then
+    REVIEWER=kimi
+    turn="deepseek wrote this, so kimi is the open model every round needs; if it is unavailable, run --reviewer=claude and tell the user the round had no open model"
+elif [ "$author" = "kimi" ]; then
+    REVIEWER=deepseek
+    turn="kimi wrote this, so deepseek is the open model every round needs, and --reviewer=claude reviews beside it; if deepseek is unavailable, claude reviews alone and the user is told the round had no open model"
+else
+    REVIEWER=kimi
+    turn="every round needs an open model, and kimi and deepseek take turns: use --reviewer=deepseek when it is its turn or kimi is unavailable, and never the model that wrote the work"
+fi
+reviewer_note="(${turn}; the roles skill says who else joins, and --reviewer=codex, the co-artist, is added for a plan or diff with a screen or an asset in it)"
 
 # Degrade gracefully where jq is missing (review-3 F1): a reminder gate must
 # never break basic shell use on a machine without the dependency.
@@ -480,9 +492,9 @@ fi
 skip_door="A developer can skip the review, in writing, in the last lines of the commit message: 'Adversarial-Review-Skipped: <reason>' (more than ${SKIP_REASON_MINIMUM} characters — any reason qualifies, even 'just because') and 'Skip-Signed-Off-By: <their name>', passed with -m or -F <file> so this hook can read them (already typed them in an editor? retry with -F .git/COMMIT_EDITMSG; message files are read from $(pwd), so run the commit from there rather than through git -C). This hook cannot tell who typed those lines, which is exactly why you must not type them: writing them yourself forges a person's name into the permanent record of a review that never happened. Ask the user, use their words and their name, or run the review."
 
 if [ -n "$skip_problem" ]; then
-    reason="Skip rejected: ${skip_problem} The pending diff is ${lines} changed lines (threshold ${THRESHOLD}). ${skip_door} Or run the review: scripts/request-review.sh code review/<subject>/draft.diff --reviewer=${REVIEWER} (or --reviewer=gemini if ${REVIEWER} is out of credits or not on PATH; add --reviewer=codex, the artist, for a plan or diff with a screen or an asset in it), adjudicate every finding with the user, then retry prefixed ADV_REVIEWED=1."
+    reason="Skip rejected: ${skip_problem} The pending diff is ${lines} changed lines (threshold ${THRESHOLD}). ${skip_door} Or run the review: scripts/request-review.sh code review/<subject>/draft.diff --reviewer=${REVIEWER} ${reviewer_note}, adjudicate every finding with the user, then retry prefixed ADV_REVIEWED=1."
 else
-    reason="Blocked by project convention: big commits get an adversarial CODE review before landing. The pending diff is ${lines} changed lines (threshold ${THRESHOLD}). Claim a subject directory — one review conversation — with mkdir review/<subject> (no -p: an existing one belongs to another session and is never touched), write the diff ($diff_instructions), run scripts/request-review.sh code review/<subject>/draft.diff --reviewer=${REVIEWER} (or --reviewer=gemini if ${REVIEWER} is out of credits or not on PATH; add --reviewer=codex, the artist, for a plan or diff with a screen or an asset in it), present and adjudicate every finding with the user, apply accepted fixes — then retry the commit with the command prefixed ADV_REVIEWED=1, which asserts the review HAPPENED and nothing else (if this exact diff was already reviewed this session, that counts). ${skip_door}"
+    reason="Blocked by project convention: big commits get an adversarial CODE review before landing. The pending diff is ${lines} changed lines (threshold ${THRESHOLD}). Claim a subject directory — one review conversation — with mkdir review/<subject> (no -p: an existing one belongs to another session and is never touched), write the diff ($diff_instructions), run scripts/request-review.sh code review/<subject>/draft.diff --reviewer=${REVIEWER} ${reviewer_note}, present and adjudicate every finding with the user, apply accepted fixes — then retry the commit with the command prefixed ADV_REVIEWED=1, which asserts the review HAPPENED and nothing else (if this exact diff was already reviewed this session, that counts). ${skip_door}"
 fi
 
 deny "$reason"

@@ -10,16 +10,16 @@ headlessly via `scripts/request-review.sh`. The `roles` skill is the roster and
 carries the one rule that outranks it — a vendor never reviews its own vendor's
 work — with the replacement table per author. From **Claude Code**:
 
-- `kimi` is the quality reviewer, on every plan and diff.
-- `codex` (Astra, the artist and UI expert) is added for a plan or diff with a
+- `kimi` and `deepseek` (Claude Code pointed at DeepSeek's endpoint) are the
+  quality reviewers and take turns: every round has at least one of them, both on
+  a large diff, and either stands in when the other is out. In a session whose model is one of
+  them (`claude-ds`, `claude-kimi`), the other takes every round.
+- `codex` (Astra, co-artist and UI expert) is added for a plan or diff with a
   screen or an asset in it; `--image=<png>` hands it the screenshot the finding
   is about.
 - `gemini` (the Antigravity CLI, `agy`, pinned to a Gemini model) is added for a
-  diff that changes a test harness, a fixture or a public seam, and is the
-  fallback when kimi is out of credits or off PATH.
-- `deepseek` (Claude Code pointed at DeepSeek's endpoint, a DeepSeek model) is a
-  second quality reviewer, cheap enough for every diff, and the other fallback
-  when kimi is out.
+  diff that changes a test harness, a fixture or a public seam. It never takes
+  the open model's seat.
 - From **Kimi Code CLI** the quality reviewer is `claude`; the rest is the same.
 
 The user stays in the loop at every judgment point: shaping the draft,
@@ -161,7 +161,7 @@ execute**.
 2. In `~/.codex/config.toml` trust the directory holding your clones and pin the
    model — `codex` picks up both on the next run:
    ```toml
-   model = "gpt-6-astra"
+   model = "gpt-6.3-astra"
 
    [projects."/path/to/the/directory/holding/your/clones"]
    trust_level = "trusted"
