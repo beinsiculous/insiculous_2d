@@ -353,6 +353,22 @@ fn the_frames_of_a_block_not_yet_handed_out_are_what_the_latency_counts() {
     );
 }
 
+#[test]
+fn a_pull_stamps_when_the_device_took_frames() {
+    let song = song(&song_midi(true), &sidecar(None));
+    let (mut source, _, meters) = playing(&song, BusGains::UNITY);
+    assert_eq!(meters.pulled_at(), None, "nothing pulled yet");
+
+    let before = Instant::now();
+    pull(&mut source, 1);
+    let after = Instant::now();
+
+    let pulled_at = meters.pulled_at().expect("a pull");
+    assert!(before <= pulled_at && pulled_at <= after);
+    pull(&mut source, BLOCK_FRAMES);
+    assert!(meters.pulled_at().expect("a pull") >= after, "the next block stamps again");
+}
+
 /// Render `seconds` of `song` raw (no limiter), firing `action` every 33 ms from the first
 /// tenth of a second — what holding a key does at the keyboard's repeat rate.
 fn held_key(song: &Arc<Song>, action: &str, seconds: f64) -> Vec<f32> {

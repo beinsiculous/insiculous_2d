@@ -65,8 +65,13 @@ impl BusLevels {
 
 /// What the source measures, published for the game thread. Each value is whole; one
 /// read beside another may straddle a block.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct SourceMeters {
+    /// What `pulled_at_nanoseconds` counts from.
+    created: Instant,
+    /// When the latest block was rendered, 0 before the first. A pull renders its blocks in
+    /// one burst, so this is when the device last took frames.
+    pulled_at_nanoseconds: AtomicU64,
     limited_samples: AtomicU64,
     /// Frames of the current block rendered and not yet handed to the device.
     undelivered_frames: AtomicU64,
@@ -90,7 +95,29 @@ pub struct SourceReadings {
     pub drain_gap_nanoseconds_longest: u64,
 }
 
+impl Default for SourceMeters {
+    fn default() -> Self {
+        Self {
+            created: Instant::now(),
+            pulled_at_nanoseconds: AtomicU64::new(0),
+            limited_samples: AtomicU64::new(0),
+            undelivered_frames: AtomicU64::new(0),
+            render_nanoseconds_total: AtomicU64::new(0),
+            render_nanoseconds_longest: AtomicU64::new(0),
+            drain_gap_nanoseconds_longest: AtomicU64::new(0),
+        }
+    }
+}
+
 impl SourceMeters {
+    /// When the device last took frames, `None` before it has.
+    pub(crate) fn pulled_at(&self) -> Option<Instant> {
+        match self.pulled_at_nanoseconds.load(Ordering::Acquire) {
+            0 => None,
+            nanoseconds => Some(self.created + Duration::from_nanos(nanoseconds)),
+        }
+    }
+
     pub(crate) fn readings(&self) -> SourceReadings {
         SourceReadings {
             limited_samples: self.limited_samples.load(Ordering::Acquire),
@@ -173,6 +200,10 @@ impl ConductorSource {
                 .drain_gap_nanoseconds_longest
                 .fetch_max(gap, Ordering::Relaxed);
         }
+        let since_created = now.saturating_duration_since(self.meters.created).as_nanos() as u64;
+        self.meters
+            .pulled_at_nanoseconds
+            .store(since_created.max(1), Ordering::Release);
         let gains = self.buses.gains();
         self.conductor
             .render_at(now, &mut self.left, &mut self.right, gains);

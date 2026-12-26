@@ -158,16 +158,16 @@ impl GameMusic {
         true
     }
 
-    /// The beat this update crossed, bar first; at most one pulse an update, however often
+    /// The beat heard since the last update, bar first; at most one pulse an update, however often
     /// it is asked. The game applies its own visual, and asks only while its world runs —
     /// a frozen grid discards what it is given.
     pub fn beat_pulse(&mut self, ctx: &mut GameContext) -> Option<BeatPulse> {
         if self.pulsed_this_update {
             return None;
         }
-        let pulse = if ctx.audio.beat_crossed(Subdivision::Bar) {
+        let pulse = if ctx.audio.beat_heard(Subdivision::Bar) {
             BeatPulse::Bar
-        } else if ctx.audio.beat_crossed(Subdivision::Beat) {
+        } else if ctx.audio.beat_heard(Subdivision::Beat) {
             BeatPulse::Beat
         } else {
             return None;

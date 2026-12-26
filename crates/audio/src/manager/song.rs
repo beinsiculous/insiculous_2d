@@ -41,6 +41,7 @@ use crate::error::{AudioError, AudioResult};
 use super::{AudioManager, PendingMusic};
 
 mod edges;
+mod heard;
 pub(crate) mod load;
 mod replace;
 mod telemetry;
@@ -51,6 +52,7 @@ mod virtual_clock;
 
 use edges::BeatEdges;
 pub use edges::Subdivision;
+use heard::{HeardBeats, Rendered};
 pub use replace::SongReplacement;
 use replace::{PreparedPlayback, Reading, Replacements};
 pub use telemetry::SongMaxima;
@@ -154,6 +156,7 @@ struct SongPlayback {
     looping: bool,
     pending_lifecycle: VecDeque<ConductorCommand>,
     edges: BeatEdges,
+    heard: HeardBeats,
     /// Commands the conductor accepted from the host, in order; its `commands_applied`
     /// reaches each one's ordinal when it lands.
     commands_sent: u64,
@@ -381,6 +384,7 @@ impl AudioManager {
             requested: TransportState::Playing,
             pending_lifecycle: VecDeque::new(),
             edges: BeatEdges::default(),
+            heard: HeardBeats::default(),
             commands_sent: 0,
             landing: None,
             generation: self.songs.replacements.next_generation(),
@@ -521,6 +525,7 @@ impl AudioManager {
     /// [`AudioManager::update_song`] up to the edges: what they read, `None` without a live
     /// song.
     fn advance_song(&mut self, now: Instant) -> Option<Reading> {
+        let output_latency = self.output_latency;
         let playback = self.songs.playback.as_mut()?;
         if playback.is_dead() {
             return None;
@@ -550,14 +555,20 @@ impl AudioManager {
             playback.landing = None;
         }
         let tempo_map = playback.song.background().tempo_map();
-        let seek_landed = playback
-            .edges
-            .update(&snapshot, tempo_map, SONG_SAMPLE_RATE);
-        Some(Reading {
-            now,
-            snapshot,
-            seek_landed,
-        })
+        let seek_landed = playback.edges.update(&snapshot, tempo_map, SONG_SAMPLE_RATE);
+        let undelivered = playback.meters.readings().undelivered_frames;
+        let pulled_at = match playback.output {
+            SongOutput::Virtual { .. } => None,
+            _ => playback.meters.pulled_at(),
+        };
+        let rendered = Rendered {
+            position: snapshot.sample_position,
+            taken: snapshot.sample_position.saturating_sub(undelivered),
+            pulled_at: pulled_at.unwrap_or(now),
+            latency: output_latency,
+        };
+        playback.heard.update(now, &playback.edges, tempo_map, rendered);
+        Some(Reading { now, snapshot, seek_landed })
     }
 
     /// The song's output died — the device dropped its source, or its conductor is gone:
@@ -572,6 +583,7 @@ impl AudioManager {
         }
         playback.output = SongOutput::Gone;
         playback.edges = BeatEdges::default();
+        playback.heard = HeardBeats::default();
         self.songs.dead_output_warnings += 1;
         log::warn!(
             "Song '{}' stopped: its audio output is gone",

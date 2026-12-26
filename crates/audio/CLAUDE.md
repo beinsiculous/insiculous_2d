@@ -113,6 +113,8 @@ returns the existing device-initialization error. Native output uses rodio's def
 - `manager/song/edges.rs` — `Subdivision` and the beat edges latched each update; `reseed`,
   the host's seek awaited by its command ordinal until it lands (nothing counts while it is
   in flight), a fresh conductor's empty reading skipped, and the hand-over to a replacement.
+- `manager/song/heard.rs` — the same edges, each queued with the instant its boundary reaches
+  the speaker (`output_latency` from the device's pull, less how far into the pull it lies); a seek drops what waits.
 - `manager/song/telemetry.rs` — what a game reads for its logic and its reports:
   `song_label` (the label the slot's song was requested with while pending, playing or
   paused; `None` once it ended or its output died, which nothing reaps), `song_request` (the
@@ -183,6 +185,8 @@ returns the existing device-initialization error. Native output uses rodio's def
 | The limiter's gain is kept as its reduction: stepped towards one in f32 the gain stalls short of unity and the limiter never lets go | `src/conductor_source/tests.rs a_loud_passage_is_turned_down_ahead_of_it_never_past_the_threshold_and_let_back_up` |
 | A sample voice plays at `SAMPLE_VOICE_LEVEL` (a fifth of the recording) before its gain, so a key held on a sample instrument sits near one held on a preset instead of at twelve times it | `src/conductor_source/tests.rs a_key_held_on_a_sample_instrument_plays_near_the_level_of_one_held_on_a_preset` |
 | `latency_samples` counts only what this engine holds — the frames of the current block not yet handed out; the device's buffer lies beyond and is not known | `src/conductor_source/tests.rs the_frames_of_a_block_not_yet_handed_out_are_what_the_latency_counts` |
+| A device pull is rendered at once and heard one to two buffers later, so a visual on `beat_crossed` leads its sound: `beat_heard` queues each crossing with its due instant. A position moved back by the latency would fall into the pass before a loop's wrap and stand still between pulls | `src/manager/song/tests/heard.rs each_beat_is_heard_once_the_latency_after_it_across_a_loop_wrap` `src/manager/song/tests/heard.rs a_boundary_waits_longer_the_later_in_the_devices_pull_it_lies` |
+| An update notices a crossing up to a frame, or a hitch, after the device took it: the latency runs from the pull the source stamps, not from the update | `src/manager/song/tests/heard.rs the_latency_runs_from_the_devices_pull_and_not_from_a_late_update` `src/conductor_source/tests.rs a_pull_stamps_when_the_device_took_frames` |
 
 ## Key Types & Behavior
 - `AudioManager::new_or_disabled()` — never fails; *disabled* mode (no audio
@@ -244,7 +248,8 @@ returns the existing device-initialization error. Native output uses rodio's def
   `AudioError::UnknownAction` naming it. `song_position()` reports the start of
   the next block — where a scheduled trigger fires, up to 63 frames ahead of the
   frame playing — and `latency_samples` beyond it. `beat_crossed(Subdivision)`
-  reads the edges the last `update()` latched. `stop_song` stops the sink, which
+  reads the edges the last `update()` latched; `beat_heard(Subdivision)` the ones
+  that reached the speaker, by `output_latency()`. `stop_song` stops the sink, which
   drops the source and its conductor.
 - Errors: file-read failures are `AudioError::IoError` (`#[from] io::Error`);
   undecodable data is `DecodeError`; `LoadError` reserved for non-IO load problems;
@@ -270,8 +275,11 @@ returns the existing device-initialization error. Native output uses rodio's def
 - **No AudioContext resume after tab-switch suspension (web)** — a browser may
   suspend the context in a background tab; rodio/cpal expose no resume hook,
   so audio can stay silent until reload. Accepted #8 scope cut.
-- **A song's position runs ahead of the sound by the device's buffer**, which
-  rodio does not report; `latency_samples` counts only the engine's own block.
+- **A song's position runs ahead of the sound by the device's buffers**;
+  `latency_samples` counts only the engine's own block. `output_latency()` is two of the
+  buffer rodio opened the device with, and does not know what a browser's pipeline, the
+  hardware or a wireless speaker adds. Two buffers was read from cpal's Web Audio and ALSA
+  code; Windows and macOS are unchecked.
 - Future-enhancement ideas (streaming, crossfade, DSP, generic buses, occlusion) are
   roadmap material, not debt.
 
