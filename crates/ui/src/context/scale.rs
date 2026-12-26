@@ -103,4 +103,12 @@ impl UIContext {
         self.draw_list.pop_clip_rect();
     }
 
+    /// Logical bounds of the active `with_field_viewport` scope, if one is open.
+    pub fn field_viewport_bounds(&self) -> Option<Rect> {
+        self.interaction
+            .field_traversal
+            .viewport
+            .map(|viewport| viewport.bounds)
+    }
+
 }

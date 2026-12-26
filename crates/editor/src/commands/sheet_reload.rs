@@ -238,3 +238,14 @@ pub(crate) fn sync_active_sheet_sprite_uv(
         sprite.tex_region = region;
     }
 }
+
+/// Preview the active frame of an inline (`sheet: None`) `SpriteAnimation` on execute.
+pub(crate) fn sync_inline_animation_uv(world: &mut World, entity: EntityId) {
+    let region = world
+        .get::<SpriteAnimation>(entity)
+        .filter(|animation| animation.sheet.is_none())
+        .and_then(SpriteAnimation::current_uv);
+    if let (Some(region), Some(sprite)) = (region, world.get_mut::<Sprite>(entity)) {
+        sprite.tex_region = region;
+    }
+}

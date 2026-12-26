@@ -153,6 +153,22 @@ impl RigidBody {
         self
     }
 
+    /// Whether this body is currently attached to a live rapier rigid body.
+    pub fn has_runtime_handle(&self) -> bool {
+        self.handle.is_some()
+    }
+
+    /// Return a portable copy with the live rapier handle cleared.
+    pub fn without_runtime_handle(mut self) -> Self {
+        self.handle = None;
+        self
+    }
+
+    /// Preserve the destination entity's live rapier handle across whole-component replacement.
+    pub fn adopt_runtime_handle_from(&mut self, existing: &Self) {
+        self.handle = existing.handle;
+    }
+
     /// Whether `other` differs from this body at most in its velocities, which physics
     /// writes back every frame, and its handle. The numbers are compared by their bits, so a
     /// NaN equals itself and is pushed once instead of every frame.
@@ -228,6 +244,22 @@ impl Collider {
     /// Create a circle collider
     pub fn circle_collider(radius: f32) -> Self {
         Self::new(ColliderShape::circle(radius))
+    }
+
+    /// Whether this collider is currently attached to a live rapier collider.
+    pub fn has_runtime_handle(&self) -> bool {
+        self.handle.is_some()
+    }
+
+    /// Return a portable copy with the live rapier handle cleared.
+    pub fn without_runtime_handle(mut self) -> Self {
+        self.handle = None;
+        self
+    }
+
+    /// Preserve the destination entity's live rapier handle across whole-component replacement.
+    pub fn adopt_runtime_handle_from(&mut self, existing: &Self) {
+        self.handle = existing.handle;
     }
 
     /// Whether physics can build this collider, or why not: the shape has parts and

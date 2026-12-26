@@ -35,6 +35,7 @@ impl<G: Game> EditorGame<G> {
             editor::context_menu::ContextMenuAction::Open(request) => self.editor.open_requests.push(request),
             editor::context_menu::ContextMenuAction::Dock(action) => self.run_dock_action(action),
             editor::context_menu::ContextMenuAction::Asset(action) => self.begin_asset_action(action),
+            editor::context_menu::ContextMenuAction::Component(action) => self.queue_component_menu_action(action),
         }
     }
 

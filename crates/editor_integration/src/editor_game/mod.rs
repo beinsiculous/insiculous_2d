@@ -24,6 +24,7 @@ use crate::constants::EDITOR_PREFS_PATH;
 
 mod api;
 mod asset_browser_keys;
+mod component_ops;
 mod conductor_keys;
 mod console;
 mod game_impl;

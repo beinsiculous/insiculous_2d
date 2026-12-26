@@ -15,12 +15,16 @@ mod sheet_reload;
 mod sprite_animation;
 
 pub use component_commands::{
-    AddComponentCommand, RemoveComponentCommand, SetComponentValueCommand,
+    AddComponentCommand, AddComponentWithValueCommand, RemoveComponentCommand,
+    SetComponentValueCommand,
 };
 pub use entity_commands::{CreateEntityCommand, DeleteEntityCommand, MacroCommand};
 pub use rebase::Rebase;
 pub use sheet_reload::SheetReloadPatch;
-pub(crate) use sheet_reload::{region_is_animation_driven, sync_active_sheet_sprite_uv, UnresolvedClipPolicy};
+pub(crate) use sheet_reload::{
+    region_is_animation_driven, sync_active_sheet_sprite_uv, sync_inline_animation_uv,
+    UnresolvedClipPolicy,
+};
 pub(crate) use sprite_animation::{frame_outside_grid, SetSpriteAnimationCommand};
 pub(crate) use rebase::{entity_is_alive, patch_changed_leaves, script_references_resolve};
 pub use set_commands::{

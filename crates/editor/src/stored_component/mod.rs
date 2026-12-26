@@ -20,6 +20,8 @@ use physics::components::{Collider, RigidBody};
 
 pub mod component_ref;
 pub use component_ref::ComponentRef;
+pub mod ops;
+pub use ops::{apply_component_menu_action, validate_component_write, ComponentActionOutcome};
 
 use crate::behavior_editor::edit_behavior;
 use crate::commands::{CommandHistory, RemoveComponentCommand};
@@ -49,11 +51,13 @@ macro_rules! registry_edit_block {
      $frame:ident, $world:ident, $entity:ident, $history:ident, $y:ident,
      $idx:ident, $removals:ident, $extras:ident) => {
         if let Some(value) = $world.get::<$ty>($entity).cloned() {
+            let can_reset = crate::component_header::supports_component_ops(stringify!($name));
             $y += $frame.section_gap;
             let mut inspector = EditableInspector::new($frame.ui, $frame.field_style, $frame.x, $y)
                 .with_component_index($idx)
                 .with_width($frame.width)
                 .with_read_only($frame.read_only)
+                .with_header_actions(false, can_reset)
                 .with_collapsed($extras.inspector_state.is_collapsed(stringify!($name)))
                 .with_advanced_open($extras.inspector_state.is_advanced_open(stringify!($name)))
                 .with_color_editor(
@@ -66,7 +70,7 @@ macro_rules! registry_edit_block {
             if $extras.scroll_target_y.is_none() {
                 $extras.scroll_target_y = inspector.scroll_target_y();
             }
-            settle_inspector_toggles(&mut inspector, stringify!($name), $entity, $extras.inspector_state);
+            settle_inspector_toggles(&mut inspector, stringify!($name), $entity, can_reset, $extras.inspector_state);
             $y = inspector.y();
             crate::component_editors::apply_component_edit($world, $entity, &value, edit, $history, |e, old, new, hint| {
                 Box::new(crate::commands::SetComponentCommand::<$ty>::new(e, old, new, hint))
@@ -74,17 +78,17 @@ macro_rules! registry_edit_block {
             $idx += 1;
         }
     };
-    // Editable + removable: overlay the [X] at the header the editor fn drew.
+    // Editable + removable: action buttons render inside the editor fn's header.
     (@removable $name:ident, $ty:ty, (edit $edit_fn:ident $(=> $command:ident)?),
      $frame:ident, $world:ident, $entity:ident, $history:ident, $y:ident,
      $idx:ident, $removals:ident, $extras:ident) => {
         if let Some(value) = $world.get::<$ty>($entity).cloned() {
             $y += $frame.section_gap;
-            let header_y = $y;
             let mut inspector = EditableInspector::new($frame.ui, $frame.field_style, $frame.x, $y)
                 .with_component_index($idx)
                 .with_width($frame.width)
                 .with_read_only($frame.read_only)
+                .with_header_actions(true, true)
                 .with_collapsed($extras.inspector_state.is_collapsed(stringify!($name)))
                 .with_advanced_open($extras.inspector_state.is_advanced_open(stringify!($name)))
                 .with_color_editor(
@@ -97,20 +101,17 @@ macro_rules! registry_edit_block {
             if $extras.scroll_target_y.is_none() {
                 $extras.scroll_target_y = inspector.scroll_target_y();
             }
-            settle_inspector_toggles(&mut inspector, stringify!($name), $entity, $extras.inspector_state);
-            $y = inspector.y();
-            if !$frame.read_only
-                && crate::component_editors::remove_button($frame.ui, $idx, $frame.x, header_y, $frame.width)
-            {
+            if settle_inspector_toggles(&mut inspector, stringify!($name), $entity, true, $extras.inspector_state) {
                 $removals.push(ComponentKind::$name);
             }
+            $y = inspector.y();
             crate::component_editors::apply_component_edit($world, $entity, &value, edit, $history, |e, old, new, hint| {
                 registry_edit_block!(@command $ty, e, old, new, hint $(, $command)?)
             });
             $idx += 1;
         }
     };
-    // Read-only + removable: registry header with [X] + serde inspection
+    // Read-only + removable: registry header with actions + serde inspection
     // (components without a field editor yet).
     (@removable $name:ident, $ty:ty, (readonly),
      $frame:ident, $world:ident, $entity:ident, $history:ident, $y:ident,
@@ -121,6 +122,7 @@ macro_rules! registry_edit_block {
                 .with_component_index($idx)
                 .with_width($frame.width)
                 .with_read_only($frame.read_only)
+                .with_header_actions(true, true)
                 .with_collapsed($extras.inspector_state.is_collapsed(stringify!($name)))
                 .with_advanced_open($extras.inspector_state.is_advanced_open(stringify!($name)))
                 .with_color_editor(
@@ -134,7 +136,7 @@ macro_rules! registry_edit_block {
             if $extras.scroll_target_y.is_none() {
                 $extras.scroll_target_y = inspector.scroll_target_y();
             }
-            settle_inspector_toggles(&mut inspector, stringify!($name), $entity, $extras.inspector_state);
+            settle_inspector_toggles(&mut inspector, stringify!($name), $entity, true, $extras.inspector_state);
             $y = inspector.y();
             if !$extras.inspector_state.is_collapsed(stringify!($name)) {
                 if let Some(value) = $world.get::<$ty>($entity) {
@@ -146,18 +148,33 @@ macro_rules! registry_edit_block {
     };
 }
 
-/// Drain one component block's header, disclosure and swatch clicks into
-/// the inspector's view state. The editor functions know nothing about it;
-/// only the registry block knows which component's rows it just drew.
+/// Drain one component block's header, action, disclosure and swatch clicks into
+/// the inspector's view state. Returns `true` if the remove button was clicked.
 fn settle_inspector_toggles(
     inspector: &mut EditableInspector<'_>,
     type_name: &str,
     entity: EntityId,
+    can_reset: bool,
     state: &mut crate::InspectorState,
-) {
+) -> bool {
     let toggles = inspector.take_toggles();
     if toggles.header {
         state.toggle_collapsed(type_name);
+    }
+    if toggles.reset_clicked {
+        state.queue_component_action(crate::context_menu::ComponentMenuAction {
+            entity,
+            component: type_name.to_string(),
+            kind: crate::context_menu::ComponentMenuKind::Reset,
+        });
+    }
+    if let Some(anchor) = toggles.menu_request {
+        state.request_component_menu(crate::inspector_state::ComponentMenuRequest {
+            entity,
+            component: type_name.to_string(),
+            anchor,
+            can_reset,
+        });
     }
     if toggles.advanced {
         state.toggle_advanced(type_name);
@@ -176,6 +193,7 @@ fn settle_inspector_toggles(
             row.value,
         );
     }
+    toggles.remove_clicked
 }
 
 mod category;
@@ -406,6 +424,27 @@ macro_rules! editor_component_registry {
             }
         }
 
+        /// Construct the default stored value for any resettable component.
+        pub fn default_stored_component(name: &str) -> Result<StoredComponent, String> {
+            match name {
+                "Name" => Err("Name cannot be reset to a default".to_string()),
+                $( stringify!($b) => Ok(StoredComponent::$b(<$b_ty>::default())), )+
+                $( stringify!($r) => Ok(StoredComponent::$r(<$r_ty>::default())), )+
+                other => dynamic::default_dynamic_component(other),
+            }
+        }
+
+        /// Resolve an addable/removable component reference by registry name.
+        pub fn component_ref_by_name(name: &str) -> Option<ComponentRef> {
+            match name {
+                $( stringify!($r) => Some(ComponentRef::Typed(ComponentKind::$r)), )+
+                other if dynamic::is_dynamic_component(other) => {
+                    Some(ComponentRef::Dynamic(other.to_string()))
+                }
+                _ => None,
+            }
+        }
+
         /// Capture one present component by registry type name (builtin +
         /// removable; `Ok(None)` = the entity doesn't carry it). Unknown
         /// typed names fall through to the dynamic tier.
@@ -547,3 +586,9 @@ mod tests;
 
 #[cfg(test)]
 mod dynamic_tests;
+
+#[cfg(test)]
+mod component_ops_tests;
+
+#[cfg(test)]
+mod component_ops_rebase_tests;

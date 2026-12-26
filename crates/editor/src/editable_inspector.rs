@@ -33,12 +33,8 @@ pub struct InspectorFrame<'a> {
 
 /// The disclosure markers a header and an Advanced row carry: a section
 /// that is open points down, a collapsed one points at its own name.
-const OPEN_MARKER: &str = "\u{25be}";
-const CLOSED_MARKER: &str = "\u{25b8}";
-
-/// Horizontal space at a header's right edge left to the remove [X], so a
-/// click meant for it never lands on the collapse toggle instead.
-const HEADER_REMOVE_ZONE: f32 = 24.0;
+pub(crate) const OPEN_MARKER: &str = "\u{25be}";
+pub(crate) const CLOSED_MARKER: &str = "\u{25b8}";
 
 /// Fallback content width for inspectors constructed without an explicit
 /// panel width (tests, standalone widget demos).
@@ -62,27 +58,28 @@ pub(crate) const NESTED_COMPONENT_STRIDE: usize = 1_000;
 ///
 /// This provides a fluent API for building inspectors for specific component types.
 pub struct EditableInspector<'a> {
-    ui: &'a mut UIContext,
-    style: &'a EditableFieldStyle,
-    component_index: usize,
-    field_index: usize,
-    current_y: f32,
-    x: f32,
-    width: f32,
+    pub(crate) ui: &'a mut UIContext,
+    pub(crate) style: &'a EditableFieldStyle,
+    pub(crate) component_index: usize,
+    pub(crate) field_index: usize,
+    pub(crate) current_y: f32,
+    pub(crate) x: f32,
+    pub(crate) width: f32,
     /// Soft-range warnings raised by this component's fields this frame;
     /// drained by the registry block into `InspectorExtras`.
     warnings: Vec<String>,
-    scroll_target: Option<&'static str>,
-    scroll_target_y: Option<f32>,
-    read_only: bool,
-    collapsed: bool,
+    pub(crate) scroll_target: Option<&'static str>,
+    pub(crate) scroll_target_y: Option<f32>,
+    pub(crate) read_only: bool,
+    pub(crate) collapsed: bool,
     advanced_open: bool,
     /// The field index this component's colour editor is open on.
     color_editor_field: Option<usize>,
     /// The colour the popup edited to, for that row to write out.
     color_editor_pending: Option<Vec4>,
-    toggles: InspectorToggles,
-    current_component: Option<String>,
+    pub(crate) header_actions: Option<crate::component_header::HeaderActions>,
+    pub(crate) toggles: InspectorToggles,
+    pub(crate) current_component: Option<String>,
     focus_mark: u32,
 }
 
@@ -106,6 +103,7 @@ impl<'a> EditableInspector<'a> {
             advanced_open: false,
             color_editor_field: None,
             color_editor_pending: None,
+            header_actions: None,
             toggles: InspectorToggles::default(),
             current_component: None,
             focus_mark,
@@ -223,46 +221,6 @@ impl<'a> EditableInspector<'a> {
     /// Get the current Y position.
     pub fn y(&self) -> f32 {
         self.current_y
-    }
-
-    /// Add a component header. The header row is the section's collapse
-    /// toggle, in both states — collapsing is a view choice, not an edit.
-    pub fn header(&mut self, type_name: &str) {
-        self.current_component = Some(type_name.to_string());
-        if self.scroll_target == Some(type_name) && self.scroll_target_y.is_none() {
-            self.scroll_target_y = Some(self.current_y);
-        }
-        let marker = if self.collapsed { CLOSED_MARKER } else { OPEN_MARKER };
-        let header_y = self.current_y;
-        let header_row = Rect::new(self.x, header_y, self.width, self.style.row_height);
-        self.ui.rect_rounded(header_row, self.style.header_fill, 2.0);
-        self.current_y = component_header(self.ui, &format!("{marker} {type_name}"), self.x, header_y, self.style);
-        let toggle = Rect::new(self.x, header_y, (self.width - HEADER_REMOVE_ZONE).max(0.0), self.style.row_height);
-        let toggle_id = FieldId::slot(self.component_index, WidgetSlot::Header);
-        if self.ui.interact(toggle_id, toggle, true).clicked {
-            self.toggles.header = true;
-            let state = if self.collapsed { "expanded" } else { "collapsed" };
-            announce_inspector_change(self.ui, None, &format!("{type_name} {state}"));
-        }
-        self.field_index = 0;
-    }
-
-    /// Add a component header with an [X] remove button.
-    ///
-    /// Returns `true` if the remove button was clicked.
-    pub fn header_with_remove(&mut self, type_name: &str) -> bool {
-        let header_y = self.current_y;
-        self.header(type_name);
-        if self.read_only {
-            return false;
-        }
-        crate::component_editors::remove_button(
-            self.ui,
-            self.component_index,
-            self.x,
-            header_y,
-            self.width,
-        )
     }
 
     /// Position of the next field, indented from the inspector origin.

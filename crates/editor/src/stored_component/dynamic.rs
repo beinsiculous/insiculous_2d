@@ -127,6 +127,16 @@ pub fn add_dynamic_default(world: &mut World, entity: EntityId, name: &str) -> R
     ecs::with_global_registry(|registry| registry.insert_default(world, entity, name))
 }
 
+/// Construct a default `StoredComponent::Dynamic` using a scratch world so
+/// callers can inspect or reset dynamic values without mutating the live world.
+pub fn default_dynamic_component(name: &str) -> Result<StoredComponent, String> {
+    let mut scratch = World::new();
+    let entity = scratch.create_entity();
+    add_dynamic_default(&mut scratch, entity, name)?;
+    capture_dynamic_by_name(&scratch, entity, name)?
+        .ok_or_else(|| format!("default constructor for dynamic component '{name}' produced no value"))
+}
+
 /// Remove a dynamic component (returns whether anything was removed).
 pub fn remove_dynamic(world: &mut World, entity: EntityId, name: &str) -> bool {
     ecs::with_global_registry(|registry| registry.remove_component(world, entity, name))
@@ -190,18 +200,36 @@ pub(super) fn render_dynamic_edit_blocks(
         let Some(value) = dynamic_value(world, entity, &name) else {
             continue;
         };
+        let can_reset = default_dynamic_component(&name).is_ok();
         y += frame.section_gap;
         let mut inspector = crate::EditableInspector::new(frame.ui, frame.field_style, frame.x, y)
             .with_component_index(*component_index)
             .with_width(frame.width)
             .with_read_only(frame.read_only)
+            .with_header_actions(true, can_reset)
             .with_collapsed(state.is_collapsed(&name));
         if inspector.header_with_remove(&name) {
             removals.push(name.clone());
         }
         let collapsed = state.is_collapsed(&name);
-        if inspector.take_toggles().header {
+        let toggles = inspector.take_toggles();
+        if toggles.header {
             state.toggle_collapsed(&name);
+        }
+        if toggles.reset_clicked {
+            state.queue_component_action(crate::context_menu::ComponentMenuAction {
+                entity,
+                component: name.clone(),
+                kind: crate::context_menu::ComponentMenuKind::Reset,
+            });
+        }
+        if let Some(anchor) = toggles.menu_request {
+            state.request_component_menu(crate::inspector_state::ComponentMenuRequest {
+                entity,
+                component: name.clone(),
+                anchor,
+                can_reset,
+            });
         }
         y = inspector.y();
         if !collapsed {

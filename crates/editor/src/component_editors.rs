@@ -233,26 +233,6 @@ pub fn apply_component_edit<T: ecs::Component + Clone>(
     }
 }
 
-/// Render a small [X] remove button at the header position of a component
-/// whose `edit_*()` function renders the header internally — the button is
-/// overlaid at the same Y position. Used by the registry-generated
-/// `edit_all_components`.
-pub(crate) fn remove_button(
-    ui: &mut ui::UIContext,
-    component_index: usize,
-    x: f32,
-    header_y: f32,
-    width: f32,
-) -> bool {
-    let button_size = 18.0;
-    let button_x = crate::row_layout::remove_button_x(x, width, button_size);
-    // The same margin on the button's three sides, so it sits centred at the end of the row.
-    let margin = (crate::layout::ROW_HEIGHT - button_size) / 2.0;
-    let button_bounds = ui::Rect::new(button_x - margin, header_y + margin, button_size, button_size);
-    let button_id = crate::FieldId::slot(component_index, crate::field_style::WidgetSlot::Remove);
-    ui.button(button_id, "X", button_bounds)
-}
-
 #[cfg(test)]
 mod tests;
 

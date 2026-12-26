@@ -135,6 +135,7 @@ impl<G: Game> EditorGame<G> {
             for tree in &mut self.clipboard {
                 editor::patch_clipboard_tree(tree, &patch);
             }
+            self.editor.inspector_state.patch_sheet_reload(&patch);
             if self.editor.in_play_session() {
                 self.hot_reload.session_sheets.push((path.to_string(), update));
             }

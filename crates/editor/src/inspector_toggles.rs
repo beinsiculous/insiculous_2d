@@ -1,7 +1,7 @@
 //! What one component's block of the inspector reports beside its edits: the disclosures
 //! its rows asked to turn, and the colour row its editor belongs to.
 
-use glam::Vec4;
+use glam::{Vec2, Vec4};
 use ui::Rect;
 
 /// One colour row as it drew this frame: which field of its component it
@@ -23,6 +23,12 @@ pub struct InspectorToggles {
     /// The header row was clicked: collapse an open section, open a
     /// collapsed one.
     pub header: bool,
+    /// The header's remove [X] button was clicked.
+    pub remove_clicked: bool,
+    /// The header's reset [↺] button was clicked.
+    pub reset_clicked: bool,
+    /// The header's actions menu […] button or right-click asked to open at this anchor.
+    pub menu_request: Option<Vec2>,
     /// The Advanced disclosure row was clicked.
     pub advanced: bool,
     /// A colour row's swatch was clicked: open the editor on it.

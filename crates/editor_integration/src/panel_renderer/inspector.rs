@@ -294,6 +294,41 @@ fn render_inspector_rows(
     drop(extras);
     editor.script_picker_open = script_picker_open;
 
+    if playing {
+        let _ = editor.inspector_state.take_component_menu();
+        if editor.inspector_state.take_component_action().is_some() {
+            editor
+                .status_bar
+                .show_error("Pause or stop Play before changing components");
+        }
+    } else {
+        if let Some(request) = editor.inspector_state.take_component_menu() {
+            editor.context_menu.open_for_component(
+                request.anchor,
+                request.entity,
+                &request.component,
+                request.can_reset,
+                editor.inspector_state.copied_component_name(),
+            );
+        }
+        if let Some(action) = editor.inspector_state.take_component_action() {
+            match editor::apply_component_menu_action(
+                &action,
+                world,
+                command_history,
+                &mut editor.inspector_state,
+                texture_path,
+            ) {
+                editor::ComponentActionOutcome::Notice(message) => {
+                    editor.status_bar.show_message(message);
+                }
+                editor::ComponentActionOutcome::Error(error) => {
+                    editor.status_bar.show_error(error);
+                }
+            }
+        }
+    }
+
     let row_committed = ui.take_edit_commits_since(commit_mark);
     let mut color_editor_committed = false;
     // Consume every channel's commit, even when another channel already committed.
