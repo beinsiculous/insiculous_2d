@@ -32,8 +32,11 @@ pub const MAX_TAGS: usize = 1024;
 pub const MAX_TOTAL_CELS: usize = 65_536;
 /// Maximum total expanded frame index count across all animation tags.
 pub const MAX_TOTAL_CLIP_FRAMES: usize = 65_536;
-/// Maximum column count in the composed sprite sheet grid.
-pub const SHEET_MAX_COLUMNS: u32 = 4;
+/// Column count of a composed sprite sheet grid, for all but the tallest sheets.
+pub const SHEET_COLUMNS: u32 = 4;
+/// Height in pixels past which a sheet takes more columns. Fixed, rather than the device's own
+/// limit, so that a master is laid out alike everywhere.
+pub const SHEET_TALLEST: u32 = 8192;
 
 /// Composed RGBA sprite sheet and animation metadata decoded from an Aseprite master.
 #[derive(Debug, Clone, PartialEq)]
@@ -193,6 +196,20 @@ pub(crate) struct ParsedDocument {
     pub(crate) palette: Vec<[u8; 4]>,
 }
 
+/// Four, unless the sheet would then stand taller than [`SHEET_TALLEST`]. Such a sheet takes enough
+/// columns, in fours, to stand at half that. The art pipeline's exporter follows the same rule, and a
+/// master is only interchangeable with its exported PNG while the two agree.
+pub(crate) fn sheet_columns(frame_count: u32, cell_height: u32) -> u32 {
+    let height_at = |columns: u32| u64::from(frame_count.div_ceil(columns)) * u64::from(cell_height);
+    let mut columns = SHEET_COLUMNS;
+    if height_at(columns) > u64::from(SHEET_TALLEST) {
+        while height_at(columns) > u64::from(SHEET_TALLEST / 2) && columns < frame_count {
+            columns += SHEET_COLUMNS;
+        }
+    }
+    columns
+}
+
 pub(crate) fn compute_sheet_layout(
     label: &str,
     canvas_width: u32,
@@ -200,8 +217,9 @@ pub(crate) fn compute_sheet_layout(
     frame_count: u32,
     max_texture_dimension: u32,
 ) -> Result<SheetLayout, AsepriteError> {
-    let columns = frame_count.clamp(1, SHEET_MAX_COLUMNS);
-    let rows = frame_count.div_ceil(SHEET_MAX_COLUMNS).max(1);
+    let full_row = sheet_columns(frame_count, canvas_height);
+    let columns = frame_count.clamp(1, full_row);
+    let rows = frame_count.div_ceil(full_row).max(1);
     let width = canvas_width
         .checked_mul(columns)
         .ok_or_else(|| AsepriteError::limit_exceeded(label, "composed sheet width overflows u32"))?;
