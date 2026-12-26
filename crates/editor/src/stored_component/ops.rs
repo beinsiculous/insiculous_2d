@@ -102,10 +102,10 @@ pub(crate) fn validate_component_world_state(
                 ));
             }
         }
-        StoredComponent::Dynamic { name, .. } => {
-            if !ecs::with_global_registry(|registry| registry.is_registered(name)) {
-                return Err(format!("Cannot {verb} {name}: component is not registered"));
-            }
+        StoredComponent::Dynamic { name, .. }
+            if !ecs::with_global_registry(|registry| registry.is_registered(name)) =>
+        {
+            return Err(format!("Cannot {verb} {name}: component is not registered"));
         }
         _ => {}
     }
