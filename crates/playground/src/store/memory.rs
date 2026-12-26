@@ -6,7 +6,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use crate::projects::{ProjectManifest, ProjectOrigin};
+use crate::projects::ProjectManifest;
+use crate::store::generation::{fence_save, first_save, following, removal_record};
 use crate::store::{
     replacement_revision, sweep_protects, CreateOutcome, Fut, ManifestList, ProjectStore,
     SourceSnapshot, StoredFile, StoreError,
@@ -20,6 +21,8 @@ struct MemoryState {
     fail_after: Option<usize>,
     #[cfg(test)]
     read_faults: ReadFaults,
+    #[cfg(test)]
+    save_after_manifest_read: Option<(StoredFile, ProjectManifest)>,
 }
 
 /// The failures a test injects, each standing for what the browser's store can hand
@@ -78,6 +81,12 @@ impl MemoryState {
 
     fn project_has_undecodable_file(&self, _slug: &str) -> bool {
         false
+    }
+}
+
+impl MemoryState {
+    fn generation(&self, slug: &str) -> u64 {
+        self.manifests.get(slug).map_or(0, |record| record.generation)
     }
 }
 
@@ -156,6 +165,20 @@ impl MemoryStore {
         assert!(removed.is_some(), "only a stored manifest can be lost");
     }
 
+    /// Another page's first save of a project lands just after the next manifest read.
+    #[cfg(test)]
+    pub(crate) fn save_after_manifest_read(&self, file: StoredFile, manifest: ProjectManifest) {
+        self.state.lock().expect("memory store lock").save_after_manifest_read = Some((file, manifest));
+    }
+
+    /// A file record written with no look at the project's, as an older release does when
+    /// it finds one stored.
+    #[cfg(test)]
+    pub(crate) fn write_file_alone(&self, file: StoredFile) {
+        let key = (file.project.clone(), file.path.clone());
+        self.state.lock().expect("memory store lock").files.insert(key, file);
+    }
+
     /// Every injected read fault is lifted; the marked records read as they were stored.
     #[cfg(test)]
     pub(crate) fn clear_read_faults(&self) {
@@ -202,6 +225,10 @@ impl ProjectStore for MemoryStore {
                 }
                 *remaining -= 1;
             }
+            if guard.manifest_is_undecodable(&file.project) {
+                return Err(undecodable_record(&file.project, "manifest"));
+            }
+            fence_save(guard.manifests.get(&file.project), &manifest)?;
             let key = (file.project.clone(), file.path.clone());
             if guard.file_is_undecodable(&file.project, &file.path) {
                 return Err(undecodable_record(&file.project, &file.path));
@@ -221,9 +248,7 @@ impl ProjectStore for MemoryStore {
             }
 
             let new_revision = base_revision + 1;
-            if !guard.manifests.contains_key(&file.project) {
-                let mut upserted_manifest = manifest;
-                upserted_manifest.origin = ProjectOrigin::Saved;
+            if let Some(upserted_manifest) = first_save(guard.manifests.get(&file.project), manifest) {
                 guard.manifests.insert(file.project.clone(), upserted_manifest);
             }
 
@@ -292,6 +317,7 @@ impl ProjectStore for MemoryStore {
                 let key = (file.project.clone(), file.path.clone());
                 guard.files.insert(key, file);
             }
+            let manifest = following(guard.generation(&slug), manifest);
             guard.manifests.insert(slug, manifest);
             Ok(())
         })
@@ -303,8 +329,22 @@ impl ProjectStore for MemoryStore {
         Box::pin(async move {
             let mut guard = state.lock().map_err(|error| StoreError::Backend(error.to_string()))?;
             guard.files.retain(|(project_slug, _), _| project_slug != &slug);
-            guard.manifests.remove(&slug);
+            let record = removal_record(guard.generation(&slug), &slug);
+            guard.manifests.insert(slug, record);
             Ok(())
+        })
+    }
+
+    fn remove_interrupted_import(&self, slug: &str) -> Fut<Result<bool, StoreError>> {
+        let state = self.state.clone();
+        let slug = slug.to_string();
+        Box::pin(async move {
+            let mut guard = state.lock().map_err(|error| StoreError::Backend(error.to_string()))?;
+            if guard.manifests.contains_key(&slug) {
+                return Ok(false);
+            }
+            guard.files.retain(|(project_slug, _), _| project_slug != &slug);
+            Ok(true)
         })
     }
 
@@ -319,7 +359,7 @@ impl ProjectStore for MemoryStore {
             if guard.manifest_is_undecodable(&slug) {
                 return Err(undecodable_record(&slug, "manifest"));
             }
-            let manifest = guard.manifests.get(&slug).cloned();
+            let manifest = guard.manifests.get(&slug).filter(|record| !record.removed).cloned();
             let mut files = Vec::new();
             for ((project_slug, path), file) in &guard.files {
                 if project_slug != &slug {
@@ -344,7 +384,7 @@ impl ProjectStore for MemoryStore {
         Box::pin(async move {
             let mut guard = state.lock().map_err(|error| StoreError::Backend(error.to_string()))?;
             let slug = manifest.slug.clone();
-            let destination_exists = guard.manifests.contains_key(&slug)
+            let destination_exists = guard.manifests.get(&slug).is_some_and(|record| !record.removed)
                 || guard.files.keys().any(|(project_slug, _)| project_slug == &slug);
             if destination_exists {
                 return Ok(CreateOutcome::AlreadyExists);
@@ -364,6 +404,7 @@ impl ProjectStore for MemoryStore {
                 let key = (file.project.clone(), file.path.clone());
                 guard.files.insert(key, file);
             }
+            let manifest = following(guard.generation(&slug), manifest);
             guard.manifests.insert(slug, manifest);
             Ok(CreateOutcome::Created)
         })
@@ -396,7 +437,8 @@ impl ProjectStore for MemoryStore {
     fn manifests(&self) -> Fut<Result<ManifestList, StoreError>> {
         let state = self.state.clone();
         Box::pin(async move {
-            let guard = state.lock().map_err(|error| StoreError::Backend(error.to_string()))?;
+            #[cfg_attr(not(test), expect(unused_mut))]
+            let mut guard = state.lock().map_err(|error| StoreError::Backend(error.to_string()))?;
             if guard.manifest_read_fails() {
                 return Err(StoreError::Backend("injected manifest read failure".to_string()));
             }
@@ -405,11 +447,15 @@ impl ProjectStore for MemoryStore {
                 if guard.manifest_is_undecodable(slug) {
                     list.undecodable.push(slug.clone());
                 } else {
-                    list.manifests.push(manifest.clone());
+                    list.push(manifest.clone());
                 }
             }
-            list.manifests.sort_by(|first, second| first.slug.cmp(&second.slug));
-            list.undecodable.sort();
+            list.sort();
+            #[cfg(test)]
+            if let Some((file, manifest)) = guard.save_after_manifest_read.take() {
+                guard.manifests.insert(manifest.slug.clone(), manifest);
+                guard.files.insert((file.project.clone(), file.path.clone()), file);
+            }
             Ok(list)
         })
     }

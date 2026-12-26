@@ -1020,3 +1020,10 @@ plans keep their Junie references as records of what was true when written.
 - `AudioManager::beat_heard` reports the crossings of `beat_crossed` when their boundary reaches the speaker, by `output_latency()`; `GameMusic::beat_pulse` reads it, so all six games follow without a change. `beat_crossed` keeps its meaning for the bar-line song swap. With no device the latency is zero.
 - Not known to the engine: a browser's `outputLatency`, the hardware, a wireless speaker. `set_output_latency` takes a measured value.
 - Not verified by ear: one game's listen check.
+
+
+2026-12-26 — A page with no project lock is fenced by the project's generation (beinsiculous/insiculous_2d#255):
+- Every import, creation and Reset moves a slug's `generation` on; `put` and `remove_file` refuse a page that booted under another, a file it creates anew included. The page shows the conflict banner and holds its queue.
+- A Reset leaves a removal record in the manifest's place, so the count never starts over. No store lists it as a project.
+- `remove_interrupted_import` looks for the record inside the deleting transaction; a boot that lost that race reads the store again.
+- Not fenced: a tab still running a release that knows no generation. Its own code checks revisions alone.

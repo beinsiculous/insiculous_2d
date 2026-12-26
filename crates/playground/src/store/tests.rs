@@ -281,6 +281,9 @@ async fn run_import_over_a_held_project_contract(store: &dyn ProjectStore) {
     let after_import = store.load_project("delta").await.expect("load");
     assert_eq!(after_import.len(), 1, "the import's file set is the whole project");
     assert_eq!(after_import[0].revision, 4, "one above the tombstone's 3, the highest the project held");
+    // A page of a release that carries no generation meets the revisions alone, as this
+    // one does by carrying the current generation.
+    let manifest = store.source_snapshot("delta").await.expect("snapshot").manifest.expect("imported");
     assert_eq!(
         store.put(saved("scenes/main.ron", b"the held page saves"), 1, &manifest).await,
         Err(StoreError::StaleRevision { stored: 4, base: 1 }),

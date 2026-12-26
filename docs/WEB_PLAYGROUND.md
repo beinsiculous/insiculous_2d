@@ -153,7 +153,7 @@ Database `beinsiculous.playground`, version 1, two object stores:
 | store | key | record |
 |---|---|---|
 | `files` | `[project, path]` | `StoredFile { project, path (project-relative), bytes, revision, bundle_version, deleted }` — `deleted` (default false) marks a tombstone |
-| `projects` | `slug` | `ProjectManifest { slug, title, bundle_version, content_hash, origin: bundled \| saved \| imported, self_contained, entry_scene?, compatibility? }` — every field added after v8 is serde-defaulted, and `compatibility` is local (`source_slug`, `consumed`, `recovered`, `suppressed`) |
+| `projects` | `slug` | `ProjectManifest { slug, title, bundle_version, content_hash, origin: bundled \| saved \| imported, self_contained, entry_scene?, compatibility?, generation, removed }` — every field added after v8 is serde-defaulted, and `compatibility` is local (`source_slug`, `consumed`, `recovered`, `suppressed`) |
 
 `ProjectStore` (`store.rs`) has three implementations: `IndexedDbStore` (the web),
 `MemoryStore` (the fallback when IndexedDB will not open — private browsing, a sandboxed
@@ -178,11 +178,25 @@ base 0 gets its tombstone too, at revision 1 with the manifest upserted as `put`
 deleting a file only the bundle holds survives a reload (§ Persistence). A stored record
 `put` or `remove_file` cannot decode is refused, never read as revision 0 and written over.
 `replace_project` and `remove_project` are one transaction each across both stores, the
-manifest written last as the commit marker. **`replace_project` never moves a revision
+manifest written last as the commit marker.
+
+**A save is fenced by the project's generation.** Every import, creation at a slug and Reset
+moves the slug's `generation` one on, inside its own transaction. A page saves with the
+generation its boot read, and `put` and `remove_file` refuse any other with
+`StaleGeneration { stored, held }` before they look at a path: a file the page creates anew has
+no record, so no revision, to conflict with. A Reset must not start the count over, so
+`remove_project` leaves a **removal record** — a manifest at the slug marked `removed`, which
+`manifests()` answers apart in `ManifestList::removed` and nothing lists as a project. A page
+that boots after the Reset saves at the removal record's generation, and its first save turns
+the record back into a manifest. An archive never carries a generation. A manifest whose other
+fields will not decode still gives its generation up, so an import can replace that project
+and a Reset remove it.
+
+**`replace_project` never moves a revision
 backwards**: it stamps every file one above the highest revision any record of the project
 held, tombstones included, whatever revision the file carries. An import stamps every file
-1, so without this a page still holding the project at revision 1 — a tab from the release
-before the lock, which holds none — would save over the import with no conflict; now its
+1, so without this a page still holding the project at revision 1 — a tab from a release
+that knows no generation — would save over the import with no conflict; now its
 next save is `StaleRevision`, and a path the import dropped is absent, which no non-zero base
 matches. A project with a record that will not decode refuses the replacement.
 `sweep_orphans(known, protected_prefixes)` at boot removes the files of every slug not in
@@ -191,7 +205,12 @@ matches. A project with a record that will not decode refuses the replacement.
 sweep, decodable or not (an interrupted import); IndexedDB reads those keys in the sweep's
 own transaction, so an import another tab committed after this boot read its manifests is
 never taken for an orphan. The open project's own manifest-less files are removed at boot
-too, and the bundled files load instead.
+too, and the bundled files load instead: `remove_interrupted_import` looks for the record in
+the transaction that deletes, and when another page's first save put one there since this
+boot read the manifests, nothing is removed and the boot starts its reads over. Files beside
+a removal record are kept and opened, an imported project's at its own URL as well as
+a bundled one's — only a page of a release that knows no generation
+writes them.
 
 **A boot that cannot read the store stops; it never deletes and never substitutes.** After
 a move to a window (§ The editor window) the source's copy is gone and the destination's
@@ -307,7 +326,7 @@ are reused by every save).
 Path states: **idle** · **in flight** (this path's operation is the one running) · **queued**
 (more of this path's operations wait, behind its own or another path's) · **stranded** (its
 operation failed with `Backend`/`Unavailable`; the banner "not saved to this browser —
-export your project" stands) · **conflicted** (a put met `StaleRevision`: another tab saved
+export your project" stands) · **conflicted** (a put met `StaleRevision`, or any save `StaleGeneration`: another tab saved
 first; never retried; the banner names the file and says to export before reloading). A
 write to a conflicted path issues no put — `MemFs` keeps the bytes for the export.
 
@@ -494,11 +513,15 @@ When it names a project other than the open one, the page takes that project's l
 `ifAvailable` and imports inside it — refused with "*X* is open in another tab or window —
 close it before importing over it" when another page holds it.
 
-**Not fenced, stated.** A page from the release before this one holds no lock; it ends when
-that tab reloads, and its saves over an import meet `StaleRevision` (§ The store) for each
-path the import or the store still holds a record of — best effort, not a fence: a file that
-page creates anew has no record to conflict with, and a Reset or an import with no files
-between two imports leaves no revision to stamp above. Nothing
+**Without the lock.** A page in a browser with no Web Locks is fenced by the project's
+generation (§ The store): after an import or a Reset elsewhere its next save is a conflict.
+
+**Not fenced, stated.** A page of a release that knows no generation runs its own code
+until that tab reloads, and that code checks revisions alone: its saves over an import meet
+`StaleRevision` for each path the import or the store still holds a record of, a file it
+creates anew is accepted, and a Reset or an import with no files between two imports leaves
+no revision to stamp above. Such a release also lists a removal record as an empty project,
+which matters only if the site is rolled back to one. Nothing
 reserves the window's turn either: a second tab whose *Try again* lands between the source
 parking and the window asking gets the project, and the window shows the owner card;
 everything is saved, and closing that tab and *Try again* in the window finishes the move.

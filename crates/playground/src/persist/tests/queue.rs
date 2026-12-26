@@ -275,3 +275,26 @@ fn test_exclusive_create_recreates_a_tombstone_and_refuses_the_live_file() {
     assert_eq!(files.read(&path).unwrap(), stored.bytes);
     assert_eq!(stored_file(&memory, relative_path).unwrap().revision, 2);
 }
+
+#[test]
+fn test_a_project_replaced_elsewhere_holds_the_queue_at_a_new_file_and_at_a_removal() {
+    for remove in [false, true] {
+        let memory = MemoryStore::new();
+        super::store_another_tabs_file(&memory, "main.ron");
+        let mut chains = pong_chains(Arc::new(memory.clone()));
+        chains.seed(&pollster::block_on(memory.load_project("pong")).unwrap());
+        pollster::block_on(memory.replace_project("pong", Vec::new(), super::test_manifest("pong"))).unwrap();
+
+        let path = if remove { "main.ron" } else { "new.rhai" };
+        if remove {
+            super::remove_project_file(&mut chains, path);
+        } else {
+            super::write_project_file(&mut chains, path, b"made after the import");
+        }
+        settle(&mut chains);
+
+        assert_eq!(chains.conflicted_paths(), [path]);
+        assert!(chains.is_pending(), "nothing behind it issues");
+        assert!(pollster::block_on(memory.load_project("pong")).unwrap().is_empty());
+    }
+}

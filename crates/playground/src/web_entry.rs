@@ -214,10 +214,12 @@ async fn run_playground() -> Result<(), String> {
     STORED_MANIFESTS.with(|manifests_cell| *manifests_cell.borrow_mut() = opened.stored_manifests.clone());
     let project_slug = opened.slug;
 
-    let manifest = opened
+    let mut manifest = opened
         .stored_manifest
         .or_else(|| bundled_manifests_list.iter().find(|manifest| manifest.slug == project_slug).cloned())
         .unwrap_or_else(|| ProjectManifest::new(project_slug.clone(), project_slug.clone(), BUNDLE_VERSION, "", ProjectOrigin::Saved));
+    // A bundled manifest carries none, and a reset project's saves must follow its reset.
+    manifest.generation = opened.generation;
 
     ACTIVE_MANIFEST.with(|manifest_cell| *manifest_cell.borrow_mut() = Some(manifest.clone()));
 

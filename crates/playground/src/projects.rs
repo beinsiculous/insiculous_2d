@@ -41,6 +41,18 @@ pub struct ProjectManifest {
     /// comparison and leaves only an explicit recover-as-copy.
     #[serde(default)]
     pub compatibility: Option<ProjectCompatibility>,
+    /// Counts the imports, creations and removals of this slug in this browser. The store
+    /// advances it and refuses a save that carries another; an archive strips it.
+    #[serde(default, skip_serializing_if = "is_first_generation")]
+    pub generation: u64,
+    /// The record of a removed project, kept for its generation alone. A store hands it out
+    /// only in [`crate::store::ManifestList::removed`], never as a project's manifest.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
+}
+
+fn is_first_generation(generation: &u64) -> bool {
+    *generation == 0
 }
 
 impl ProjectManifest {
@@ -61,6 +73,8 @@ impl ProjectManifest {
             self_contained: false,
             entry_scene: None,
             compatibility: None,
+            generation: 0,
+            removed: false,
         }
     }
 }

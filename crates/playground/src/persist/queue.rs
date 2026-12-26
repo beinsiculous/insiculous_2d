@@ -15,7 +15,8 @@
 //! conflict and the banner says to export and reload.
 //!
 //! **A removal is a tombstone** one revision up, so a stale tab's removal is stale by
-//! revision; that one is dropped with a log line, the other tab's write winning.
+//! revision; that one is dropped with a log line, the other tab's write winning. A put or a
+//! removal of a project that was replaced or reset elsewhere holds the queue as a conflict.
 
 use std::path::Path;
 use std::task::{Context, Poll};
@@ -41,7 +42,8 @@ pub(super) enum HeadStatus {
     InFlight,
     /// Failed with Backend/Unavailable; kept to be issued again.
     Stranded,
-    /// A put met another tab's newer revision; never issued again.
+    /// A put met another tab's newer revision, or either met another generation of the
+    /// project; never issued again.
     Conflicted,
 }
 
@@ -156,6 +158,15 @@ impl Chains {
                 set_dom_banner(&format!(
                     "another tab saved {path} after you loaded it; reloading discards THIS tab's version — export first to keep it"
                 ));
+            }
+            Err(StoreError::StaleGeneration { .. }) => {
+                head.status = HeadStatus::Conflicted;
+                if let Some(chain) = self.chains.get_mut(path) {
+                    chain.conflicted = true;
+                }
+                set_dom_banner(
+                    "another tab replaced or reset this project after you loaded it; reloading discards THIS tab's version — export first to keep it",
+                );
             }
             Err(StoreError::Unavailable | StoreError::StaleManifest) | Err(StoreError::Backend(_)) => {
                 head.status = HeadStatus::Stranded;

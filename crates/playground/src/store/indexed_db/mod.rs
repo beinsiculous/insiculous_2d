@@ -3,9 +3,12 @@
 //! Stores project records in database `beinsiculous.playground` (version 1)
 //! with object stores:
 //! - `files` keyed by compound path `["project", "path"]`
-//! - `projects` keyed by `slug`
+//! - `projects` keyed by `slug`, a removed project's record included
 
 pub mod cursors;
+mod record;
+mod removal;
+mod save;
 mod sweep;
 
 use std::cell::RefCell;
@@ -17,11 +20,9 @@ use web_sys::{
     IdbVersionChangeEvent,
 };
 
-use crate::projects::{ProjectManifest, ProjectOrigin};
-use crate::store::idb_transaction::{from_javascript_value, to_javascript_value, IdbTransactionFuture};
-use crate::store::indexed_db::cursors::{
-    attach_request_callback, extract_request_target_and_result, CallbackCell, EventClosure,
-};
+use crate::projects::ProjectManifest;
+use crate::store::idb_transaction::IdbTransactionFuture;
+use crate::store::indexed_db::cursors::EventClosure;
 use crate::store::{
     CreateOutcome, Fut, ManifestList, ProjectStore, SourceSnapshot, StoredFile, StoreError,
 };
@@ -252,109 +253,17 @@ impl ProjectStore for IndexedDbStore {
             Err(error) => return Box::pin(async move { Err(StoreError::Backend(format!("{error:?}"))) }),
         };
 
-        let key = js_sys::Array::new();
-        key.push(&JsValue::from_str(&file.project));
-        key.push(&JsValue::from_str(&file.path));
+        if let Err(error) = save::save_file(
+            &files_store,
+            &projects_store,
+            file,
+            base_revision,
+            manifest.clone(),
+            result_cell,
+        ) {
+            return Box::pin(async move { Err(error) });
+        }
 
-        let get_request = match files_store.get(&key) {
-            Ok(request) => request,
-            Err(error) => return Box::pin(async move { Err(StoreError::Backend(format!("{error:?}"))) }),
-        };
-
-        let manifest_value = manifest.clone();
-        let result_cell_clone = result_cell.clone();
-        let transaction_clone = transaction.clone();
-        let callback_cell: CallbackCell = Rc::new(RefCell::new(None));
-        let callback_clone = callback_cell.clone();
-
-        let callback = Closure::wrap(Box::new(move |event: Event| {
-            let (target, result) = match extract_request_target_and_result(&event) {
-                Ok(pair) => pair,
-                Err(error) => {
-                    let _ = transaction_clone.abort();
-                    *result_cell_clone.borrow_mut() = Some(Err(error));
-                    let _ = callback_clone.borrow_mut().take();
-                    return;
-                }
-            };
-
-            let stored_revision = if result.is_null() || result.is_undefined() {
-                0
-            } else {
-                match from_javascript_value::<StoredFile>(&result) {
-                    Ok(stored_file) => stored_file.revision,
-                    Err(error) => {
-                        let _ = target.transaction().map(|transaction| transaction.abort());
-                        *result_cell_clone.borrow_mut() = Some(Err(StoreError::Backend(format!(
-                            "refusing to write over the stored record {}/{}, which cannot be decoded: {error}",
-                            file.project, file.path
-                        ))));
-                        let _ = callback_clone.borrow_mut().take();
-                        return;
-                    }
-                }
-            };
-
-            if stored_revision != base_revision {
-                let _ = target.transaction().map(|transaction| transaction.abort());
-                *result_cell_clone.borrow_mut() = Some(Err(StoreError::StaleRevision {
-                    stored: stored_revision,
-                    base: base_revision,
-                }));
-                let _ = callback_clone.borrow_mut().take();
-                return;
-            }
-
-            let new_revision = base_revision + 1;
-            let mut updated_file = file.clone();
-            updated_file.revision = new_revision;
-
-            let project_request = match projects_store.get(&JsValue::from_str(&file.project)) {
-                Ok(request) => request,
-                Err(error) => {
-                    let _ = target.transaction().map(|transaction| transaction.abort());
-                    *result_cell_clone.borrow_mut() = Some(Err(StoreError::Backend(format!("get project error: {error:?}"))));
-                    let _ = callback_clone.borrow_mut().take();
-                    return;
-                }
-            };
-
-            let inner_projects_store = projects_store.clone();
-            let inner_files_store = files_store.clone();
-            let inner_result_cell = result_cell_clone.clone();
-            let inner_manifest = manifest_value.clone();
-            let project_callback_cell: CallbackCell = Rc::new(RefCell::new(None));
-            let project_callback_clone = project_callback_cell.clone();
-
-            let project_callback = Closure::wrap(Box::new(move |project_event: Event| {
-                let (_, project_result) = match extract_request_target_and_result(&project_event) {
-                    Ok(pair) => pair,
-                    Err(error) => {
-                        *inner_result_cell.borrow_mut() = Some(Err(error));
-                        let _ = project_callback_clone.borrow_mut().take();
-                        return;
-                    }
-                };
-
-                if project_result.is_null() || project_result.is_undefined() {
-                    let mut upserted_manifest = inner_manifest.clone();
-                    upserted_manifest.origin = ProjectOrigin::Saved;
-                    if let Ok(js_manifest) = to_javascript_value(&upserted_manifest) {
-                        let _ = inner_projects_store.put(&js_manifest);
-                    }
-                }
-                if let Ok(js_file) = to_javascript_value(&updated_file) {
-                    let _ = inner_files_store.put(&js_file);
-                }
-                *inner_result_cell.borrow_mut() = Some(Ok(new_revision));
-                let _ = project_callback_clone.borrow_mut().take();
-            }) as Box<dyn FnMut(Event)>);
-
-            attach_request_callback(&project_request, &project_callback_cell, project_callback);
-            let _ = callback_clone.borrow_mut().take();
-        }) as Box<dyn FnMut(Event)>);
-
-        attach_request_callback(&get_request, &callback_cell, callback);
         Box::pin(future)
     }
 
@@ -430,7 +339,35 @@ impl ProjectStore for IndexedDbStore {
             Err(error) => return Box::pin(async move { Err(StoreError::Backend(format!("{error:?}"))) }),
         };
 
-        if let Err(error) = cursors::remove_project_cursor(
+        if let Err(error) = removal::remove_project(
+            &files_store,
+            &projects_store,
+            project_slug,
+            result_cell,
+        ) {
+            return Box::pin(async move { Err(error) });
+        }
+
+        Box::pin(future)
+    }
+
+    fn remove_interrupted_import(&self, project_slug: &str) -> Fut<Result<bool, StoreError>> {
+        let transaction = match self.transaction(&[STORE_FILES, STORE_PROJECTS], IdbTransactionMode::Readwrite) {
+            Ok(transaction) => transaction,
+            Err(error) => return Box::pin(async move { Err(error) }),
+        };
+
+        let (result_cell, future) = IdbTransactionFuture::new(&transaction);
+        let files_store = match transaction.object_store(STORE_FILES) {
+            Ok(store) => store,
+            Err(error) => return Box::pin(async move { Err(StoreError::Backend(format!("{error:?}"))) }),
+        };
+        let projects_store = match transaction.object_store(STORE_PROJECTS) {
+            Ok(store) => store,
+            Err(error) => return Box::pin(async move { Err(StoreError::Backend(format!("{error:?}"))) }),
+        };
+
+        if let Err(error) = removal::remove_interrupted_import(
             &files_store,
             &projects_store,
             project_slug,
