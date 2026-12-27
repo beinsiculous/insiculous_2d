@@ -2,7 +2,7 @@
 use super::{Entry, PlayersMenu, Screen};
 use crate::{
     localization::Strings,
-    players::{EditError, SaveStatus, Seat, NAME_CHARACTERS},
+    players::{EditError, SaveStatus, NAME_CHARACTERS},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +12,9 @@ pub(super) enum Row {
     New,
     Rename,
     Remove,
+    Code,
+    Color,
+    Play,
     Base,
     Gear,
     Pose,
@@ -37,6 +40,7 @@ impl Row {
             self,
             Self::Seat
                 | Self::Profile
+                | Self::Color
                 | Self::Base
                 | Self::Gear
                 | Self::Motion
@@ -52,6 +56,9 @@ impl Row {
             Self::New => ("players.new", "New player"),
             Self::Rename => ("players.rename", "Rename"),
             Self::Remove => ("players.remove", "Delete player"),
+            Self::Code => ("players.code", "Code"),
+            Self::Color => ("players.color", "Color"),
+            Self::Play => ("players.play", "Play"),
             Self::Base => ("players.look", "Look"),
             Self::Gear => ("players.gear", "Gear"),
             Self::Pose => ("players.pose", "Pose"),
@@ -85,8 +92,11 @@ impl PlayersMenu {
         };
         match self.screen {
             Screen::Saving => return vec![],
+            Screen::Notice if self.has_codes && self.status == SaveStatus::Retry => {
+                return vec![Row::Retry, Row::Continue]
+            }
             Screen::Notice => return vec![Row::Continue],
-            Screen::Name(_) => {
+            Screen::Name(_) | Screen::Code => {
                 return vec![
                     Row::Name,
                     Row::Letter,
@@ -97,6 +107,9 @@ impl PlayersMenu {
                 ]
             }
             Screen::Confirm(_) => return vec![Row::Cancel, Row::Confirm],
+            Screen::Main if matches!(self.entry, Entry::FirstPlay(_)) => {
+                return self.first_play_rows(draft)
+            }
             Screen::Main => {}
         }
         let mut rows = Vec::new();
@@ -108,6 +121,9 @@ impl PlayersMenu {
             if draft.selected(self.seat).is_some() {
                 rows.extend([Row::Rename, Row::Remove]);
             }
+        }
+        if self.has_codes && draft.selected(self.seat).is_some() {
+            rows.extend([Row::Code, Row::Color]);
         }
         rows.extend([Row::Base, Row::Gear, Row::Pose, Row::Motion]);
         if !self.motion {
@@ -131,16 +147,24 @@ impl PlayersMenu {
     }
 
     pub(super) fn identity(&self, strings: &Strings) -> String {
-        let seat = match self.seat {
-            Seat::One => "P1",
-            Seat::Two => "P2",
-        };
+        let seat = self.seat_label();
         let player = self
             .draft
             .as_ref()
             .and_then(|draft| draft.selected(self.seat));
         let name = player
-            .map(|profile| profile.label())
+            .map(|profile| {
+                let is_only_one = self
+                    .draft
+                    .iter()
+                    .flat_map(|draft| draft.profiles())
+                    .all(|other| other.id() == profile.id() || other.name() != profile.name());
+                if self.has_codes && is_only_one {
+                    profile.name().to_owned()
+                } else {
+                    profile.label()
+                }
+            })
             .unwrap_or_else(|| strings.tr_or("players.guest", "Guest").into());
         format!("{seat}  {name}")
     }
@@ -156,10 +180,26 @@ impl PlayersMenu {
             .map(|row| {
                 let label = row.text(strings);
                 let value = match row {
-                    Row::Seat => match self.seat {
-                        Seat::One => "P1",
-                        Seat::Two => "P2",
-                    },
+                    Row::Seat => return format!("{label}   {}", self.seat_label()),
+                    Row::Rename if matches!(self.entry, Entry::FirstPlay(_)) => {
+                        let name = draft
+                            .selected(self.seat)
+                            .map_or("", |profile| profile.name());
+                        return format!("{}   {name}", Row::Name.text(strings));
+                    }
+                    Row::Code => draft
+                        .selected(self.seat)
+                        .and_then(|profile| profile.code())
+                        .map_or("-", |code| code.as_str()),
+                    Row::Color => self.color_name(draft, strings),
+                    Row::Done if self.screen == Screen::Code => {
+                        return strings.tr_or("players.useCode", "Use code").to_owned()
+                    }
+                    Row::Profile if self.fresh.is_some() => {
+                        return strings
+                            .tr_or("players.useSaved", "Use a saved player")
+                            .to_owned()
+                    }
                     Row::Profile => return self.identity(strings),
                     Row::New => {
                         return format!(
@@ -180,6 +220,9 @@ impl PlayersMenu {
                         } else {
                             strings.tr_or("players.off", "Off")
                         }
+                    }
+                    Row::Name if self.screen == Screen::Code => {
+                        return format!("{}   {}_", Row::Code.text(strings), self.name)
                     }
                     Row::Name => return format!("{label}   {}_", self.name),
                     Row::Letter => {
@@ -205,6 +248,13 @@ impl PlayersMenu {
                     "players.invalid",
                     "Use 1–16 letters, digits, spaces, ' or -",
                 ),
+                EditError::Code => {
+                    strings.tr_or("players.invalidCode", "Use 1–3 letters, digits, ' or -")
+                }
+                EditError::SharedCode => strings.tr_or(
+                    "players.sharedCode",
+                    "Both players have this code. Change one.",
+                ),
                 EditError::Outfit => {
                     strings.tr_or("players.invalidOutfit", "This outfit is unavailable.")
                 }
@@ -227,6 +277,14 @@ impl PlayersMenu {
         if matches!(self.screen, Screen::Name(_)) {
             return strings
                 .tr_or("players.type", "Type a name or choose a letter and add it.")
+                .into();
+        }
+        if self.screen == Screen::Code {
+            return strings
+                .tr_or(
+                    "players.typeCode",
+                    "1–3 characters. Everyone who plays with you sees it.",
+                )
                 .into();
         }
         match self.status {

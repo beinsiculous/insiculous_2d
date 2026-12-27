@@ -128,7 +128,11 @@ impl PlayersMenu {
         }
         self.players()
             .selected(seat?)
-            .map(|profile| profile.label())
+            .map(|profile| match self.has_codes {
+                // The code beside it already tells two players of one name apart.
+                true => profile.name().to_owned(),
+                false => profile.label(),
+            })
     }
 
     pub(super) fn pointer(&self, ctx: &GameContext, rows: &[Row]) -> Option<Hit> {
@@ -169,12 +173,21 @@ impl PlayersMenu {
         let rows = self.rows();
         let layout = Layout::new(ctx.game_ui_bounds(), rows.len(), self.focus);
         let panel = layout.panel;
-        let title = ctx.strings.tr_or("players.title", "Players");
+        let title = match self.has_codes {
+            true => ctx.strings.tr_or("players.profileTitle", "Profile"),
+            false => ctx.strings.tr_or("players.title", "Players"),
+        };
         let identity = self.identity(ctx.strings);
         let message = self.message(ctx.strings, ctx.touch.is_shown());
-        let naming = matches!(self.screen, Screen::Name(_));
-        let heading = if naming {
+        let naming = self.is_typing();
+        let heading = if self.screen == Screen::Code {
+            ctx.strings.tr_or("players.code", "Code").to_owned()
+        } else if naming {
             ctx.strings.tr_or("players.name", "Name").to_owned()
+        } else if self.fresh.is_some() {
+            ctx.strings
+                .tr_or("players.make", "Make your player")
+                .to_owned()
         } else {
             format!("{title}     {identity}")
         };
@@ -227,14 +240,9 @@ impl PlayersMenu {
             16.,
             Label::Ordinary,
         );
-        let badge = if self.seat == crate::players::Seat::One {
-            "P1"
-        } else {
-            "P2"
-        };
         label(
             ui,
-            badge,
+            &self.seat_label(),
             Rect::new(preview.x, preview.y, preview.width, 32.),
             ACCENT,
             17.,
@@ -263,6 +271,19 @@ impl PlayersMenu {
                 Label::Ordinary
             };
             label(ui, &value, bounds, text, 17., kind);
+            if let Some(color) = self
+                .chosen_color(draft)
+                .filter(|_| rows[index] == Row::Color)
+            {
+                let swatch = Rect::new(
+                    bounds.x + 6.,
+                    bounds.y + 6.,
+                    bounds.height - 12.,
+                    bounds.height - 12.,
+                );
+                ui.rect_rounded(swatch, BACKGROUND, 4.);
+                ui.rect_rounded(swatch.expand(-2.), color.color(), 3.);
+            }
         }
         ui.pop_clip_rect();
         if labels.len() > layout.count {

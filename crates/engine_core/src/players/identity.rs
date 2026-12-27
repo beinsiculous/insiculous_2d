@@ -6,6 +6,7 @@
 
 use common::Color;
 use input::{PlayerId, RemotePlayerManager, MAX_REMOTE_SEATS};
+use serde::{Deserialize, Serialize};
 
 use super::{Outfit, NAME_CHARACTERS};
 
@@ -16,8 +17,22 @@ pub const CODE_LIMIT: usize = 3;
 const GUEST_GRACE_SECONDS: f32 = crate::party_seats::PARTY_SEAT_GRACE_SECONDS;
 
 /// The one to three characters a player goes by. Always uppercase, so `em` and `EM` are equal.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct PlayerCode(String);
+
+impl TryFrom<String> for PlayerCode {
+    type Error = &'static str;
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        Self::parse(&text).ok_or("not a player code")
+    }
+}
+
+impl From<PlayerCode> for String {
+    fn from(code: PlayerCode) -> Self {
+        code.0
+    }
+}
 
 impl PlayerCode {
     /// Read a typed code. `None` when it is empty, too long, or holds a space or a character the
@@ -29,6 +44,23 @@ impl PlayerCode {
         (is_short && is_drawable).then_some(Self(code))
     }
 
+    /// A code for a player called `name` that none of `taken` has: their initials, or an initial and
+    /// a number.
+    pub fn suggest(name: &str, taken: &[Self]) -> Self {
+        let initials: String = name
+            .split([' ', '-'])
+            .filter_map(|word| word.chars().next())
+            .take(CODE_LIMIT)
+            .collect();
+        let first = name.chars().next().map(String::from).unwrap_or_default();
+        std::iter::once(initials)
+            .chain((2..=99).map(|number| format!("{first}{number}")))
+            .chain((1..=99).map(|number| format!("P{number}")))
+            .filter_map(|text| Self::parse(&text))
+            .find(|code| !taken.contains(code))
+            .unwrap_or_else(|| Self("P".to_owned()))
+    }
+
     /// The code as it is drawn.
     pub fn as_str(&self) -> &str {
         &self.0
@@ -36,7 +68,8 @@ impl PlayerCode {
 }
 
 /// A color a player can choose. Every one is light enough to carry near-black text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum PlayerColor {
     /// Green.
     Green,
@@ -260,9 +293,31 @@ mod tests {
     }
 
     #[test]
+    fn a_suggested_code_is_the_initials_until_someone_has_them() {
+        let suggest = |name, taken: &[&str]| {
+            let taken: Vec<_> = taken
+                .iter()
+                .filter_map(|code| PlayerCode::parse(code))
+                .collect();
+            PlayerCode::suggest(name, &taken).as_str().to_owned()
+        };
+        assert_eq!(suggest("Jelly Bean", &[]), "JB");
+        assert_eq!(suggest("brave-little-big-toaster", &[]), "BLB");
+        assert_eq!(suggest("Jelly Bean", &["jb"]), "J2");
+        assert_eq!(suggest("Jelly Bean", &["jb", "j2"]), "J3");
+        assert_eq!(suggest("' '", &["''", "'2"]), "'3");
+        assert_eq!(
+            suggest("", &["p1"]),
+            "2",
+            "a name that offers nothing still gets a code"
+        );
+    }
+
+    #[test]
     fn every_color_is_found_by_its_id_and_none_repeats() {
         for (index, color) in PlayerColor::ALL.into_iter().enumerate() {
             assert_eq!(PlayerColor::from_id(color.id()), Some(color));
+            assert_eq!(serde_json::to_value(color).unwrap(), color.id());
             assert!(PlayerColor::ALL[..index].iter().all(|other| other.hex() != color.hex()));
             let [red, green, blue] = [1, 3, 5].map(|at| u8::from_str_radix(&color.hex()[at..at + 2], 16).unwrap());
             assert_eq!(color.color(), Color::from_rgba8(red, green, blue, 255));

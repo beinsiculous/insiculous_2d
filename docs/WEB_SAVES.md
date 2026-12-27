@@ -134,6 +134,11 @@ backups stay independent. A profile ID only means something inside its roster.
 {"version":1,"next_id":2,"profiles":[{"id":1,"name":"Jo","outfit":{"base":"grape","accessory":"gingham"}}],"seats":[1,null]}
 ```
 
+A profile may also have a `code` (1–3 characters) and a `color` (an id from `PlayerColor`), which a
+native game asks for before that player's first match. Files from before they existed load without them,
+and an engine from before them reads a file that has them as damaged. A game in a browser never writes
+them: there they belong to the website's profiles, below.
+
 A null seat is Guest. A null accessory means bare. The two seats cannot
 reference the same ID. The next ID increases across removals. Up to 16
 names of 1–16 characters use the shared picker repertoire. The game checks

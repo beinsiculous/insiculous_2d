@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::{PlayerCode, PlayerColor, PlayerIdentity};
+
 /// Maximum number of named players in one game on this device.
 pub const PROFILE_LIMIT: usize = 16;
 /// Names use single-scalar glyphs from the common arcade fonts.
@@ -61,6 +63,28 @@ pub struct Profile {
     id: ProfileId,
     name: String,
     outfit: Outfit,
+    #[serde(
+        default,
+        deserialize_with = "read_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    code: Option<PlayerCode>,
+    #[serde(
+        default,
+        deserialize_with = "read_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    color: Option<PlayerColor>,
+}
+
+/// A code or color this build does not know is asked for again. It must not cost the whole roster.
+fn read_or_none<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 impl Profile {
@@ -75,6 +99,22 @@ impl Profile {
     /// Stable number remains visible even when two names look identical.
     pub fn label(&self) -> String {
         format!("{} ({})", self.name, self.id.0)
+    }
+    /// What they go by in play. A player saved by an earlier version has none.
+    pub fn code(&self) -> Option<&PlayerCode> {
+        self.code.as_ref()
+    }
+    /// The color they chose.
+    pub fn color(&self) -> Option<PlayerColor> {
+        self.color
+    }
+    /// Everything a seat shows of them.
+    pub fn identity(&self) -> PlayerIdentity {
+        PlayerIdentity {
+            code: self.code.clone(),
+            color: self.color,
+            outfit: Some(self.outfit.clone()),
+        }
     }
     /// Stored IDs, including items missing from the current catalog.
     pub fn outfit(&self) -> &Outfit {
@@ -96,6 +136,10 @@ pub enum Seat {
 pub enum EditError {
     /// The nickname is empty, too long or unsupported.
     Name,
+    /// The code is empty, too long or unsupported.
+    Code,
+    /// Both local players would have this code.
+    SharedCode,
     /// The roster or its ID space is full.
     Full,
     /// The selected ID no longer exists.
@@ -217,6 +261,8 @@ impl Players {
             id,
             name: name.into(),
             outfit,
+            code: None,
+            color: None,
         });
         Ok(id)
     }
@@ -228,6 +274,18 @@ impl Players {
             return Err(EditError::Name);
         }
         self.profile_mut(id)?.name = name.into();
+        Ok(())
+    }
+
+    /// Change the code, whoever else has it: only players in one match must differ.
+    pub fn set_code(&mut self, id: ProfileId, code: PlayerCode) -> Result<(), EditError> {
+        self.profile_mut(id)?.code = Some(code);
+        Ok(())
+    }
+
+    /// Change the color asked for.
+    pub fn set_color(&mut self, id: ProfileId, color: PlayerColor) -> Result<(), EditError> {
+        self.profile_mut(id)?.color = Some(color);
         Ok(())
     }
 

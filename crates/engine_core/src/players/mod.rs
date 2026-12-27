@@ -75,6 +75,22 @@ impl Roster {
         }
     }
 
+    /// [`for_game`](Self::for_game) at a file of a test's choosing.
+    #[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
+    pub fn at(path: impl Into<PathBuf>) -> Self {
+        Self::open(Some(path.into()))
+    }
+
+    /// Whether a change could still reach the disk. False for a test's or the editor's players, and
+    /// for a save this build must leave alone: damaged, unreadable or changed by someone else.
+    pub fn can_save(&self) -> bool {
+        self.path.is_some()
+            && matches!(
+                self.status,
+                SaveStatus::Ready | SaveStatus::Saving | SaveStatus::Saved | SaveStatus::Retry
+            )
+    }
+
     /// Clone to edit, or borrow to render the committed look.
     pub fn players(&self) -> &Players {
         &self.players

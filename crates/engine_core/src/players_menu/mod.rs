@@ -3,6 +3,7 @@
 pub(crate) mod access;
 mod catalog;
 mod controls;
+mod first_play;
 mod listing;
 pub mod markers;
 pub mod names;
@@ -19,10 +20,7 @@ mod tests;
 use crate::{
     contexts::GameContext,
     menu_input::MenuInput,
-    players::{
-        EditError, Outfit, Players, ProfileId, Roster, SaveStatus, Seat, NAME_CHARACTERS,
-        NAME_LIMIT,
-    },
+    players::{EditError, Outfit, Players, ProfileId, Roster, SaveStatus, Seat, NAME_CHARACTERS},
 };
 pub use catalog::{matching_sheet, wear, Base, Catalog, Choice, Preview};
 use controls::Row;
@@ -33,6 +31,7 @@ use winit::keyboard::KeyCode;
 enum Screen {
     Main,
     Name(Option<ProfileId>),
+    Code,
     Confirm(Row),
     Notice,
     Saving,
@@ -45,6 +44,8 @@ pub enum Entry {
     Title,
     /// Only appearance changes for these human seats.
     Pause([bool; 2]),
+    /// Whoever among these human seats has no code or color yet, before a match starts.
+    FirstPlay([bool; 2]),
 }
 
 /// Result for the game to consume before its next simulation tick.
@@ -80,6 +81,12 @@ pub struct PlayersMenu {
     character: usize,
     error: Option<EditError>,
     status: SaveStatus,
+    /// Players have codes and colors, and make them before they play.
+    has_codes: bool,
+    /// The profile the first-play screen made for this seat, dropped if they pick a saved one.
+    fresh: Option<ProfileId>,
+    /// The draft before the first-play screen filled anything in for this seat.
+    before_filling: Option<Players>,
 }
 
 impl PlayersMenu {
@@ -106,6 +113,9 @@ impl PlayersMenu {
             character: 0,
             error: None,
             status,
+            has_codes: false,
+            fresh: None,
+            before_filling: None,
         }
     }
 
@@ -130,7 +140,7 @@ impl PlayersMenu {
     pub fn local_seats(ctx: &GameContext, entry: Entry) -> [bool; 2] {
         let allowed = match entry {
             Entry::Title => [true; 2],
-            Entry::Pause(seats) => seats,
+            Entry::Pause(seats) | Entry::FirstPlay(seats) => seats,
         };
         [0, 1].map(|index| {
             let player = PlayerId(index as u8);
@@ -177,6 +187,8 @@ impl PlayersMenu {
 
     fn finish(&mut self, ctx: &mut GameContext, outcome: Outcome) -> Outcome {
         self.draft = None;
+        self.fresh = None;
+        self.before_filling = None;
         self.name.clear();
         ctx.player_access.close();
         outcome
@@ -195,7 +207,9 @@ impl PlayersMenu {
             self.show(Screen::Saving);
             return Outcome::Editing;
         }
-        if self.status == SaveStatus::Ready {
+        let is_playing_next =
+            matches!(self.entry, Entry::FirstPlay(_)) && self.status == SaveStatus::Saved;
+        if self.status == SaveStatus::Ready || is_playing_next {
             return self.finish(ctx, Outcome::Applied);
         }
         // Keep the result visible until acknowledged, including fast browser writes.
@@ -230,7 +244,7 @@ impl PlayersMenu {
             return Outcome::Editing;
         }
         if self.screen == Screen::Notice && self.local != Self::local_seats(ctx, self.entry) {
-            return self.finish(ctx, Outcome::Applied);
+            return self.leave_notice(ctx);
         }
         if self.local != Self::local_seats(ctx, self.entry) {
             return self.finish(ctx, Outcome::Cancelled);
@@ -267,7 +281,7 @@ impl PlayersMenu {
     ) -> Outcome {
         let input = ctx.input;
         let nav = MenuInput::read_local(input);
-        let naming = matches!(self.screen, Screen::Name(_));
+        let naming = self.is_typing();
         let mut activate = false;
         let mut change = 0;
         let mut back = nav.back || (self.armed && MenuInput::read_local_start_pressed(input));
@@ -363,17 +377,20 @@ impl PlayersMenu {
 
     fn append(&mut self, text: &str) {
         if text.chars().all(|letter| NAME_CHARACTERS.contains(letter))
-            && self.name.chars().count() + text.chars().count() <= NAME_LIMIT
+            && self.name.chars().count() + text.chars().count() <= self.typing_limit()
         {
             self.name.push_str(text);
             self.error = None;
         } else {
-            self.error = Some(EditError::Name);
+            self.error = Some(self.typing_error());
         }
     }
 
     fn activate(&mut self, ctx: &mut GameContext, row: Row, step: i8) -> Outcome {
         self.error = None;
+        if let Some(outcome) = self.activate_identity(ctx, row, step) {
+            return outcome;
+        }
         let Some(draft) = self.draft.as_mut() else {
             return Outcome::Cancelled;
         };
@@ -412,7 +429,7 @@ impl PlayersMenu {
                 self.show(Screen::Name(if row == Row::New { None } else { selected }));
                 Ok(())
             }
-            Row::Name => Ok(()),
+            Row::Name | Row::Code | Row::Color | Row::Play => Ok(()),
             Row::Letter => {
                 self.character = cycle(self.character, step, NAME_CHARACTERS.chars().count());
                 Ok(())
@@ -524,9 +541,7 @@ impl PlayersMenu {
                 Err(error) => Err(error),
             },
             Row::Continue => return self.finish(ctx, Outcome::Applied),
-            Row::Cancel if self.screen == Screen::Notice => {
-                return self.finish(ctx, Outcome::Applied)
-            }
+            Row::Cancel if self.screen == Screen::Notice => return self.leave_notice(ctx),
             Row::Cancel => {
                 if self.screen == Screen::Main {
                     return self.finish(ctx, Outcome::Cancelled);
