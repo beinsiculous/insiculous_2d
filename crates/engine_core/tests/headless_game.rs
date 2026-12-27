@@ -184,3 +184,32 @@ fn the_harness_delivers_what_the_window_loop_delivers_outside_the_frame() {
         "a headless load is a load: present, counted, and unloadable once"
     );
 }
+
+/// Two wearers' colours are two textures of one file, each its owner's to unload, and neither is
+/// the file's own.
+#[test]
+fn a_dyed_sheet_is_a_texture_of_its_own_with_the_files_grid_and_clips() {
+    let asset_root = tempfile::tempdir().expect("tempdir");
+    image::RgbaImage::new(64, 32).save(asset_root.path().join("deion.png")).expect("write png");
+    fs::write(asset_root.path().join("deion.sheet.ron"), SIDECAR).expect("write sidecar");
+    let config = GameConfig::new("Probe")
+        .with_asset_base_path(asset_root.path().to_string_lossy().to_string());
+    let mut harness = GameHarness::new(Probe::default(), config);
+
+    harness.context(|_, ctx| {
+        let plain = ctx.assets.load_sprite_sheet("deion.png").expect("it loads");
+        let held = ctx.assets.texture_count();
+        let dyes = [([200, 0, 0], [0, 0, 200])];
+        let [first, second] = [0, 1].map(|_| ctx.assets.load_dyed_sheet("deion.png", &dyes).expect("it loads dyed"));
+
+        assert_eq!(ctx.assets.texture_count(), held + 2);
+        assert!(first.texture != second.texture && first.texture != plain.texture);
+        assert_eq!((first.grid, &first.clips), (plain.grid, &plain.clips));
+        assert_eq!((first.animation().sheet, plain.animation().sheet.as_deref()), (None, Some("deion.png")), "hot reload would fit the file's new grid to the old picture");
+        assert!(ctx.assets.unload_texture(first.texture));
+        assert_eq!(ctx.assets.load_sprite_sheet("deion.png").expect("still held").texture, plain.texture);
+        assert_eq!(ctx.assets.texture_count(), held + 1);
+        assert!(ctx.assets.load_dyed_sheet("nobody.png", &dyes).is_err());
+        assert_eq!(ctx.assets.texture_count(), held + 1);
+    });
+}

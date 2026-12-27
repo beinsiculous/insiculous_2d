@@ -274,7 +274,7 @@ impl AssetManager {
     }
 }
 
-fn read_image(base: &Path, path: &str) -> Result<ComposedPixels, AssetError> {
+pub(super) fn read_image(base: &Path, path: &str) -> Result<ComposedPixels, AssetError> {
     let full_path = resolve_against(base, Path::new(path));
     let bytes = vfs::read(&full_path).map_err(|error| AssetError::NotFound(format!("{path}: {error}")))?;
     let image = image::load_from_memory(&bytes)
