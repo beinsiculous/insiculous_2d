@@ -47,7 +47,10 @@ pub struct Sprite {
     /// subject is not at its cell's centre (flame headroom above a meatball) sets it so the
     /// collider can stay on the body. Honoured by the engine's default `Game::render`.
     pub offset: Vec2,
-    /// Rotation in radians
+    /// Turns the picture about its own centre, in radians, on top of the entity's rotation.
+    /// The offset and the collider stay with the entity, so a sprite that counters the
+    /// entity's rotation stays upright on a body that turns. Honoured by the engine's
+    /// default `Game::render`.
     pub rotation: f32,
     /// Scale
     pub scale: Vec2,

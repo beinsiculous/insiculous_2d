@@ -70,6 +70,20 @@ fn animated_tiling_preserves_render_properties_and_rotates_patches_around_the_sp
 }
 
 #[test]
+fn a_sprites_own_rotation_turns_the_picture_and_leaves_its_offset_with_the_entity() {
+    let quarter = std::f32::consts::FRAC_PI_2;
+    for (own, drawn) in [(-quarter, 0.0), (0.0, quarter), (quarter, 2.0 * quarter)] {
+        let mut world = World::new();
+        world.spawn().with(Transform2D::from_parts(Vec2::new(5.0, 6.0), quarter, Vec2::ONE))
+            .with(Sprite { rotation: own, ..Sprite::new(7).with_offset(Vec2::new(10.0, 0.0)) });
+        let batcher = render(&world);
+        let instance = &batcher.batch_for(TextureHandle { id: 7 }).expect("the sprite is drawn").instances[0];
+        assert_eq!(instance.rotation, drawn);
+        assert!((Vec2::from(instance.position) - Vec2::new(5.0, 16.0)).length() < 0.001);
+    }
+}
+
+#[test]
 fn adding_tiling_changes_only_the_selected_sprites_draw_geometry() {
     let mut world = World::new();
     let tiled = world.spawn().with(Transform2D::from_parts(Vec2::ZERO, 0.0, Vec2::new(1.6, 3.2)))

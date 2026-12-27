@@ -348,7 +348,7 @@ pub(crate) fn build_pickable_entities(world: &World, pixels_per_point: f32) -> V
                         );
                         let size = sprite.scale * transform.scale * engine_core::RENDER_UNIT;
                         PickableEntity::new(entity, center, size, sprite.depth)
-                            .with_rotation(transform.rotation)
+                            .with_rotation(transform.rotation + sprite.rotation)
                     }
                     None => PickableEntity::origin_handle(entity, transform.position),
                 });
