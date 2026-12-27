@@ -481,6 +481,7 @@ fn an_archive_carries_self_containment_and_entry_scene_but_not_local_compatibili
     let mut manifest = two_scene_project(root);
     manifest.self_contained = true;
     manifest.entry_scene = Some("assets/scenes/main.scene.ron".to_string());
+    manifest.generation = 3;
     manifest.compatibility = Some(crate::projects::ProjectCompatibility {
         source_slug: "pong".to_string(),
         consumed: None,
@@ -497,6 +498,7 @@ fn an_archive_carries_self_containment_and_entry_scene_but_not_local_compatibili
         Some("assets/scenes/main.scene.ron"),
         "the entry scene is portable"
     );
+    assert_eq!(imported_manifest.generation, 0, "nor this browser's generation");
     assert_eq!(
         imported_manifest.compatibility, None,
         "suppression and source stamps are this browser's state, never an archive's"

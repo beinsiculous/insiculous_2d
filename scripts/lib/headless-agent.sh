@@ -146,7 +146,7 @@ HEADLESS_AGY_MODEL="${HEADLESS_AGY_MODEL:-gemini-4-neon-high}"
 
 # Pinned for the same reason as agy's model: the roster names Astra, not "whatever Codex defaults
 # to this week". `codex exec -m` takes the slug; the TUI's model picker lists them.
-HEADLESS_CODEX_MODEL="${HEADLESS_CODEX_MODEL:-gpt-6-astra}"
+HEADLESS_CODEX_MODEL="${HEADLESS_CODEX_MODEL:-gpt-6.3-astra}"
 
 # Pinned for the same reason again. The roster names a DeepSeek model; DeepSeek's endpoint would
 # otherwise silently map a Claude model name onto whichever of its models it chooses.

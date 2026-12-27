@@ -7,7 +7,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::projects::{ProjectManifest, ProjectOrigin};
+use crate::projects::ProjectManifest;
+use crate::store::generation::{fence_save, first_save, following, removal_record, RecordedGeneration};
 use crate::store::{
     replacement_revision, sweep_protects, CreateOutcome, Fut, ManifestList, ProjectStore,
     SourceSnapshot, StoredFile, StoreError,
@@ -51,6 +52,15 @@ fn read_manifest(manifest_path: &Path) -> Result<Option<ProjectManifest>, StoreE
     serde_json::from_str(&content)
         .map(Some)
         .map_err(|error| StoreError::Backend(format!("{}: {error}", manifest_path.display())))
+}
+
+/// The project's generation, 0 with no record or one that carries none to read.
+fn read_generation(manifest_path: &Path) -> Result<u64, StoreError> {
+    if !manifest_path.exists() {
+        return Ok(0);
+    }
+    let content = fs::read_to_string(manifest_path).map_err(|error| StoreError::Backend(error.to_string()))?;
+    Ok(serde_json::from_str::<RecordedGeneration>(&content).unwrap_or_default().generation)
 }
 
 /// The record stored at `file_path`, tombstone or not, or `None` when nothing is.
@@ -135,6 +145,8 @@ impl ProjectStore for DirectoryStore {
         Box::pin(async move {
             let _lock = ProjectLock::acquire(&project_directory)?;
 
+            let record = read_manifest(&manifest_path)?;
+            fence_save(record.as_ref(), &manifest)?;
             let stored_revision = read_stored(&file_path)?.map_or(0, |existing| existing.revision);
             if stored_revision != base_revision {
                 return Err(StoreError::StaleRevision {
@@ -144,9 +156,7 @@ impl ProjectStore for DirectoryStore {
             }
 
             let new_revision = base_revision + 1;
-            if !manifest_path.exists() {
-                let mut upserted_manifest = manifest;
-                upserted_manifest.origin = ProjectOrigin::Saved;
+            if let Some(upserted_manifest) = first_save(record.as_ref(), manifest) {
                 let json_content = serde_json::to_string_pretty(&upserted_manifest)
                     .map_err(|error| StoreError::Backend(error.to_string()))?;
                 fs::write(&manifest_path, json_content).map_err(|error| StoreError::Backend(error.to_string()))?;
@@ -223,6 +233,7 @@ impl ProjectStore for DirectoryStore {
                 fs::write(file_path, json_content).map_err(|error| StoreError::Backend(error.to_string()))?;
             }
 
+            let manifest = following(read_generation(&manifest_path)?, manifest);
             let manifest_json = serde_json::to_string_pretty(&manifest)
                 .map_err(|error| StoreError::Backend(error.to_string()))?;
             fs::write(&manifest_new_path, manifest_json)
@@ -248,12 +259,39 @@ impl ProjectStore for DirectoryStore {
 
     fn remove_project(&self, slug: &str) -> Fut<Result<(), StoreError>> {
         let project_directory = self.project_directory(slug);
+        let files_directory = project_directory.join("files");
+        let manifest_path = self.manifest_path(slug);
+        let manifest_new_path = project_directory.join("manifest.json.new");
+        let slug = slug.to_string();
         Box::pin(async move {
-            if project_directory.exists() {
-                let _lock = ProjectLock::acquire(&project_directory)?;
-                fs::remove_dir_all(&project_directory).map_err(|error| StoreError::Backend(error.to_string()))?;
+            let _lock = ProjectLock::acquire(&project_directory)?;
+            let record = removal_record(read_generation(&manifest_path)?, &slug);
+            let record_json = serde_json::to_string_pretty(&record)
+                .map_err(|error| StoreError::Backend(error.to_string()))?;
+            // The record first: a removal that fails after it leaves files no older page can
+            // save over, where one that failed before it would leave the old generation open.
+            fs::write(&manifest_new_path, record_json).map_err(|error| StoreError::Backend(error.to_string()))?;
+            fs::rename(&manifest_new_path, &manifest_path).map_err(|error| StoreError::Backend(error.to_string()))?;
+            if files_directory.exists() {
+                fs::remove_dir_all(&files_directory).map_err(|error| StoreError::Backend(error.to_string()))?;
             }
             Ok(())
+        })
+    }
+
+    fn remove_interrupted_import(&self, slug: &str) -> Fut<Result<bool, StoreError>> {
+        let project_directory = self.project_directory(slug);
+        let files_directory = project_directory.join("files");
+        let manifest_path = self.manifest_path(slug);
+        Box::pin(async move {
+            let _lock = ProjectLock::acquire(&project_directory)?;
+            if manifest_path.exists() {
+                return Ok(false);
+            }
+            if files_directory.exists() {
+                fs::remove_dir_all(&files_directory).map_err(|error| StoreError::Backend(error.to_string()))?;
+            }
+            Ok(true)
         })
     }
 
@@ -266,7 +304,7 @@ impl ProjectStore for DirectoryStore {
                 return Ok(SourceSnapshot::default());
             }
             let _lock = ProjectLock::acquire(&project_directory)?;
-            let manifest = read_manifest(&manifest_path)?;
+            let manifest = read_manifest(&manifest_path)?.filter(|record| !record.removed);
             let files = read_records(&files_directory)?;
             Ok(SourceSnapshot { manifest, files })
         })
@@ -285,7 +323,9 @@ impl ProjectStore for DirectoryStore {
         Box::pin(async move {
             fs::create_dir_all(&project_directory).map_err(|error| StoreError::Backend(error.to_string()))?;
             let _lock = ProjectLock::acquire(&project_directory)?;
-            let destination_exists = manifest_path.exists() || !read_records(&files_directory)?.is_empty();
+            // A record that will not decode is a project all the same.
+            let has_manifest = !matches!(read_manifest(&manifest_path), Ok(record) if record.as_ref().is_none_or(|record| record.removed));
+            let destination_exists = has_manifest || !read_records(&files_directory)?.is_empty();
             if destination_exists {
                 return Ok(CreateOutcome::AlreadyExists);
             }
@@ -306,6 +346,7 @@ impl ProjectStore for DirectoryStore {
                 fs::write(files_new_directory.join(format!("{sanitized}.json")), json_content)
                     .map_err(|error| StoreError::Backend(error.to_string()))?;
             }
+            let manifest = following(read_generation(&manifest_path)?, manifest);
             let manifest_json = serde_json::to_string_pretty(&manifest)
                 .map_err(|error| StoreError::Backend(error.to_string()))?;
             fs::write(&manifest_new_path, manifest_json)
@@ -362,13 +403,12 @@ impl ProjectStore for DirectoryStore {
                     let content = fs::read_to_string(&manifest_file)
                         .map_err(|error| StoreError::Backend(error.to_string()))?;
                     match serde_json::from_str::<ProjectManifest>(&content) {
-                        Ok(manifest) => list.manifests.push(manifest),
+                        Ok(manifest) => list.push(manifest),
                         Err(_) => list.undecodable.push(directory_name),
                     }
                 }
             }
-            list.manifests.sort_by(|first, second| first.slug.cmp(&second.slug));
-            list.undecodable.sort();
+            list.sort();
             Ok(list)
         })
     }

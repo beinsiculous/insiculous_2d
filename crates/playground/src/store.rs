@@ -40,6 +40,8 @@ pub enum StoreError {
     Unavailable,
     /// Compare-and-swap conflict: stored revision does not match the tab's base revision.
     StaleRevision { stored: u64, base: u64 },
+    /// The project was imported over, removed or created anew after the page read it.
+    StaleGeneration { stored: u64, held: u64 },
     /// The manifest changed after the caller read it; retry against the current record.
     StaleManifest,
     /// Storage backend reported a failure.
@@ -52,6 +54,9 @@ impl std::fmt::Display for StoreError {
             Self::Unavailable => write!(f, "storage backend unavailable"),
             Self::StaleRevision { stored, base } => {
                 write!(f, "stale revision: stored {stored} != base {base}")
+            }
+            Self::StaleGeneration { stored, held } => {
+                write!(f, "stale project: generation {stored} is stored, this page holds {held}")
             }
             Self::StaleManifest => write!(f, "the project manifest changed; retry with the current record"),
             Self::Backend(err) => write!(f, "storage backend error: {err}"),
@@ -71,7 +76,10 @@ pub trait ProjectStore {
 
     /// Compare-and-swap write of a single file.
     ///
-    /// Refuses with [`StoreError::StaleRevision`] unless the stored revision
+    /// Refuses with [`StoreError::StaleGeneration`] unless `manifest` carries the stored
+    /// project's generation (0 when the slug has no record, the removed project's when it
+    /// was removed), whatever the path: a file the page creates anew has no revision to
+    /// conflict with. Then refuses with [`StoreError::StaleRevision`] unless the stored revision
     /// equals `base_revision` (or 0 if absent). On success, increments and
     /// returns the new revision. Upserts `manifest` if none is stored yet.
     /// A stored record at the path that will not decode is refused with an `Err`:
@@ -85,7 +93,8 @@ pub trait ProjectStore {
 
     /// Compare-and-swap removal of a single file, written as a tombstone.
     ///
-    /// Refuses with [`StoreError::StaleRevision`] unless the stored revision equals
+    /// Refuses as `put` does: with [`StoreError::StaleGeneration`], then with
+    /// [`StoreError::StaleRevision`] unless the stored revision equals
     /// `base_revision` (zero for an absent record). Writes empty bytes marked deleted
     /// at the returned revision `base_revision + 1`, even for a bundled-only file.
     /// Upserts `manifest` in the same transaction, exactly as `put` does.
@@ -97,11 +106,11 @@ pub trait ProjectStore {
         manifest: &ProjectManifest,
     ) -> Fut<Result<u64, StoreError>>;
 
-    /// Atomically replace all files and manifest for a project.
+    /// Atomically replace all files and manifest for a project, one generation on.
     ///
     /// Each file is stamped one revision above the highest any record of the project
     /// held, tombstones included, whatever revision it carries: an import always
-    /// stamps 1, and a page still holding the project at revision 1 must meet
+    /// stamps 1, and a page of a release that carries no generation must meet
     /// [`StoreError::StaleRevision`] on its next save, not write over the import. A
     /// record of the project that will not decode refuses the replacement.
     fn replace_project(
@@ -111,8 +120,15 @@ pub trait ProjectStore {
         manifest: ProjectManifest,
     ) -> Fut<Result<(), StoreError>>;
 
-    /// Atomically remove all files and manifest for a project.
+    /// Atomically remove all files and manifest for a project, leaving a removal record
+    /// one generation on.
     fn remove_project(&self, slug: &str) -> Fut<Result<(), StoreError>>;
+
+    /// Remove the files of `slug` if it has no manifest record, a removal's included, at the
+    /// moment of the removal, and answer whether it had none. A page's first save writes its
+    /// file and manifest together, so files read before it and a manifest read after it look
+    /// like an interrupted import and are not one.
+    fn remove_interrupted_import(&self, slug: &str) -> Fut<Result<bool, StoreError>>;
 
     /// Read one project's manifest and every file or tombstone record in one consistent
     /// transaction or locked read, sorted by path. A manifest or record that will not
@@ -122,7 +138,8 @@ pub trait ProjectStore {
     /// Create a project only if neither its manifest nor any file/tombstone record exists,
     /// writing the complete snapshot in one transaction or locked operation.
     ///
-    /// The manifest is the commit marker and every file is stamped revision 1. A loser
+    /// The manifest is the commit marker, one generation past the slug's removal record if
+    /// it has one, and every file is stamped revision 1. A loser
     /// meeting another writer's project answers [`CreateOutcome::AlreadyExists`] without
     /// changing anything; it must not call [`ProjectStore::replace_project`] over it.
     fn create_project_if_absent(
@@ -188,6 +205,8 @@ pub enum CreateOutcome {
 pub struct ManifestList {
     /// The decoded manifests, sorted by slug.
     pub manifests: Vec<ProjectManifest>,
+    /// The records of removed projects, sorted by slug.
+    pub removed: Vec<ProjectManifest>,
     /// The keys of manifest records that are stored but would not decode.
     pub undecodable: Vec<String>,
 }
@@ -224,6 +243,7 @@ pub(crate) fn stored_files_for_boot(
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod boot;
 pub mod directory;
+pub(crate) mod generation;
 pub mod memory;
 
 #[cfg(target_arch = "wasm32")]
@@ -235,3 +255,5 @@ pub mod indexed_db;
 mod tests;
 #[cfg(test)]
 mod boot_tests;
+#[cfg(test)]
+mod generation_tests;

@@ -35,14 +35,14 @@ pub enum Subdivision {
 }
 
 impl Subdivision {
-    const ALL: [Subdivision; 4] = [
+    pub(super) const ALL: [Subdivision; 4] = [
         Subdivision::Bar,
         Subdivision::Beat,
         Subdivision::Eighth,
         Subdivision::Sixteenth,
     ];
 
-    fn index(self) -> usize {
+    pub(super) fn index(self) -> usize {
         match self {
             Subdivision::Bar => 0,
             Subdivision::Beat => 1,
@@ -51,20 +51,39 @@ impl Subdivision {
         }
     }
 
+    /// The sample the last boundary of this grid at or before `sample_position` falls on.
+    pub(super) fn boundary_at(self, tempo_map: &TempoMap, sample_position: u64, sample_rate: u32) -> u64 {
+        let (group, step) = self.place(tempo_map, sample_position, sample_rate);
+        let tick = match self {
+            Subdivision::Bar => tempo_map.bar_span(group).0,
+            _ => tempo_map.tick_at_beat(group) + step * self.step_ticks(tempo_map),
+        };
+        tempo_map.sample_at_tick(tick, sample_rate)
+    }
+
+    /// The ticks between two boundaries inside a beat, zero for a grid that has none there.
+    fn step_ticks(self, tempo_map: &TempoMap) -> u64 {
+        let quarter = u64::from(tempo_map.ticks_per_quarter());
+        match self {
+            Subdivision::Bar | Subdivision::Beat => 0,
+            Subdivision::Eighth => (quarter / 2).max(1),
+            Subdivision::Sixteenth => (quarter / 4).max(1),
+        }
+    }
+
     /// Where `sample_position` falls on this grid, ordered as the song plays: a later
     /// sample is never a smaller place.
     fn place(self, tempo_map: &TempoMap, sample_position: u64, sample_rate: u32) -> (u64, u64) {
         let tick = tempo_map.tick_at_sample(sample_position, sample_rate);
         let musical = tempo_map.position_at_tick(tick);
-        let quarter = u64::from(tempo_map.ticks_per_quarter());
-        let step_ticks = match self {
-            Subdivision::Bar => return (musical.bar, 0),
-            Subdivision::Beat => return (musical.beat, 0),
-            Subdivision::Eighth => (quarter / 2).max(1),
-            Subdivision::Sixteenth => (quarter / 4).max(1),
-        };
-        let beat_start = tempo_map.tick_at_beat(musical.beat);
-        (musical.beat, (tick - beat_start) / step_ticks)
+        match self {
+            Subdivision::Bar => (musical.bar, 0),
+            Subdivision::Beat => (musical.beat, 0),
+            Subdivision::Eighth | Subdivision::Sixteenth => {
+                let beat_start = tempo_map.tick_at_beat(musical.beat);
+                (musical.beat, (tick - beat_start) / self.step_ticks(tempo_map))
+            }
+        }
     }
 }
 

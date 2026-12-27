@@ -4,8 +4,9 @@
 #   adversarial-review.sh plan <task-spec.md> --author=claude|kimi [--reviewer=claude|kimi|gemini|codex|deepseek]
 #   adversarial-review.sh code <changes.diff> --author=claude|kimi [--reviewer=claude|kimi|gemini|codex|deepseek]
 #
-# One agent authors, another reviews: the counterpart by default (whoever is not
-# --author), or the reviewer named — never the author's own vendor. Exactly one
+# One agent authors, another reviews: an open model by default (kimi, or deepseek for
+# kimi's own work), or the reviewer named — never the author's own vendor. This driver runs one
+# reviewer, so naming claude, gemini or codex leaves the round short of its open model (`roles`). Exactly one
 # rebuttal round. All outputs land in review/headless/, this driver's own subject
 # directory (gitignored transients), which it clears at start and never looks
 # outside of — other subjects under review/ belong to other sessions:
@@ -39,8 +40,8 @@ Usage: $(basename "$0") <plan|code> <input-path> --author=claude|kimi [--reviewe
   plan mode: <input-path> is a task spec; the author drafts a plan first.
   code mode: <input-path> is a diff; the diff itself is the draft.
   --author    who authors/rebuts.
-  --reviewer  who reviews; defaults to the other of claude/kimi, and may be
-              gemini (the Antigravity CLI, agy), codex (Astra, the roster's
+  --reviewer  who reviews; defaults to kimi, or deepseek for kimi's work; may be
+              claude, gemini (the Antigravity CLI, agy), codex (Astra, the roster's
               artist and UI reviewer) or deepseek (Claude Code pointed at
               DeepSeek's endpoint). Never the author's own vendor.
 USAGE
@@ -64,8 +65,12 @@ done
 [[ -f "$INPUT" ]] || { echo "error: input file not found: $INPUT" >&2; exit 1; }
 
 if [[ -z "$REVIEWER" ]]; then
-    if [[ "$AUTHOR" == "claude" ]]; then REVIEWER="kimi"; else REVIEWER="claude"; fi
+    if [[ "$AUTHOR" == "claude" ]]; then REVIEWER="kimi"; else REVIEWER="deepseek"; fi
 fi
+case "$REVIEWER" in
+    kimi|deepseek) ;;
+    *) echo "note: $REVIEWER is not an open model; this round still needs a kimi or deepseek review" >&2 ;;
+esac
 [[ "$REVIEWER" != "$AUTHOR" ]] || { echo "error: the reviewer must be a different vendor from the author ($AUTHOR)" >&2; exit 1; }
 
 # Preflight only what will actually run.

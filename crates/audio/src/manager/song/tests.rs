@@ -11,6 +11,7 @@ use music_midi::TransportState;
 use super::*;
 use crate::test_support::*;
 
+mod heard;
 mod loading;
 mod replace;
 mod telemetry;

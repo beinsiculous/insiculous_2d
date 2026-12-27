@@ -9,18 +9,16 @@ You are the **author**. The **reviewer** is a different vendor's model, invoked
 headlessly via `scripts/request-review.sh`. The `roles` skill is the roster and
 carries the one rule that outranks it — a vendor never reviews its own vendor's
 work — with the replacement table per author. From **Codex** (you are Astra,
-the roster's artist and UI expert, so the UI eye on your own plan is the
-planner's, not another Codex run):
+the roster's co-artist and UI expert, so the UI eye on your own plan is
+Claude's, not another Codex run):
 
-- `kimi` is the quality reviewer, on every plan and diff.
+- `kimi` and `deepseek` (Claude Code pointed at DeepSeek's endpoint) are the
+  quality reviewers and take turns: every round has at least one of them, both on
+  a large diff, and either stands in when the other is out.
 - `gemini` (the Antigravity CLI, `agy`, pinned to a Gemini model) is the second
-  independent reviewer on a plan you author, and the fallback when kimi is out
-  of credits or off PATH.
+  independent reviewer on a plan you author. It never takes the open model's seat.
 - `claude` reviews when Claude is not the planner of the effort (it usually is,
   and a planner adjudicates rather than reviews its own effort's plan).
-- `deepseek` (Claude Code pointed at DeepSeek's endpoint, a DeepSeek model) is a
-  second quality reviewer, cheap enough for every diff, and the other fallback
-  when kimi is out.
 - Never `--reviewer=codex` from here: feedback from your own vendor is
   specialist feedback, not an independent review.
 

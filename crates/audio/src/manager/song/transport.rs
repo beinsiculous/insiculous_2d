@@ -163,4 +163,16 @@ impl AudioManager {
             .as_ref()
             .is_some_and(|playback| playback.edges.crossed(subdivision))
     }
+
+    /// Whether a `subdivision` boundary reached the speaker since the update before, by
+    /// [`AudioManager::output_latency`]: [`AudioManager::beat_crossed`] for something drawn
+    /// to the music, which would otherwise show ahead of the sound. The same crossings,
+    /// later, and with no device at the same update.
+    #[must_use]
+    pub fn beat_heard(&self, subdivision: Subdivision) -> bool {
+        self.songs
+            .playback
+            .as_ref()
+            .is_some_and(|playback| playback.heard.heard(subdivision))
+    }
 }

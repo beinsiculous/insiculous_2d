@@ -88,6 +88,10 @@ impl ProjectStore for GatedStore {
         self.inner.remove_project(slug)
     }
 
+    fn remove_interrupted_import(&self, slug: &str) -> Fut<Result<bool, StoreError>> {
+        self.inner.remove_interrupted_import(slug)
+    }
+
     fn source_snapshot(&self, slug: &str) -> Fut<Result<SourceSnapshot, StoreError>> {
         self.inner.source_snapshot(slug)
     }
@@ -150,13 +154,15 @@ pub(crate) fn test_manifest(slug: &str) -> ProjectManifest {
 /// The project root every helper below writes under.
 pub(crate) const PONG_ROOT: &str = "/projects/pong";
 
-/// Chains for the "pong" project over `store`, rooted at [`PONG_ROOT`].
+/// Chains for the "pong" project over `store`, rooted at [`PONG_ROOT`], under the manifest
+/// the store holds for it, as a page boots.
 pub(crate) fn pong_chains(store: Arc<dyn ProjectStore>) -> Chains {
+    let stored = pollster::block_on(store.source_snapshot("pong")).unwrap().manifest;
     Chains::new(
         "pong".to_string(),
         PONG_ROOT.to_string(),
         "v1".to_string(),
-        test_manifest("pong"),
+        stored.unwrap_or_else(|| test_manifest("pong")),
         store,
         None,
     )

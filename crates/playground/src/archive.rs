@@ -173,10 +173,11 @@ fn write_archive(
     entries: Vec<(String, Vec<u8>)>,
     manifest: &ProjectManifest,
 ) -> Result<Vec<u8>, ArchiveError> {
-    // Self-containment and the entry scene travel; the migration bookkeeping describes this
-    // browser's source relationship, so it never leaves in a portable archive.
+    // Self-containment and the entry scene travel; the migration bookkeeping and the
+    // generation describe this browser's records, so neither leaves in a portable archive.
     let mut portable_manifest = manifest.clone();
     portable_manifest.compatibility = None;
+    portable_manifest.generation = 0;
     let ron_manifest = ron::ser::to_string_pretty(&portable_manifest, ron::ser::PrettyConfig::default())
         .map_err(|error| ArchiveError::InvalidManifest(error.to_string()))?;
 

@@ -2,6 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use rodio::cpal;
 use rodio::{DeviceSinkBuilder, MixerDeviceSink};
@@ -78,7 +79,38 @@ pub(super) fn open_device(lost: Arc<AtomicBool>) -> AudioResult<MixerDeviceSink>
         .map_err(|error| AudioError::DeviceInitError(error.to_string()))
 }
 
+/// The buffers a backend keeps between a pull and the speaker: Web Audio alternates a front
+/// and a back buffer, ALSA runs a ring of two periods. Windows and macOS are taken to do the
+/// same and have not been checked.
+const QUEUED_BUFFERS: u64 = 2;
+
+/// How long after a pull ends its last frame is heard, by the buffer the device was opened
+/// with. rodio always asks for a size, so the zero for a backend's own choice is not met.
+pub(super) fn queued_ahead(buffer: cpal::BufferSize, sample_rate: u32) -> Duration {
+    match buffer {
+        cpal::BufferSize::Fixed(frames) => {
+            Duration::from_secs(QUEUED_BUFFERS * u64::from(frames)) / sample_rate
+        }
+        cpal::BufferSize::Default => Duration::ZERO,
+    }
+}
+
 impl AudioManager {
+    /// How long the last frame the device has taken waits before it is heard, as far as this
+    /// engine can tell: the device's own buffers, without what a browser's pipeline, the
+    /// hardware or a wireless speaker adds. Zero without a device.
+    #[must_use]
+    pub fn output_latency(&self) -> Duration {
+        self.output_latency
+    }
+
+    /// Take `latency` for the output's, for a host that measured it. It holds for the beats
+    /// crossed from then on, those already on their way keeping theirs, and a device that
+    /// connects later sets its own.
+    pub fn set_output_latency(&mut self, latency: Duration) {
+        self.output_latency = latency;
+    }
+
     /// Whether this manager previously had an active output device that was
     /// lost and has not yet reconnected. False when a manager started disabled
     /// on a headless machine so the host does not probe missing hardware.
@@ -101,5 +133,17 @@ impl AudioManager {
     #[must_use]
     pub fn awaits_gesture(&self) -> bool {
         self.output.is_none() && self.awaits_gesture
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fixed_buffer_is_heard_two_periods_after_its_pull_and_an_unstated_one_adds_nothing() {
+        let two_periods = queued_ahead(cpal::BufferSize::Fixed(2_400), 48_000);
+        assert_eq!(two_periods, Duration::from_millis(100));
+        assert_eq!(queued_ahead(cpal::BufferSize::Default, 48_000), Duration::ZERO);
     }
 }

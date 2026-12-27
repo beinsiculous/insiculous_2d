@@ -15,7 +15,7 @@ fn simulated_output() -> (AudioOutput, impl FnMut(Error)) {
     let (mixer, _undrained) = rodio::mixer::mixer(channels, sample_rate);
     let lost = Arc::new(AtomicBool::new(false));
     let on_error = stream_error_callback(Arc::clone(&lost));
-    (AudioOutput { mixer, lost, _device: None }, on_error)
+    (AudioOutput { mixer, lost, latency: Duration::ZERO, _device: None }, on_error)
 }
 
 #[test]

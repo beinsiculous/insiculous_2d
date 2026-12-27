@@ -27,7 +27,7 @@ pub enum PathState {
     /// This path's operation failed with Backend/Unavailable and holds the head of the
     /// queue until it is retried.
     Stranded,
-    /// Terminal cross-tab conflict (StaleRevision on a put); never retried.
+    /// Terminal cross-tab conflict (StaleRevision on a put, StaleGeneration); never retried.
     Conflicted,
 }
 
@@ -69,7 +69,7 @@ pub struct PathChain {
     /// The revision the store holds, a tombstone's included; read when an operation
     /// issues, never when it is queued.
     pub base_revision: u64,
-    /// A put on this path met another tab's newer revision.
+    /// A put on this path met another tab's newer revision, or the project was replaced.
     pub conflicted: bool,
 }
 
@@ -431,4 +431,4 @@ pub fn drive_started_operations() {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

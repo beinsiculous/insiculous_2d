@@ -1013,3 +1013,17 @@ plans keep their Junie references as records of what was true when written.
 - Native: suspend and resume with the surface made again, one audio suspension, safe-area insets, bundled assets, a save directory per app, Android Back as Cancel. `scripts/build_android.sh` builds Bratdog's debug APK, which boots and plays in an Android 14 emulator. The iOS project and workflow exist and have never run (#335).
 - Plan, decisions and the real-phone checklist: `coordination/mobile/`. Setup: `docs/MOBILE.md`. Left over: #332 to #336.
 - Reviews: Kimi on the plan twice, on the engine and on the games; Codex on the screens and on the page.
+
+
+2026-12-26 — The beat visual lands with the beat that is heard (beinsiculous/insiculous_2d#225):
+- The backends rodio opens here keep two buffers ahead of the speaker, read from cpal's source: Web Audio alternates a front and a back one, ALSA runs a two-period ring. At rodio's 2,048-frame request a beat was drawn 43 to 93 ms before it was heard, over the issue's 30 ms bar for retiring it.
+- `AudioManager::beat_heard` reports the crossings of `beat_crossed` when their boundary reaches the speaker, by `output_latency()`; `GameMusic::beat_pulse` reads it, so all six games follow without a change. `beat_crossed` keeps its meaning for the bar-line song swap. With no device the latency is zero.
+- Not known to the engine: a browser's `outputLatency`, the hardware, a wireless speaker. `set_output_latency` takes a measured value.
+- Not verified by ear: one game's listen check.
+
+
+2026-12-26 — A page with no project lock is fenced by the project's generation (beinsiculous/insiculous_2d#255):
+- Every import, creation and Reset moves a slug's `generation` on; `put` and `remove_file` refuse a page that booted under another, a file it creates anew included. The page shows the conflict banner and holds its queue.
+- A Reset leaves a removal record in the manifest's place, so the count never starts over. No store lists it as a project.
+- `remove_interrupted_import` looks for the record inside the deleting transaction; a boot that lost that race reads the store again.
+- Not fenced: a tab still running a release that knows no generation. Its own code checks revisions alone.

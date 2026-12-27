@@ -294,7 +294,8 @@ by at least `latency_samples`. `ctx.audio.beat_crossed(Subdivision::Beat)` (or `
 `Eighth`, `Sixteenth`, laid from each beat's start like a part's quantize) is true for one
 update when the song crossed that boundary since the update before — once, however many
 boundaries a long frame held. A loop wrap reports every subdivision, for the downbeat it
-lands on; a seek backwards reports none.
+lands on; a seek backwards reports none. `ctx.audio.beat_heard(…)` reports the same crossings
+when they reach the speaker, for a visual that lands with the sound.
 
 ## How the Conductor panel saves
 

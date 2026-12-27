@@ -10,7 +10,7 @@ fn playing_manager(assets: &AssetDirectory) -> AudioManager {
     let mut manager = AudioManager::disabled();
     let rate = std::num::NonZero::new(44_100).expect("a sample rate");
     let (mixer, _undrained) = rodio::mixer::mixer(std::num::NonZero::new(2).expect("two channels"), rate);
-    manager.connect_output(AudioOutput { mixer, lost: Arc::default(), _device: None });
+    manager.connect_output(AudioOutput { mixer, lost: Arc::default(), latency: Duration::ZERO, _device: None });
     manager.play_music(assets.path().join(SAMPLE_PATH)).expect("music plays");
     let sound = manager.load_sound_from_bytes(SINE_WAV.to_vec()).expect("the sine loads");
     manager.play_with_settings(&sound, SoundSettings::default().with_looping(true)).expect("plays");

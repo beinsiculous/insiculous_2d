@@ -4,7 +4,7 @@
 //! clock, advanced by the wall time between frames.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use engine_core::prelude::{BeatPulse, Game, GameConfig, GameContext, GameMusic, KeyCode, Subdivision};
 use engine_core::test_support::{GameHarness, InputEvent, set_files_arriving};
@@ -30,6 +30,8 @@ struct PulseFrame {
     first: Option<BeatPulse>,
     second: Option<BeatPulse>,
     bar_crossed: bool,
+    beat_crossed: bool,
+    at: Instant,
 }
 
 /// A game that holds nothing but its music: the test sets whether the pause menu is up and
@@ -69,7 +71,8 @@ impl Game for Stage {
             let first = self.music.beat_pulse(ctx);
             let second = self.music.beat_pulse(ctx);
             let bar_crossed = ctx.audio.beat_crossed(Subdivision::Bar);
-            self.pulses.push(PulseFrame { first, second, bar_crossed });
+            let beat_crossed = ctx.audio.beat_crossed(Subdivision::Beat);
+            self.pulses.push(PulseFrame { first, second, bar_crossed, beat_crossed, at: Instant::now() });
         }
     }
 }
@@ -251,6 +254,27 @@ fn a_bar_line_pulses_as_a_bar_and_an_update_pulses_at_most_once() {
     assert!(pulses.iter().any(|frame| frame.first == Some(BeatPulse::Beat)), "the other beats pulse as beats");
     let handed = pulses.iter().filter(|frame| frame.first.is_some()).count() as u64;
     assert_eq!(fixture.harness.game().music.pulsed(), handed);
+}
+
+#[test]
+fn a_pulse_waits_for_its_beat_to_reach_the_speaker() {
+    const LATENCY: Duration = Duration::from_millis(200);
+    let mut fixture = Fixture::new();
+    fixture.harness.audio_mut().set_output_latency(LATENCY);
+    fixture.harness.game_mut().running = true;
+    fixture.wait(120, Duration::from_millis(10));
+    let frames = &fixture.harness.game().pulses;
+    let crossings: Vec<Instant> = frames.iter().filter(|frame| frame.beat_crossed).map(|frame| frame.at).collect();
+    let pulses: Vec<Instant> = frames.iter().filter(|frame| frame.first.is_some()).map(|frame| frame.at).collect();
+    assert!(pulses.len() >= 2 && pulses.len() <= crossings.len(), "{} of {}", pulses.len(), crossings.len());
+
+    // A crossing is seen up to one frame after its boundary, and a pulse up to one after it is due.
+    let longest_frame = frames.windows(2).map(|pair| pair[1].at - pair[0].at).max().expect("frames");
+    let slack = longest_frame + Duration::from_millis(5);
+    for (crossing, pulse) in crossings.iter().zip(&pulses) {
+        let lag = *pulse - *crossing;
+        assert!(lag.abs_diff(LATENCY) <= slack, "the pulse came {lag:?} after its beat was rendered");
+    }
 }
 
 #[test]

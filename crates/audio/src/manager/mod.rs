@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use rodio::mixer::Mixer;
 use rodio::{MixerDeviceSink, Player, Source};
@@ -31,7 +32,7 @@ mod reload;
 pub(crate) mod song;
 mod suspension;
 
-use device::open_device;
+use device::{open_device, queued_ahead};
 #[cfg(test)]
 use device::stream_error_callback;
 
@@ -118,6 +119,8 @@ pub(super) struct AudioOutput {
     mixer: Mixer,
     /// Set by the stream's error callback once the stream is gone.
     lost: Arc<AtomicBool>,
+    /// What the backend queues ahead of the speaker.
+    latency: Duration,
     /// The open device, held because dropping it closes the stream; `None` in a test, whose
     /// mixer nothing plays.
     _device: Option<MixerDeviceSink>,
@@ -182,6 +185,8 @@ pub struct AudioManager {
     awaits_gesture: bool,
     /// Set while the application is off the screen and everything is held.
     suspension: Option<suspension::Suspension>,
+    /// See [`AudioManager::output_latency`].
+    output_latency: Duration,
     /// True once an active output stream was lost and before a replacement connects.
     output_lost: bool,
     /// Incremented whenever a new output connects after a stream loss.
@@ -272,13 +277,15 @@ impl AudioManager {
         let mut device = open_device(Arc::clone(&lost))?;
         // The manager closes the device on purpose; rodio would print a warning about it.
         device.log_on_drop(false);
-        self.connect_output(AudioOutput { mixer: device.mixer().clone(), lost, _device: Some(device) });
+        let latency = queued_ahead(*device.config().buffer_size(), device.config().sample_rate().get());
+        self.connect_output(AudioOutput { mixer: device.mixer().clone(), lost, latency, _device: Some(device) });
         Ok(())
     }
 
     /// Play through `output` from now on, starting what waited for one.
     fn connect_output(&mut self, output: AudioOutput) {
         let recovered = self.output_lost;
+        self.output_latency = output.latency;
         self.output = Some(output);
         self.output_lost = false;
         if recovered {
@@ -306,6 +313,7 @@ impl AudioManager {
         self.stop_music();
         self.mark_song_output_dead();
         self.output = None;
+        self.output_latency = Duration::ZERO;
         self.output_lost = true;
     }
 
@@ -329,6 +337,7 @@ impl AudioManager {
             songs: SongDeck::new(1.0, 1.0),
             awaits_gesture: false,
             suspension: None,
+            output_latency: Duration::ZERO,
             output_lost: false,
             reconnect_generation: 0,
         }

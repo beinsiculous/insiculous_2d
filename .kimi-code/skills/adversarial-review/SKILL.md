@@ -11,17 +11,16 @@ headlessly via `scripts/request-review.sh`. The `roles` skill is the roster and
 carries the one rule that outranks it — a vendor never reviews its own vendor's
 work — with the replacement table per author. From **Kimi Code CLI**:
 
-- `claude` is the quality reviewer, on every plan and diff.
-- `codex` (Astra, the artist and UI expert) is added for a plan or diff with a
+- `deepseek` (Claude Code pointed at DeepSeek's endpoint) is the open-model
+  reviewer every round needs, since you cannot review your own work.
+- `claude` is the quality reviewer beside it, on every plan and diff.
+- `codex` (Astra, co-artist and UI expert) is added for a plan or diff with a
   screen or an asset in it; `--image=<png>` hands it the screenshot the finding
   is about.
 - `gemini` (the Antigravity CLI, `agy`, pinned to a Gemini model) is added for a
   diff that changes a test harness, a fixture or a public seam, and is the
   fallback when claude is out of credits or off PATH.
-- `deepseek` (Claude Code pointed at DeepSeek's endpoint, a DeepSeek model) is a
-  second quality reviewer, cheap enough for every diff, and the other fallback
-  when claude is out.
-- From **Claude Code** the quality reviewer is `kimi`; the rest is the same.
+- From **Claude Code** the quality reviewers are `kimi` and `deepseek`, in turn; the rest is the same.
 
 The user stays in the loop at every judgment point: shaping the draft,
 adjudicating findings, choosing accept-vs-rebut, and deciding whether another

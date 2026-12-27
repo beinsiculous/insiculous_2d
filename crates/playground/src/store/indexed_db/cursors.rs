@@ -7,10 +7,13 @@ use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Event, IdbCursor, IdbCursorWithValue, IdbKeyRange, IdbObjectStore, IdbRequest, IdbTransaction};
 
 use crate::projects::ProjectManifest;
+use crate::store::generation::following;
 use crate::store::idb_transaction::{from_javascript_value, to_javascript_value, TransactionResultHandle};
 use crate::store::{
     replacement_revision, CreateOutcome, ManifestList, SourceSnapshot, StoredFile, StoreError,
 };
+
+use super::record::with_project_record;
 
 pub type EventClosure = Closure<dyn FnMut(Event)>;
 pub type CallbackCell = Rc<RefCell<Option<EventClosure>>>;
@@ -127,6 +130,7 @@ pub fn source_snapshot_cursor(
                         "the stored project record {slug} cannot be decoded: {error}"
                     ))
                 })?)
+                .filter(|record| !record.removed)
             };
             let range = project_range(&slug)?;
             let cursor_request = inner_files_store
@@ -243,46 +247,30 @@ pub fn create_project_if_absent_cursor(
     project_manifest: ProjectManifest,
     result_cell: TransactionResultHandle<CreateOutcome>,
 ) -> Result<(), StoreError> {
-    let project_slug = project_manifest.slug.clone();
-    let manifest_request = projects_store
-        .get(&JsValue::from_str(&project_slug))
-        .map_err(|error| StoreError::Backend(format!("{error:?}")))?;
-
-    let transaction = files_store.transaction();
-    let inner_files_store = files_store.clone();
+    let files_store = files_store.clone();
     let inner_projects_store = projects_store.clone();
-    let callback_cell: CallbackCell = Rc::new(RefCell::new(None));
-    let callback_clone = callback_cell.clone();
-
-    let callback = Closure::wrap(Box::new(move |event: Event| {
-        let opened = extract_request_target_and_result(&event).and_then(|(_, result)| {
-            if !result.is_null() && !result.is_undefined() {
-                *result_cell.borrow_mut() = Some(Ok(CreateOutcome::AlreadyExists));
-                return Ok(());
-            }
-            let range = project_range(&project_slug)?;
-            let cursor_request = inner_files_store
-                .open_cursor_with_range(&range)
-                .map_err(|error| StoreError::Backend(format!("{error:?}")))?;
-            attach_create_cursor(
-                &cursor_request,
-                transaction.clone(),
-                &inner_files_store,
-                &inner_projects_store,
-                stored_files.clone(),
-                project_manifest.clone(),
-                result_cell.clone(),
-            );
-            Ok(())
-        });
-        if let Err(error) = opened {
-            fail_transaction(&transaction, &result_cell, error);
+    let slug = project_manifest.slug.clone();
+    with_project_record(projects_store, &slug, result_cell.clone(), move |record| {
+        if record.is_project() {
+            *result_cell.borrow_mut() = Some(Ok(CreateOutcome::AlreadyExists));
+            return Ok(());
         }
-        let _ = callback_clone.borrow_mut().take();
-    }) as Box<dyn FnMut(Event)>);
-
-    attach_request_callback(&manifest_request, &callback_cell, callback);
-    Ok(())
+        let manifest = following(record.generation(), project_manifest);
+        let range = project_range(&manifest.slug)?;
+        let cursor_request = files_store
+            .open_cursor_with_range(&range)
+            .map_err(|error| StoreError::Backend(format!("{error:?}")))?;
+        attach_create_cursor(
+            &cursor_request,
+            files_store.transaction(),
+            &files_store,
+            &inner_projects_store,
+            stored_files,
+            manifest,
+            result_cell,
+        );
+        Ok(())
+    })
 }
 
 fn attach_create_cursor(
@@ -332,10 +320,27 @@ fn attach_create_cursor(
 /// Replace a project's records in one transaction: every existing record is read for
 /// its revision, tombstones included, and deleted; then each new file is written one
 /// revision above the highest read. A record that will not decode aborts the whole
-/// replacement, deletions included.
+/// replacement, deletions included. The manifest is written one generation past the record's.
 pub fn replace_project_cursor(
     files_store: &IdbObjectStore,
     projects_store: &IdbObjectStore,
+    project_slug: &str,
+    stored_files: Vec<StoredFile>,
+    project_manifest: ProjectManifest,
+    result_cell: TransactionResultHandle<()>,
+) -> Result<(), StoreError> {
+    let files_store = files_store.clone();
+    let inner_projects_store = projects_store.clone();
+    let slug = project_slug.to_string();
+    with_project_record(projects_store, project_slug, result_cell.clone(), move |record| {
+        let manifest = following(record.generation(), project_manifest);
+        attach_replace_cursor(&files_store, inner_projects_store, &slug, stored_files, manifest, result_cell)
+    })
+}
+
+fn attach_replace_cursor(
+    files_store: &IdbObjectStore,
+    projects_store: IdbObjectStore,
     project_slug: &str,
     stored_files: Vec<StoredFile>,
     project_manifest: ProjectManifest,
@@ -348,7 +353,6 @@ pub fn replace_project_cursor(
 
     let transaction = files_store.transaction();
     let inner_files_store = files_store.clone();
-    let inner_projects_store = projects_store.clone();
     let callback_cell: CallbackCell = Rc::new(RefCell::new(None));
     let callback_clone = callback_cell.clone();
     let mut existing_revisions = Vec::new();
@@ -358,7 +362,7 @@ pub fn replace_project_cursor(
             Err(error) => Err(error),
             Ok((_, result)) if result.is_null() || result.is_undefined() => {
                 let revision = replacement_revision(existing_revisions.iter().copied());
-                let written = write_replacement(&inner_files_store, &inner_projects_store, &stored_files, &project_manifest, revision);
+                let written = write_replacement(&inner_files_store, &projects_store, &stored_files, &project_manifest, revision);
                 if written.is_ok() {
                     *result_cell.borrow_mut() = Some(Ok(()));
                     let _ = callback_clone.borrow_mut().take();
@@ -407,47 +411,6 @@ fn write_replacement(
     Ok(())
 }
 
-pub fn remove_project_cursor(
-    files_store: &IdbObjectStore,
-    projects_store: &IdbObjectStore,
-    project_slug: &str,
-    result_cell: TransactionResultHandle<()>,
-) -> Result<(), StoreError> {
-    let range = project_range(project_slug)?;
-    let cursor_request = files_store
-        .open_cursor_with_range(&range)
-        .map_err(|error| StoreError::Backend(format!("{error:?}")))?;
-
-    let inner_projects_store = projects_store.clone();
-    let slug_string = project_slug.to_string();
-    let callback_cell: CallbackCell = Rc::new(RefCell::new(None));
-    let callback_clone = callback_cell.clone();
-
-    let callback = Closure::wrap(Box::new(move |event: Event| {
-        let (_, result) = match extract_request_target_and_result(&event) {
-            Ok(pair) => pair,
-            Err(error) => {
-                *result_cell.borrow_mut() = Some(Err(error));
-                let _ = callback_clone.borrow_mut().take();
-                return;
-            }
-        };
-
-        if result.is_null() || result.is_undefined() {
-            let _ = inner_projects_store.delete(&JsValue::from_str(&slug_string));
-            *result_cell.borrow_mut() = Some(Ok(()));
-            let _ = callback_clone.borrow_mut().take();
-        } else {
-            let cursor: IdbCursor = result.unchecked_into();
-            let _ = cursor.delete();
-            let _ = cursor.continue_();
-        }
-    }) as Box<dyn FnMut(Event)>);
-
-    attach_request_callback(&cursor_request, &callback_cell, callback);
-    Ok(())
-}
-
 pub fn manifests_cursor(
     projects_store: &IdbObjectStore,
     result_cell: TransactionResultHandle<ManifestList>,
@@ -467,8 +430,7 @@ pub fn manifests_cursor(
             Err(error) => Err(error),
             Ok((_, result)) if result.is_null() || result.is_undefined() => {
                 let mut list = accumulated_clone.borrow_mut().clone();
-                list.manifests.sort_by(|left: &ProjectManifest, right: &ProjectManifest| left.slug.cmp(&right.slug));
-                list.undecodable.sort();
+                list.sort();
                 *result_cell.borrow_mut() = Some(Ok(list));
                 let _ = callback_clone.borrow_mut().take();
                 return;
@@ -477,7 +439,7 @@ pub fn manifests_cursor(
                 let cursor: IdbCursorWithValue = result.unchecked_into();
                 read_value(&cursor).and_then(|value| {
                     match from_javascript_value::<ProjectManifest>(&value) {
-                        Ok(manifest) => accumulated_clone.borrow_mut().manifests.push(manifest),
+                        Ok(manifest) => accumulated_clone.borrow_mut().push(manifest),
                         Err(_) => accumulated_clone.borrow_mut().undecodable.push(record_key_text(&cursor)?),
                     }
                     continue_cursor(&cursor)

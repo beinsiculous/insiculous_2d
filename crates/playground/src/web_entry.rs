@@ -2,11 +2,11 @@
 //!
 //! # Version contract
 //! `ASSET_BASE` and `BUNDLE_VERSION` are tied to deployment routes:
-//! 1. `ASSET_BASE` = `"/playground/v10/assets"`
-//! 2. `BUNDLE_VERSION` = `"v10"`
-//! 3. Deployed assets live at `insiculous_web/public/playground/v10/assets/`
-//! 4. Projects metadata served from `/playground/v10/assets/projects.json`
-//! 5. `scripts/build_wasm.sh` produces `playground/v10/`
+//! 1. `ASSET_BASE` = `"/playground/v11/assets"`
+//! 2. `BUNDLE_VERSION` = `"v11"`
+//! 3. Deployed assets live at `insiculous_web/public/playground/v11/assets/`
+//! 4. Projects metadata served from `/playground/v11/assets/projects.json`
+//! 5. `scripts/build_wasm.sh` produces `playground/v11/`
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -29,9 +29,9 @@ use crate::store::memory::MemoryStore;
 use crate::store::ProjectStore;
 
 /// Canonical asset base path for the deployed playground.
-pub const ASSET_BASE: &str = "/playground/v10/assets";
+pub const ASSET_BASE: &str = "/playground/v11/assets";
 /// Bundle version contract string.
-pub const BUNDLE_VERSION: &str = "v10";
+pub const BUNDLE_VERSION: &str = "v11";
 
 thread_local! {
     static ACTIVE_STORE: RefCell<Option<Arc<dyn ProjectStore>>> = const { RefCell::new(None) };
@@ -214,10 +214,12 @@ async fn run_playground() -> Result<(), String> {
     STORED_MANIFESTS.with(|manifests_cell| *manifests_cell.borrow_mut() = opened.stored_manifests.clone());
     let project_slug = opened.slug;
 
-    let manifest = opened
+    let mut manifest = opened
         .stored_manifest
         .or_else(|| bundled_manifests_list.iter().find(|manifest| manifest.slug == project_slug).cloned())
         .unwrap_or_else(|| ProjectManifest::new(project_slug.clone(), project_slug.clone(), BUNDLE_VERSION, "", ProjectOrigin::Saved));
+    // A bundled manifest carries none, and a reset project's saves must follow its reset.
+    manifest.generation = opened.generation;
 
     ACTIVE_MANIFEST.with(|manifest_cell| *manifest_cell.borrow_mut() = Some(manifest.clone()));
 
