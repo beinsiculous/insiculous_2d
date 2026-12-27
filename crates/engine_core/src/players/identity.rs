@@ -1,6 +1,6 @@
 //! Who holds each seat, as everyone in the room sees them: a short code, a color and a look.
 //!
-//! The code rule and the color ids have a twin in the site's `src/lib/party-room/protocol.js`, which
+//! The code rule and the color ids have a twin in the site's `src/lib/shared/player-code.js`, which
 //! checks what a phone sends before the game hears of it: change one, change the other. Both read
 //! `fixtures/player-identity-v1/codes.json`.
 

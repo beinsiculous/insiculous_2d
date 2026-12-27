@@ -178,6 +178,28 @@ are not a game's own. The shape is `crates/engine_core/fixtures/player-identity-
 Any of the last three can be missing. A bad value is dropped alone. A damaged document, or one of
 another version, reads as no profiles.
 
+A game opens `Roster::for_player_profiles(slug)` to play as these profiles. They stand in for the roster
+above only when the page has called the bundle's `set_profile_saver(saver)`, which it does as soon as
+`init` resolves. Otherwise, and natively, the game gets its own roster, and in a browser it then asks
+nobody for a code or a color.
+
+`saver` takes one JSON request and returns a promise of one JSON answer. It must always resolve.
+
+```json
+{"profile":"brave-little-toaster","color":"sky","look":{"base":"grape","accessory":null}}
+{"profile":"brave-little-toaster"}
+{"error":"Another tab is saving. Try again."}
+```
+
+- A request holds `code`, `color` and `look` only where they changed. The look is for this game.
+- A null `profile` asks for a new one, and the answer names it. The game calls it that from then on.
+- An error means nothing was saved. The game plays on with the choice and offers Retry save.
+- A profile is named by the request, never taken as the active one: another tab may have switched.
+
+The active profile plays first. The site does not say who is second, so a second local player is asked
+at each visit. The game's own roster is never written here. Its players are offered as looks to start from.
+A profile's name stays out of the match, where the code stands for the player.
+
 ### Level unlock progress (`.progress`, version 1)
 
 Currently used by The Food Pyramid (`beinsiculous.games.food-pyramid.progress` on

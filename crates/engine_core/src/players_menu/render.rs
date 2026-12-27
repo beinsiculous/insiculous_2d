@@ -126,6 +126,11 @@ impl PlayersMenu {
         if super::access::sharing_picture() {
             return None;
         }
+        // A profile's name can say who someone is, and is too long for a game's corner. They play
+        // under their code.
+        if self.roster.is_site() {
+            return None;
+        }
         self.players()
             .selected(seat?)
             .map(|profile| match self.has_codes {

@@ -87,6 +87,8 @@ pub struct PlayersMenu {
     fresh: Option<ProfileId>,
     /// The draft before the first-play screen filled anything in for this seat.
     before_filling: Option<Players>,
+    /// Which of the players saved before the website held them this seat is dressed as.
+    earlier: Option<usize>,
 }
 
 impl PlayersMenu {
@@ -116,6 +118,7 @@ impl PlayersMenu {
             has_codes: false,
             fresh: None,
             before_filling: None,
+            earlier: None,
         }
     }
 
@@ -189,6 +192,7 @@ impl PlayersMenu {
         self.draft = None;
         self.fresh = None;
         self.before_filling = None;
+        self.earlier = None;
         self.name.clear();
         ctx.player_access.close();
         outcome
@@ -238,10 +242,13 @@ impl PlayersMenu {
         ctx.set_idle_throttle_ok(false);
         if self.screen == Screen::Saving {
             self.status = self.roster.poll();
-            if self.status != SaveStatus::Saving {
-                return self.saved(ctx);
+            if self.status == SaveStatus::Saving {
+                return Outcome::Editing;
             }
-            return Outcome::Editing;
+            if self.local != Self::local_seats(ctx, self.entry) {
+                return self.leave_notice(ctx);
+            }
+            return self.saved(ctx);
         }
         if self.screen == Screen::Notice && self.local != Self::local_seats(ctx, self.entry) {
             return self.leave_notice(ctx);
@@ -429,7 +436,7 @@ impl PlayersMenu {
                 self.show(Screen::Name(if row == Row::New { None } else { selected }));
                 Ok(())
             }
-            Row::Name | Row::Code | Row::Color | Row::Play => Ok(()),
+            Row::Name | Row::Code | Row::Color | Row::Play | Row::Earlier => Ok(()),
             Row::Letter => {
                 self.character = cycle(self.character, step, NAME_CHARACTERS.chars().count());
                 Ok(())

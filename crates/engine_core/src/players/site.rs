@@ -40,7 +40,7 @@ impl SiteProfiles {
     }
 
     /// A document that cannot be read holds no profiles. Within one, a bad value is dropped alone.
-    fn parse(text: &str, slug: &str) -> Self {
+    pub(crate) fn parse(text: &str, slug: &str) -> Self {
         if text.is_empty() || text.len() > MAX_BYTES {
             return Self::default();
         }

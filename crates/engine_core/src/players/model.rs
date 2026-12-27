@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(any(target_arch = "wasm32", all(test, feature = "player-menu")))]
+use super::SiteProfile;
 use super::{PlayerCode, PlayerColor, PlayerIdentity};
 
 /// Maximum number of named players in one game on this device.
@@ -113,8 +115,15 @@ impl Profile {
         PlayerIdentity {
             code: self.code.clone(),
             color: self.color,
-            outfit: Some(self.outfit.clone()),
+            outfit: self.has_look().then(|| self.outfit.clone()),
         }
+    }
+    /// Whether they have chosen a look for this game. Only a website profile can lack one.
+    pub fn has_look(&self) -> bool {
+        !self.outfit.base.is_empty()
+    }
+    pub(super) fn take_site_name(&mut self, name: &str) {
+        self.name = name.to_owned();
     }
     /// Stored IDs, including items missing from the current catalog.
     pub fn outfit(&self) -> &Outfit {
@@ -175,6 +184,36 @@ impl Default for Document {
 }
 
 impl Document {
+    /// A session's players, one for each website profile. Never written to a players file, whose
+    /// names are shorter.
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "player-menu")))]
+    pub(super) fn from_site(site: &[SiteProfile], active: Option<&str>) -> Self {
+        let profiles: Vec<_> = (1..)
+            .zip(site)
+            .map(|(number, profile)| Profile {
+                id: ProfileId(number),
+                name: profile.id.clone(),
+                outfit: profile
+                    .identity
+                    .outfit
+                    .clone()
+                    .unwrap_or_else(|| Outfit::new("", None)),
+                code: profile.identity.code.clone(),
+                color: profile.identity.color,
+            })
+            .collect();
+        let first = profiles
+            .iter()
+            .find(|profile| Some(profile.name.as_str()) == active)
+            .map(Profile::id);
+        Self {
+            version: 1,
+            next_id: profiles.len() as u32 + 1,
+            profiles,
+            seats: [first, None],
+        }
+    }
+
     pub(super) fn valid(&self) -> bool {
         self.version == 1
             && self.next_id > 0
@@ -226,9 +265,10 @@ impl Players {
     }
 
     pub(crate) fn chosen_look(&self, seat: Seat) -> Option<&Outfit> {
-        self.selected(seat)
-            .map(Profile::outfit)
-            .or(self.guest_looks[seat as usize].as_ref())
+        match self.selected(seat) {
+            Some(profile) => profile.has_look().then(|| profile.outfit()),
+            None => self.guest_looks[seat as usize].as_ref(),
+        }
     }
 
     /// Reject a missing or incompatible pair without rewriting the player's preference.
@@ -287,6 +327,13 @@ impl Players {
     pub fn set_color(&mut self, id: ProfileId, color: PlayerColor) -> Result<(), EditError> {
         self.profile_mut(id)?.color = Some(color);
         Ok(())
+    }
+
+    /// A profile the website has just made is called what the website called it.
+    pub(super) fn take_site_name(&mut self, id: ProfileId, name: &str) {
+        if let Ok(profile) = self.profile_mut(id) {
+            profile.take_site_name(name);
+        }
     }
 
     fn profile_mut(&mut self, id: ProfileId) -> Result<&mut Profile, EditError> {

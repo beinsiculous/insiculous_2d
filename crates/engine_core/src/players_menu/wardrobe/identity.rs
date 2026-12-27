@@ -9,11 +9,13 @@ use input::PlayerId;
 
 impl<Art> Wardrobe<Art> {
     /// Give players a code and a color, keep `ctx.identities` filled in with them, and let
-    /// [`ready_to_play`](Self::ready_to_play) ask. The menu reads Profile. Does nothing in a browser.
+    /// [`ready_to_play`](Self::ready_to_play) ask. The menu reads Profile. In a browser it does nothing
+    /// unless the roster is the website's profiles, from
+    /// [`Roster::for_player_profiles`](crate::players::Roster::for_player_profiles).
     #[must_use]
     pub fn with_codes(mut self) -> Self {
         // A page keeps codes and colors in its own profiles, never in this game's saved players.
-        self.menu.has_codes = cfg!(not(target_arch = "wasm32"));
+        self.menu.has_codes = cfg!(not(target_arch = "wasm32")) || self.menu.roster.is_site();
         self
     }
 

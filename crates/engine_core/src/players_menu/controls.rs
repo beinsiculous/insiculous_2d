@@ -15,6 +15,7 @@ pub(super) enum Row {
     Code,
     Color,
     Play,
+    Earlier,
     Base,
     Gear,
     Pose,
@@ -41,6 +42,7 @@ impl Row {
             Self::Seat
                 | Self::Profile
                 | Self::Color
+                | Self::Earlier
                 | Self::Base
                 | Self::Gear
                 | Self::Motion
@@ -59,6 +61,7 @@ impl Row {
             Self::Code => ("players.code", "Code"),
             Self::Color => ("players.color", "Color"),
             Self::Play => ("players.play", "Play"),
+            Self::Earlier => ("players.earlier", "Use an earlier player"),
             Self::Base => ("players.look", "Look"),
             Self::Gear => ("players.gear", "Gear"),
             Self::Pose => ("players.pose", "Pose"),
@@ -117,8 +120,11 @@ impl PlayersMenu {
             rows.push(Row::Seat);
         }
         if matches!(self.entry, Entry::Title) {
-            rows.extend([Row::Profile, Row::New]);
-            if draft.selected(self.seat).is_some() {
+            rows.push(Row::Profile);
+            if !self.roster.is_site() {
+                rows.push(Row::New);
+            }
+            if draft.selected(self.seat).is_some() && !self.roster.is_site() {
                 rows.extend([Row::Rename, Row::Remove]);
             }
         }
@@ -134,7 +140,7 @@ impl PlayersMenu {
             if self.status == SaveStatus::Retry {
                 rows.push(Row::Retry);
             }
-            if matches!(self.entry, Entry::Title) {
+            if matches!(self.entry, Entry::Title) && !self.roster.is_site() {
                 if self.status == SaveStatus::Damaged {
                     rows.push(Row::Recover);
                 }
@@ -192,6 +198,10 @@ impl PlayersMenu {
                         .and_then(|profile| profile.code())
                         .map_or("-", |code| code.as_str()),
                     Row::Color => self.color_name(draft, strings),
+                    Row::Earlier => match self.earlier_name() {
+                        Some(name) => name,
+                        None => return label.to_owned(),
+                    },
                     Row::Done if self.screen == Screen::Code => {
                         return strings.tr_or("players.useCode", "Use code").to_owned()
                     }

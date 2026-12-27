@@ -4,7 +4,7 @@ use crate::{
     contexts::GameContext,
     localization::Strings,
     players::{
-        EditError, PlayerCode, PlayerColor, Players, Profile, ProfileId, Seat, CODE_LIMIT,
+        EditError, Outfit, PlayerCode, PlayerColor, Players, Profile, ProfileId, Seat, CODE_LIMIT,
         NAME_LIMIT, PROFILE_LIMIT,
     },
 };
@@ -34,8 +34,25 @@ impl PlayersMenu {
             return;
         };
         if draft.selected(seat).is_none() {
-            let look = self.catalog.look(draft, seat).clone();
-            let name = (1..).map(|number| format!("Player {number}"));
+            // The website already knows people here, and its second player is never remembered.
+            let known = saved_players(draft, seat).first().copied();
+            match known.filter(|_| self.roster.is_site()) {
+                Some(id) => self.error = draft.select(seat, Some(id)).err(),
+                None => self.make_new(),
+            }
+        }
+        self.fill_in();
+        if shares_code(self.draft.as_ref(), self.local) {
+            self.error = Some(EditError::SharedCode);
+        }
+    }
+
+    fn make_new(&mut self) {
+        let seat = self.seat;
+        let site_look = self.roster.is_site().then(|| self.first_look());
+        if let Some(draft) = self.draft.as_mut() {
+            let look = site_look.unwrap_or_else(|| self.catalog.look(draft, seat).clone());
+            let name = (seat as usize + 1..).map(|number| format!("Player {number}"));
             let name = name.into_iter().find(|name| {
                 draft
                     .profiles()
@@ -54,14 +71,12 @@ impl PlayersMenu {
                 }
             }
         }
-        self.fill_in();
-        if shares_code(self.draft.as_ref(), self.local) {
-            self.error = Some(EditError::SharedCode);
-        }
     }
 
     fn fill_in(&mut self) {
         let partner = self.partner();
+        self.earlier = None;
+        let look = self.first_look();
         let Some(draft) = self.draft.as_mut() else {
             return;
         };
@@ -69,6 +84,7 @@ impl PlayersMenu {
             return;
         };
         let id = profile.id();
+        let look = (!profile.has_look()).then_some(look);
         let code = profile.code().is_none().then(|| {
             let taken: Vec<_> = draft
                 .profiles()
@@ -92,9 +108,39 @@ impl PlayersMenu {
                     .flatten()
                     .map_or(Ok(()), |color| draft.set_color(id, color))
             });
+        let result = result.and_then(|()| look.map_or(Ok(()), |look| draft.equip(self.seat, look)));
         if let Err(error) = result {
             self.error = Some(error);
         }
+    }
+
+    /// What a website profile new to this game starts in: whatever this seat last wore here.
+    fn first_look(&self) -> Outfit {
+        let earlier = self.roster.earlier();
+        match earlier.filter(|earlier| earlier.selected(self.seat).is_some()) {
+            Some(earlier) => self.catalog.look(earlier, self.seat).clone(),
+            None => self
+                .catalog
+                .starting_look(self.seat)
+                .unwrap_or(&self.catalog.default)
+                .clone(),
+        }
+    }
+
+    pub(super) fn earlier_name(&self) -> Option<&str> {
+        let players = self.roster.earlier()?.profiles();
+        players.get(self.earlier?).map(Profile::name)
+    }
+
+    /// Whether whoever sits here had no look for this game when the screen opened.
+    fn needs_look(&self, draft: &Players) -> bool {
+        let selected = draft.selected(self.seat).map(Profile::id);
+        self.fresh.is_some()
+            || self
+                .before_filling
+                .iter()
+                .flat_map(|before| before.profiles())
+                .any(|profile| Some(profile.id()) == selected && !profile.has_look())
     }
 
     /// Leave the result of a save without choosing Continue. The edit stands either way, but a
@@ -124,11 +170,18 @@ impl PlayersMenu {
         {
             rows.push(Row::Profile);
         }
-        if self.fresh.is_some() {
+        if self.fresh.is_some() && !self.roster.is_site() {
             rows.push(Row::Rename);
         }
         rows.extend([Row::Code, Row::Color]);
-        if self.fresh.is_some() {
+        if self.needs_look(draft) {
+            if self
+                .roster
+                .earlier()
+                .is_some_and(|earlier| !earlier.profiles().is_empty())
+            {
+                rows.push(Row::Earlier);
+            }
             rows.extend([Row::Base, Row::Gear]);
         }
         rows.extend([Row::Play, Row::Cancel]);
@@ -258,6 +311,19 @@ impl PlayersMenu {
                 }
             }
             (Row::Profile, _) if is_first_play => self.cycle_saved(step),
+            (Row::Earlier, Some(_)) => {
+                let earlier = self.roster.earlier().map_or(&[][..], Players::profiles);
+                let index = match self.earlier {
+                    Some(index) => cycle(index, step, earlier.len()),
+                    None => 0,
+                };
+                if let Some(player) = earlier.get(index) {
+                    self.earlier = Some(index);
+                    if let Err(error) = draft.equip(self.seat, player.outfit().clone()) {
+                        return Some(self.refuse(error));
+                    }
+                }
+            }
             (Row::Play | Row::Apply, _) if shares_code(Some(&*draft), self.local) => {
                 self.focus_on(Row::Code);
                 return Some(self.refuse(EditError::SharedCode));
@@ -303,10 +369,9 @@ impl PlayersMenu {
         self.error = draft.select(self.seat, next).err();
         self.draft = Some(draft);
         if next.is_none() {
-            self.ask(self.seat);
-        } else {
-            self.fill_in();
+            self.make_new();
         }
+        self.fill_in();
         self.focus_on(Row::Profile);
     }
 }
@@ -339,9 +404,9 @@ fn shares_code(draft: Option<&Players>, local: [bool; 2]) -> bool {
 fn unready_seat(players: &Players, local: [bool; 2]) -> Option<Seat> {
     let is_unready = |seat: Seat| {
         local[seat as usize]
-            && players
-                .selected(seat)
-                .is_none_or(|profile| profile.code().is_none() || profile.color().is_none())
+            && players.selected(seat).is_none_or(|profile| {
+                profile.code().is_none() || profile.color().is_none() || !profile.has_look()
+            })
     };
     [Seat::One, Seat::Two]
         .into_iter()

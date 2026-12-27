@@ -4,9 +4,10 @@
 mod identity;
 mod model;
 mod site;
+mod site_store;
 mod storage;
 #[cfg(target_arch = "wasm32")]
-mod web;
+pub(crate) mod web;
 pub use identity::{PlayerCode, PlayerColor, PlayerIdentity, SeatIdentities, CODE_LIMIT};
 pub use model::{
     EditError, Outfit, Players, Profile, ProfileId, Seat, NAME_CHARACTERS, NAME_LIMIT,
@@ -46,6 +47,7 @@ pub struct Roster {
     baseline: Option<String>,
     status: SaveStatus,
     pending: Option<(storage::Completion, String)>,
+    site: Option<site_store::SiteStore>,
 }
 
 impl Default for Roster {
@@ -60,6 +62,41 @@ impl Roster {
         Self::open(storage::slot(slug))
     }
 
+    /// The website's profiles, when the page showing this game saves changes to them. Everywhere
+    /// else, the players saved for this game alone, as [`for_game`](Self::for_game) reads them.
+    pub fn for_player_profiles(slug: &str) -> Self {
+        let earlier = Self::for_game(slug);
+        #[cfg(target_arch = "wasm32")]
+        if let Some(saver) = web::page_saver() {
+            return Self::at_site(&SiteProfiles::for_game(slug), saver, earlier.players);
+        }
+        earlier
+    }
+
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "player-menu")))]
+    pub(crate) fn at_site(site: &SiteProfiles, saver: site_store::Saver, earlier: Players) -> Self {
+        let (store, players) = site_store::SiteStore::open(site, saver, earlier);
+        Self {
+            path: None,
+            players,
+            baseline: None,
+            status: SaveStatus::Ready,
+            pending: None,
+            site: Some(store),
+        }
+    }
+
+    /// Whether these are the website's profiles, which only the website names, copies and deletes.
+    pub fn is_site(&self) -> bool {
+        self.site.is_some()
+    }
+
+    /// The players this browser saved for this game before the website held them. None unless these
+    /// are the website's profiles.
+    pub fn earlier(&self) -> Option<&Players> {
+        self.site.as_ref().map(|store| &store.earlier)
+    }
+
     fn open(path: Option<PathBuf>) -> Self {
         let (document, baseline, status) = path.as_deref().map(storage::load).unwrap_or((
             model::Document::default(),
@@ -72,6 +109,7 @@ impl Roster {
             baseline,
             status,
             pending: None,
+            site: None,
         }
     }
 
@@ -81,10 +119,10 @@ impl Roster {
         Self::open(Some(path.into()))
     }
 
-    /// Whether a change could still reach the disk. False for a test's or the editor's players, and
+    /// Whether a change could still be saved. False for a test's or the editor's players, and
     /// for a save this build must leave alone: damaged, unreadable or changed by someone else.
     pub fn can_save(&self) -> bool {
-        self.path.is_some()
+        (self.path.is_some() || self.is_site())
             && matches!(
                 self.status,
                 SaveStatus::Ready | SaveStatus::Saving | SaveStatus::Saved | SaveStatus::Retry
@@ -98,6 +136,9 @@ impl Roster {
 
     /// Poll once per frame while the browser is saving.
     pub fn poll(&mut self) -> SaveStatus {
+        if let Some(store) = &mut self.site {
+            self.status = store.poll(&mut self.players).unwrap_or(self.status);
+        }
         if let Some((completion, text)) = &mut self.pending {
             if let Some(status) = completion.take() {
                 if status == SaveStatus::Saved {
@@ -117,6 +158,15 @@ impl Roster {
         }
         if !Rc::ptr_eq(&self.players.revision, &draft.revision) {
             return Err(EditError::Stale);
+        }
+        if let Some(store) = &mut self.site {
+            self.players = draft.clone();
+            self.players.revision = Rc::new(());
+            // What the page refused is sent again only by an explicit retry, even with a later change.
+            if self.status != SaveStatus::Retry {
+                self.status = store.save(&self.players);
+            }
+            return Ok(self.poll());
         }
         let changed = self.players.document != draft.document;
         let text = storage::encode(&draft.document).ok_or(EditError::Invalid)?;
@@ -141,6 +191,10 @@ impl Roster {
     /// Retry a failed write with all session edits. Never overrides a peer conflict.
     pub fn retry(&mut self) -> SaveStatus {
         if self.poll() == SaveStatus::Retry {
+            if let Some(store) = &mut self.site {
+                self.status = store.save(&self.players);
+                return self.poll();
+            }
             if let Some(text) = storage::encode(&self.players.document) {
                 self.submit(text, false);
             }

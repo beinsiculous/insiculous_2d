@@ -5,6 +5,8 @@ use crate::{game::Game, game_config::GameConfig, players::PlayerColor, test_supp
 use input::{prelude::KeyCode, GamepadButton, InputEvent, PlayerId};
 use std::path::Path;
 
+mod site;
+
 const EGG: Choice = Choice::new("egg", "look.egg", "Egg");
 const PEAR: Choice = Choice::new("pear", "look.pear", "Pear");
 const IDLE: Choice = Choice::new("idle", "pose.idle", "Idle");
