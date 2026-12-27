@@ -15,7 +15,7 @@ use ui::UIContext;
 
 /// The registry's hidden entries: captured for snapshots but never
 /// surfaced as inspector blocks or API component values.
-const HIDDEN_ENTRIES: usize = 3; // GlobalTransform2D, BehaviorState, PrefabOrigin
+const HIDDEN_ENTRIES: usize = 4; // GlobalTransform2D, BehaviorState, PrefabOrigin, WornSprite
 
 /// An entity carrying one of every registry type.
 fn entity_with_every_registry_type(world: &mut World) -> EntityId {
@@ -33,6 +33,7 @@ fn entity_with_every_registry_type(world: &mut World) -> EntityId {
     world.add_component(&entity, Behavior::default()).ok();
     world.add_component(&entity, BehaviorState::default()).ok();
     world.add_component(&entity, ecs::PrefabOrigin::default()).ok();
+    world.add_component(&entity, ecs::WornSprite::default()).ok();
     world.add_component(&entity, EntityTag::default()).ok();
     world.add_component(&entity, UiLabel::default()).ok();
     world.add_component(&entity, UiPanel::default()).ok();

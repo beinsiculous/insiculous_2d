@@ -56,6 +56,8 @@ fn union(first: Bounds, second: Bounds) -> Bounds {
 pub struct RunBuilder {
     /// `(batch, instance)` indices of every instance, sorted into drawing order.
     order: Vec<(u32, u32)>,
+    /// Where each dressed wearer is among them, by his number.
+    wearers: Vec<(u32, u32)>,
     /// The runs; only the first `run_count` are this frame's. Later ones are kept for
     /// their capacity.
     runs: Vec<SpriteBatch>,
@@ -73,9 +75,11 @@ impl RunBuilder {
     }
 
     /// Build this frame's runs from `batches`, and return them in drawing order. Instances at
-    /// one depth draw in the order given: the batches', then each batch's own.
+    /// one depth draw in the order given: the batches', then each batch's own. What a sprite
+    /// wears takes its wearer's place in that order, straight after him.
     pub fn build(&mut self, batches: &[&SpriteBatch]) -> &[SpriteBatch] {
         self.order.clear();
+        self.wearers.clear();
         for (batch_index, batch) in batches.iter().enumerate() {
             self.order.extend((0..batch.instances.len()).map(|instance_index| (batch_index as u32, instance_index as u32)));
         }
@@ -83,12 +87,28 @@ impl RunBuilder {
             let batch = batches[batch_index as usize];
             (batch, &batch.instances[instance_index as usize])
         };
+        for (batch_index, batch) in batches.iter().enumerate() {
+            for (instance_index, sprite) in batch.instances.iter().enumerate().filter(|(_, sprite)| sprite.dressed != 0 && sprite.is_worn == 0) {
+                let number = sprite.dressed as usize;
+                if self.wearers.len() <= number {
+                    self.wearers.resize(number + 1, (0, 0));
+                }
+                self.wearers[number] = (batch_index as u32, instance_index as u32);
+            }
+        }
+        let wearers = &self.wearers;
+        let place = |own: &(u32, u32), sprite: &SpriteInstance| match sprite.is_worn {
+            0 => *own,
+            _ => wearers.get(sprite.dressed as usize).copied().unwrap_or(*own),
+        };
         // A total key, so the unstable sort (which allocates nothing) is deterministic.
         self.order.sort_unstable_by(|first, second| {
             let ((_, first_instance), (_, second_instance)) = (instance(first), instance(second));
             first_instance
                 .depth
                 .total_cmp(&second_instance.depth)
+                .then_with(|| place(first, first_instance).cmp(&place(second, second_instance)))
+                .then_with(|| first_instance.is_worn.cmp(&second_instance.is_worn))
                 .then_with(|| first.cmp(second))
         });
 
@@ -234,6 +254,28 @@ mod tests {
         let mut builder = RunBuilder::new();
         let runs = builder.build(&[&batch_with(&quads, first), &batch_with(&quads, second)]);
         assert_eq!(runs_summary(runs), vec![(9, vec![0.0]), (3, vec![0.0])]);
+    }
+
+    /// Two dressed characters stand in each other's way at one depth. The one in front covers the
+    /// other's gear, whichever texture number the gear was given.
+    #[test]
+    fn test_runs_draw_gear_straight_after_its_wearer_and_under_whoever_covers_him() {
+        use crate::sprite::{Sprite, SpriteBatcher};
+        let sprite = |texture: u32, depth: f32| Sprite::new(TextureHandle { id: texture }).with_scale(Vec2::splat(10.0)).with_depth(depth);
+        for (behind_wears, front_wears) in [(1, 2), (8, 9), (9, 1), (5, 5)] {
+            let mut batcher = SpriteBatcher::new();
+            // Their order at one depth is that of the batches, so the front one can be added first.
+            batcher.add_dressed(&sprite(7, 0.0), &sprite(front_wears, 3.0));
+            batcher.add_dressed(&sprite(6, 0.0), &sprite(behind_wears, 3.0));
+            batcher.add_sprite(&sprite(3, 0.0005));
+            batcher.sort_all_batches();
+            let batches: Vec<_> = batcher.batches().values().collect();
+            let mut builder = RunBuilder::new();
+            assert_eq!(
+                runs_summary(builder.build(&batches)),
+                vec![(6, vec![0.0]), (behind_wears, vec![0.0]), (7, vec![0.0]), (front_wears, vec![0.0]), (3, vec![0.0005])]
+            );
+        }
     }
 
     #[test]

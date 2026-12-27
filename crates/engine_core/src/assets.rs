@@ -145,7 +145,9 @@ pub struct AssetManager {
     /// Metadata for live sheets and lookups during the current scene load.
     sidecar_cache: sprite_sheet::SidecarCache,
     texture_sources: HashMap<String, texture_reload::TextureSource>,
-    replaced_views: Vec<TextureHandle>,
+    /// Textures replaced or unloaded since the last frame. The renderer keeps a view of every texture
+    /// it has drawn, which holds its memory until it is told to let go.
+    retired_views: Vec<TextureHandle>,
     sheet_refreshes: Option<Vec<(String, texture_reload::TextureReload)>>,
     pub(crate) scene_preflight: bool,
     /// The sound tier: recorded sounds by path (see [`AssetManager::resolve_sound`]).
@@ -182,7 +184,7 @@ impl AssetManager {
             loaded_by_path: HashMap::new(),
             sidecar_cache: sprite_sheet::SidecarCache::default(),
             texture_sources: HashMap::new(),
-            replaced_views: Vec::new(),
+            retired_views: Vec::new(),
             sheet_refreshes: None,
             scene_preflight: false,
             sound_library: sound_library::SoundLibrary::default(),
@@ -433,7 +435,11 @@ impl AssetManager {
                 self.texture_sources.remove(&path);
             }
         }
-        self.texture_manager.remove_texture(handle)
+        let is_unloaded = self.texture_manager.remove_texture(handle);
+        if is_unloaded {
+            self.retired_views.push(handle);
+        }
+        is_unloaded
     }
 
     /// Get the number of loaded textures

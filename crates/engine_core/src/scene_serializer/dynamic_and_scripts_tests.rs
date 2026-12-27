@@ -129,6 +129,19 @@ fn unknown_dynamic_component_refuses_the_whole_load() {
 }
 
 #[test]
+fn a_component_that_is_never_saved_refuses_the_whole_load() {
+    // It is registered for the editor's own snapshots, but it names what this run loaded, and the
+    // next save would drop it without a word.
+    for name in ["WornSprite", "GlobalTransform2D"] {
+        let text = format!(r#"SceneData(name: "Transient", entities: [EntityData(components: [Dynamic(type: "{name}", data: {{}})])])"#);
+        let parsed = crate::scene_loader::SceneLoader::parse(&text).expect("parse is schema-level");
+        let error = crate::scene_loader::SceneLoader::instantiate(&parsed, &mut World::new(), &mut StubResolver::default())
+            .expect_err("it must refuse the load");
+        assert!(error.to_string().contains(name), "error names the component: {error}");
+    }
+}
+
+#[test]
 fn a_retired_component_in_any_layer_is_dropped_with_a_warning_and_the_scene_loads() {
     // A playground project or an older editor save can still name the
     // retired audio components; refusing it would lock the author out of

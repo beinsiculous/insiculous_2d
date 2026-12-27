@@ -47,6 +47,7 @@ mod game_trait;
 mod locale_font;
 mod render;
 mod tiled_sprite;
+mod worn_sprite;
 mod save_documents;
 mod settings_sync;
 mod startup_frame;

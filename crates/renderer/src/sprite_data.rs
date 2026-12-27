@@ -72,6 +72,10 @@ pub struct SpriteInstance {
     pub snap_anchor: [f32; 2],
     /// Nonzero only for an explicit shared anchor; zero snaps the current position.
     pub has_snap_anchor: u32,
+    /// CPU-only. The same nonzero number on a wearer and on what he wears, which draw as one.
+    pub dressed: u32,
+    /// CPU-only. Nonzero on what is worn, and zero on its wearer.
+    pub is_worn: u32,
 }
 
 impl SpriteInstance {
@@ -96,6 +100,8 @@ impl SpriteInstance {
             shape: [0.0; 4],
             snap_anchor: [0.0; 2],
             has_snap_anchor: 0,
+            dressed: 0,
+            is_worn: 0,
         }
     }
 
@@ -240,7 +246,7 @@ mod tests {
     use wgpu::{VertexFormat, VertexStepMode};
 
     /// Attribute offsets and stride must agree with the instance buffer. Trailing
-    /// CPU snap metadata changes the stride without adding a shader attribute.
+    /// CPU metadata changes the stride without adding a shader attribute.
     #[test]
     fn test_gpu_structs_match_shader_layout() {
         let vertex = SpriteVertex::desc();
@@ -250,8 +256,8 @@ mod tests {
         assert_eq!(vertex.array_stride, 36);
         assert_eq!(vertex.step_mode, VertexStepMode::Vertex);
 
-        assert_eq!(size_of::<SpriteInstance>(), 88, "19 shader floats plus 3 CPU snap-anchor words");
-        assert_eq!(instance.array_stride, 88);
+        assert_eq!(size_of::<SpriteInstance>(), 96, "19 shader floats plus 5 CPU words for snapping and dressing");
+        assert_eq!(instance.array_stride, 96);
         assert_eq!(instance.step_mode, VertexStepMode::Instance);
 
         assert_eq!(size_of::<CameraUniform>(), 80, "mat4x4 + vec2 position + vec2 padding");

@@ -3,6 +3,7 @@
 pub(crate) mod access;
 mod catalog;
 mod controls;
+mod dressed;
 pub mod markers;
 pub mod names;
 mod render;
@@ -20,6 +21,7 @@ use crate::{
         NAME_LIMIT,
     },
 };
+pub use dressed::draw_dressed_cell;
 pub use catalog::{matching_sheet, wear, Base, Catalog, Choice, Preview};
 use controls::Row;
 use input::{GamepadButton, PlayerId};

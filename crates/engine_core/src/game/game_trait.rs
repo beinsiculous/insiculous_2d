@@ -121,6 +121,8 @@ pub trait Game: Sized + 'static {
 
                 if let Some(tiling) = ctx.world.get::<ecs::SpriteTiling>(entity_id) {
                     super::tiled_sprite::append_tiled_sprite(&renderer_sprite, tiling, ctx.sprites);
+                } else if let Some((worn, gear)) = ctx.world.get::<ecs::WornSprite>(entity_id).and_then(|worn| Some((worn, worn.region(region)?))) {
+                    super::worn_sprite::append_dressed_sprite(&renderer_sprite, worn, gear, ctx.sprites);
                 } else {
                     ctx.sprites.add_sprite(&renderer_sprite);
                 }

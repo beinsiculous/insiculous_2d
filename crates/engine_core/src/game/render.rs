@@ -191,7 +191,7 @@ impl<G: Game> GameRunner<G> {
         let ui_batch_refs: Vec<&SpriteBatch> = self.ui_runs.build(&ui_batches).iter().collect();
 
         if let Some(asset_manager) = &mut self.asset_manager {
-            for handle in asset_manager.take_replaced_texture_views() {
+            for handle in asset_manager.take_retired_texture_views() {
                 self.render_manager.evict_texture(handle);
             }
             let textures = asset_manager.textures();

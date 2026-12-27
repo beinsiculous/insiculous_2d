@@ -482,6 +482,43 @@ fn turning_a_tall_preview_fits_the_final_pose_and_keeps_the_selected_frame() {
 }
 
 #[test]
+fn a_dressed_preview_lays_the_same_cell_of_the_gear_over_him_and_mirrors_both() {
+    use glam::Vec2;
+    use ui::{DrawCommand, Rect, UIContext};
+
+    let mut sheet = SpriteSheet::placeholder();
+    sheet.grid = common::SheetGrid::new(4, 2);
+    sheet.clips.push(("snap".into(), ecs::sprite_components::AnimationClip::new([5, 6], 10.)));
+    let grid = common::SheetGrid::new(2, 4);
+    let worn = ecs::WornSprite::new(42, grid, Vec2::splat(20.), sheet.grid, Vec2::splat(100.), Vec2::new(-30., 10.));
+    let mut ui = UIContext::new();
+    let preview = Preview {
+        seat: Seat::One,
+        look: &Outfit::new("jam", None),
+        pose: POSE,
+        seconds: 0.,
+        frame_offset: 1,
+        bounds: Rect::new(0., 0., 210., 210.),
+    };
+    preview.draw_dressed(&mut ui, &sheet, Some(&worn), "snap", Vec2::splat(100.));
+    crate::players_menu::draw_dressed_cell(&mut ui, Rect::new(5., 5., 200., 200.), &sheet, Some(&worn), 6, true);
+    crate::players_menu::draw_dressed_cell(&mut ui, Rect::new(5., 5., 200., 200.), &sheet, None, 6, false);
+    let drawn: Vec<_> = ui.draw_list().commands().iter().map(|command| match command {
+        DrawCommand::Image { bounds, texture_id, texture_region, .. } => (Rect::from_pos_size((bounds.position() * 100.).round() / 100., bounds.size()), *texture_id, *texture_region),
+        _ => panic!("only pictures are drawn"),
+    }).collect();
+    let him = Rect::new(5., 5., 200., 200.);
+    let mirrored = |[left, top, width, height]: [f32; 4]| [left + width, top, -width, height];
+    assert_eq!(drawn, [
+        (him, 0, sheet.grid.uv_rect(6)),
+        (Rect::new(25., 65., 40., 40.), 42, grid.uv_rect(6)),
+        (him, 0, mirrored(sheet.grid.uv_rect(6))),
+        (Rect::new(145., 65., 40., 40.), 42, mirrored(grid.uv_rect(6))),
+        (him, 0, sheet.grid.uv_rect(6)),
+    ]);
+}
+
+#[test]
 fn preview_origins_snap_to_physical_pixels_only_with_room_to_spare() {
     use glam::Vec2;
     use ui::{DrawCommand, ImageRotation, Rect, UIContext};

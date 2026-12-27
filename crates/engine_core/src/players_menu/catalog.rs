@@ -192,7 +192,18 @@ impl Preview<'_> {
         let Some(cell) = self.cell(sheet, clip) else {
             return;
         };
-        let cell_pixels = rotation.oriented_size(cell_pixels);
+        ui.image_region_rotated(
+            self.fitted(ui, rotation.oriented_size(cell_pixels)),
+            sheet.texture.id,
+            Color::new(1., 1., 1., 1.),
+            sheet.grid.uv_rect(cell),
+            rotation,
+        );
+    }
+
+    /// Where a cell this many pixels in size is drawn: at an integer scale when the viewport
+    /// permits, in the middle, on whole physical pixels.
+    pub(super) fn fitted(&self, ui: &UIContext, cell_pixels: Vec2) -> Rect {
         let fit = (self.bounds.width / cell_pixels.x).min(self.bounds.height / cell_pixels.y);
         let scale = if fit >= 1.0 { fit.floor() } else { fit };
         // A half-pixel origin can put the pixel centers on texel boundaries.
@@ -203,12 +214,6 @@ impl Preview<'_> {
         let origin = target.position() * density;
         let margin = ((self.bounds.size() - size) * 0.5).max(Vec2::ZERO);
         let adjustment = ((origin.round() - origin) / density).clamp(-margin, margin);
-        ui.image_region_rotated(
-            target.translate(adjustment),
-            sheet.texture.id,
-            Color::new(1., 1., 1., 1.),
-            sheet.grid.uv_rect(cell),
-            rotation,
-        );
+        target.translate(adjustment)
     }
 }
