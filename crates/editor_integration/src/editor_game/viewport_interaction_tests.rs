@@ -123,6 +123,24 @@ fn test_pick_hits_sprite_at_rendered_size_with_offset_panel() {
 }
 
 #[test]
+fn picking_follows_the_pictures_own_rotation() {
+    let mut world = World::new();
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let entity = world.create_entity();
+    world.add_component(&entity, GlobalTransform2D { rotation: quarter, ..Default::default() }).ok();
+    // 160 by 80, kept lying down on a body that stands up.
+    let sprite = ecs::sprite_components::Sprite::new(0).with_scale(Vec2::new(2.0, 1.0)).with_rotation(-quarter);
+    world.add_component(&entity, sprite).ok();
+    let mut viewport = editor::SceneViewport::new();
+    viewport.set_viewport_bounds(common::Rect::new(0.0, 0.0, 800.0, 600.0));
+    let pickables = build_pickable_entities(&world, 1.0);
+    let mut picker = editor::EntityPicker::new();
+    let mut hit = |offset| picker.pick_at_screen_pos(&viewport, viewport.world_to_screen(Vec2::ZERO) + offset, &pickables).topmost();
+    assert_eq!(hit(Vec2::new(60.0, 0.0)), Some(entity));
+    assert_eq!(hit(Vec2::new(0.0, 60.0)), None);
+}
+
+#[test]
 fn dropping_a_master_on_an_empty_entitys_handle_creates_a_sprite_on_its_first_cell() {
     let mut game = editor_game();
     game.editor.update_layout(Vec2::new(1280.0, 720.0));

@@ -6,6 +6,7 @@ use flate2::write::ZlibEncoder;
 use flate2::Compression;
 
 use super::{
+    compute_sheet_layout, sheet_columns,
     decode_aseprite, AsepriteError, MAX_FRAMES, MAX_LAYERS, MAX_TAGS, MAX_TOTAL_CELS,
 };
 
@@ -543,6 +544,19 @@ fn sheet_layouts_pack_into_up_to_four_columns_with_transparent_padding() {
             assert_eq!(&sheet.rgba[padding_offset..padding_offset + 4], &[0, 0, 0, 0]);
         }
     }
+}
+
+#[test]
+fn a_sheet_too_tall_for_a_graphics_card_takes_more_columns() {
+    // The exporter's own test holds these same numbers.
+    assert_eq!(sheet_columns(28, 96), 4);
+    assert_eq!(sheet_columns(256, 128), 4, "8192 tall, and no more");
+    assert_eq!(sheet_columns(257, 128), 12);
+    assert_eq!(sheet_columns(408, 112), 12);
+    assert_eq!(sheet_columns(1, 9000), 4, "one cell cannot be made shorter");
+
+    let layout = compute_sheet_layout("tall.aseprite", 112, 112, 408, 4096).expect("fits an older phone");
+    assert_eq!((layout.columns, layout.width, layout.height), (12, 1344, 3808));
 }
 
 #[test]
