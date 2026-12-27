@@ -319,7 +319,7 @@ in registration order:
 ### The wardrobe
 
 `--wardrobe-manifest <path>` writes what the game's players can wear, from `Game::list_wardrobe`, the same
-list its own wardrobe loads. It can be given with `--achievements-manifest` in one run. Beside the file goes a
+list its own wardrobe loads. `scripts/build_wasm.sh` asks for it for every game that implements that. It can be given with `--achievements-manifest` in one run. Beside the file goes a
 `wardrobe/` folder with one PNG per look and per piece of gear: the whole cell of the first frame of the clip
 the game names, so the pictures line up. Labels are in the fallback locale. A game that lists nothing, a
 missing sheet, a sheet laid out unlike the first look's and a repeated id each fail the export, and so does a
