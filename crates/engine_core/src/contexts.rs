@@ -61,6 +61,9 @@ pub struct GameContext<'a> {
     /// Mutable so games can re-point pads at runtime (`assign_pad`); loaded
     /// from `GameConfig::input_settings_path` when set.
     pub players: &'a mut InputSettings,
+    /// Who holds each seat: the code to label a player with, the color to draw them in and the
+    /// look they chose, for local players and Party Room guests alike.
+    pub identities: &'a mut crate::players::SeatIdentities,
     /// Studio-wide and per-game user preferences (audio volumes, mute, bloom,
     /// screen shake, native window toggles, preferred locale, and custom rows).
     pub settings: &'a mut crate::user_settings::SettingsManager,
@@ -361,6 +364,7 @@ impl GameContext<'_> {
             #[cfg(feature = "player-menu")]
             player_access: self.player_access,
             players: self.players,
+            identities: self.identities,
             settings: self.settings,
             world: self.world,
             assets: self.assets,

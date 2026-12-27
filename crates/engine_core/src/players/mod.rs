@@ -1,14 +1,18 @@
 //! Optional local arcade profiles. Games open one roster at startup, edit a clone
 //! of its players, and submit only on Apply. Dropping a clone leaves play unchanged.
 
+mod identity;
 mod model;
+mod site;
 mod storage;
 #[cfg(target_arch = "wasm32")]
 mod web;
+pub use identity::{PlayerCode, PlayerColor, PlayerIdentity, SeatIdentities, CODE_LIMIT};
 pub use model::{
     EditError, Outfit, Players, Profile, ProfileId, Seat, NAME_CHARACTERS, NAME_LIMIT,
     PROFILE_LIMIT,
 };
+pub use site::{SiteProfile, SiteProfiles};
 
 use std::{path::PathBuf, rc::Rc};
 

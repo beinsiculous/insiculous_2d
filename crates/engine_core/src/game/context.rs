@@ -8,6 +8,7 @@ macro_rules! build_context {
             #[cfg(feature = "player-menu")]
             player_access: &mut $runner.player_access,
             players: &mut $runner.player_input,
+            identities: &mut $runner.identities,
             settings: &mut $runner.settings,
             world: &mut $runner.scene.world,
             assets: $assets,

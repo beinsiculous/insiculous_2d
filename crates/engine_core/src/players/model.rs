@@ -27,7 +27,7 @@ fn valid_name(name: &str) -> bool {
 }
 
 /// An outfit is a pair of game-defined identifiers. No accessory means bare.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Outfit {
     /// Stable base identifier, independent of its translated label.

@@ -53,6 +53,9 @@ Cross-cutting glue biases toward `engine_core`: `ui` defines `DrawCommand` (rend
 - `gamepad_backend.rs` — gilrs hardware poll (0.15 dead zone rescale, stick +Y = up, pumped before `process_queued_events`).
 - `input_settings_io.rs` — JSON persistence for player bindings with missing/corrupt fallback to defaults.
 - `players/` — opt-in per-game local rosters. Clone `Roster::players()` to edit, submit through `apply`, then `poll` for storage status. Keep CPU and remote roles outside this local selection. See `docs/WEB_SAVES.md`.
+- `players/identity.rs` — `SeatIdentities`, lent as `ctx.identities`: the code, color and look in each seat, local or guest. Label a player with `label` and draw them in `color`, never the number or the seat's own color: no two seats ever get the same one. A page reports a guest through the `set_seat_identity` export after `set_remote_seats`, and `follow_room` forgets them once they have been gone for the party grace.
+- `players/site.rs` — `SiteProfiles`, the website's profiles, which only the site writes.
+- `game/manifest_export.rs` and `manifest_flag.rs` — the launch flags that write what the site reads about a game. `players_menu/listing.rs` writes the wardrobe one from `Game::list_wardrobe`.
 - `save_store/` — player save persistence seam (filesystem path natively, localStorage on wasm with fallback to `MemoryStore`; multi-tab merge-on-save via `JsonSaveSlot`).
 - `achievements/` — the registry, its `JsonSaveSlot` persistence, toasts in `toast.rs`, and the manifest export (`--achievements-manifest`, `docs/WEB_SAVES.md` § The manifest).
 - `scores.rs` — high scores (top-10 per mode) with merge-on-save for multi-tab safety, while `reset()` overwrites.

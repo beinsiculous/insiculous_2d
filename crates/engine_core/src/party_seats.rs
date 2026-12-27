@@ -5,7 +5,7 @@
 //! host's machine is here once they join. A guest who drops keeps the seat for
 //! [`PARTY_SEAT_GRACE_SECONDS`], so a phone that blinks is not a player who left.
 //!
-//! The eight seat colors are the same as `DEFAULT_SEAT_PALETTE` in the site's
+//! The eight seat colors are [`PlayerColor::ALL`], the same as `DEFAULT_SEAT_PALETTE` in the site's
 //! `src/lib/party-room/controller-layouts.js`, which paints them on the phones: change one, change
 //! the other. No color stands alone: every seat is also drawn with its number.
 
@@ -14,24 +14,13 @@ use glam::Vec2;
 use input::{GameAction, InputHandler, InputSettings, PlayerId};
 use ui::{FontHandle, TextAlign, UIContext};
 
-use crate::room_cue::RoomCue;
+use crate::{players::PlayerColor, room_cue::RoomCue};
 
 /// Most players a party room holds, the host included.
 pub const MAX_PARTY_SEATS: usize = input::MAX_REMOTE_SEATS;
 
 /// How long a seat waits for a guest who dropped before the mode treats them as gone.
 pub const PARTY_SEAT_GRACE_SECONDS: f32 = 3.0;
-
-const SEAT_COLORS: [(u32, &str); MAX_PARTY_SEATS] = [
-    (0x3DFA7E, "#3DFA7E"),
-    (0xF5C451, "#F5C451"),
-    (0x64D2FF, "#64D2FF"),
-    (0xFF7AA2, "#FF7AA2"),
-    (0xC49BFF, "#C49BFF"),
-    (0xFF9E64, "#FF9E64"),
-    (0x80ED99, "#80ED99"),
-    (0xFFE066, "#FFE066"),
-];
 
 /// Near-black, for text on any seat's color.
 const BADGE_INK: Color = Color::new(0.04, 0.04, 0.07, 1.0);
@@ -55,14 +44,12 @@ const LOBBY_LARGEST_SCALE: f32 = 1.5;
 
 /// The color `player` has on the host's screen and on their own phone.
 pub fn seat_color(player: PlayerId) -> Color {
-    let packed = SEAT_COLORS[player.index() % MAX_PARTY_SEATS].0;
-    let channel = |shift: u32| ((packed >> shift) & 0xFF) as f32 / 255.0;
-    Color::new(channel(16), channel(8), channel(0), 1.0)
+    PlayerColor::ALL[player.index() % MAX_PARTY_SEATS].color()
 }
 
 /// [`seat_color`] as an identity cue carries it, `"#RRGGBB"`.
 pub fn seat_color_hex(player: PlayerId) -> &'static str {
-    SEAT_COLORS[player.index() % MAX_PARTY_SEATS].1
+    PlayerColor::ALL[player.index() % MAX_PARTY_SEATS].hex()
 }
 
 /// The short name on a seat's badge: `P3`.

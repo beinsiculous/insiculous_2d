@@ -38,6 +38,8 @@ use crate::game_config::GameConfig;
 // Re-export wgpu types from renderer
 use renderer::wgpu::{Device, Queue};
 
+#[cfg(all(feature = "player-menu", not(target_arch = "wasm32")))]
+pub(crate) mod frame_picture;
 pub(crate) mod presentation_image;
 pub mod sheet_spec;
 mod sound_library;

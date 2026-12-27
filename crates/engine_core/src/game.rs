@@ -47,6 +47,8 @@ mod game_trait;
 mod locale_font;
 mod render;
 mod tiled_sprite;
+#[cfg(not(target_arch = "wasm32"))]
+mod manifest_export;
 mod save_documents;
 mod settings_sync;
 mod startup_frame;
@@ -67,8 +69,6 @@ use crate::game_config::GameConfig;
 use ui::{DrawCommand, UIContext};
 use crate::assets::{AssetConfig, AssetManager};
 use crate::achievements::AchievementManager;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::achievements::manifest_export_path;
 use crate::glyph_texture_cache::GlyphTextureCache;
 use crate::render_manager::RenderManager;
 use crate::window_manager::{WindowConfig, WindowManager};
@@ -103,8 +103,7 @@ pub fn run_game<G: Game>(game: G, config: GameConfig) -> Result<(), crate::Engin
         let mut config = config;
         // A phone has one window, the screen's size, and its own idea of when to draw.
         config.allow_window_settings &= !cfg!(any(target_os = "android", target_os = "ios"));
-        let export = manifest_export_path()
-            .map_err(|e| crate::EngineError::InitializationError(e.to_string()))?;
+        let export = manifest_export::Request::from_command_line()?;
         if export.is_some() {
             save_documents::clear_for_manifest_export(&mut config);
         }
@@ -115,16 +114,8 @@ pub fn run_game<G: Game>(game: G, config: GameConfig) -> Result<(), crate::Engin
     runner.game.register_achievements(&mut runner.achievements, &runner.localization.strings);
 
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(path) = export {
-        runner
-            .achievements
-            .write_manifest(&path)
-            .map_err(|e| crate::EngineError::InitializationError(e.to_string()))?;
-        log::info!(
-            "Exported {} achievements to {}",
-            runner.achievements.total(),
-            path.display()
-        );
+    if let Some(export) = export {
+        export.write(&runner)?;
         return Ok(());
     }
 
@@ -178,6 +169,7 @@ pub(crate) struct GameRunner<G: Game> {
     player_access: crate::players_menu::access::Access,
     game: G,
     config: GameConfig,
+    identities: crate::players::SeatIdentities,
     window_manager: WindowManager,
     render_manager: RenderManager,
     asset_manager: Option<AssetManager>,
@@ -341,6 +333,7 @@ impl<G: Game> GameRunner<G> {
             config,
             #[cfg(feature = "player-menu")]
             player_access: Default::default(),
+            identities: Default::default(),
             window_manager,
             render_manager: RenderManager::new(),
             asset_manager: None,
@@ -520,6 +513,9 @@ impl<G: Game> GameRunner<G> {
         }
         self.input.process_queued_events();
         self.input.advance_remote_timeouts(wall_delta_seconds);
+        self.identities.follow_room(self.input.remote_players());
+        #[cfg(target_arch = "wasm32")]
+        crate::web::remote_input::drain_seat_identities(&mut self.identities);
         self.touch.update(&mut self.input, &self.player_input, window_size);
 
         self.audio_manager.update_at(now);

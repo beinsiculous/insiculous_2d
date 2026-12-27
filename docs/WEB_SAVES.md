@@ -157,6 +157,22 @@ backup in the same slot name plus `.damaged`. Further incidents use suffixes
 `.damaged.2` through `.damaged.8`, reusing identical backups. If all eight
 are occupied by different data, BackupsFull leaves the original intact. Opening a game alone creates no profile or document.
 
+### The website's profiles (`beinsiculous.player`, version 1, read only)
+
+The site owns this document: it mirrors the profiles it keeps in its own settings, and rebuilds the
+mirror from them. The engine reads it through `engine_core::players::SiteProfiles::for_game(slug)` and
+never writes it. The key stands outside the `beinsiculous.games.` prefix, where a page drops writes that
+are not a game's own. The shape is `crates/engine_core/fixtures/player-identity-v1/player.json`.
+
+- `id` is the profile's three-word name. `active` names the one the site is switched to.
+- `code` is one to three characters of `NAME_CHARACTERS`, no space, uppercase. Uppercase it first and
+  check it after, since `ß` becomes two letters. `codes.json` beside the shape holds the cases.
+- `color` is one of `green`, `gold`, `sky`, `pink`, `violet`, `orange`, `mint` and `lemon`.
+- `looks` maps a slug to that game's outfit. A profile with none has not played it yet.
+
+Any of the last three can be missing. A bad value is dropped alone. A damaged document, or one of
+another version, reads as no profiles.
+
 ### Level unlock progress (`.progress`, version 1)
 
 Currently used by The Food Pyramid (`beinsiculous.games.food-pyramid.progress` on
@@ -272,3 +288,17 @@ in registration order:
 - **Who reads it:** The site (`insiculous_web`) reads each game's manifest at build time.
   `/profile/` lists every achievement (locked and unlocked) with full titles and descriptions;
   `/games/` and the game pages take real names from the manifest.
+
+### The wardrobe
+
+`--wardrobe-manifest <path>` writes what the game's players can wear, from `Game::list_wardrobe`, the same
+list its own wardrobe loads. It can be given with `--achievements-manifest` in one run. Beside the file goes a
+`wardrobe/` folder with one PNG per look and per piece of gear: the whole cell of the first frame of the clip
+the game names, so the pictures line up. Labels are in the fallback locale. A game that lists nothing, a
+missing sheet, a sheet laid out unlike the first look's and a repeated id each fail the export, and so does a
+game built without the `player-menu` feature.
+
+```json
+{"version":1,"looks":[{"id":"grape","label":"Grape","picture":"wardrobe/grape.png",
+  "gear":[{"id":"gingham","label":"Gingham","picture":"wardrobe/grape.gingham.png"}]}]}
+```
