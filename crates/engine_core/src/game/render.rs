@@ -177,7 +177,7 @@ impl<G: Game> GameRunner<G> {
         self.game_batcher.sort_all_batches();
         let mut game_batches: Vec<&SpriteBatch> =
             self.game_batcher.batches().values().filter(|batch| !batch.instances.is_empty()).collect();
-        Self::sort_batch_refs(&mut game_batches);
+        sort_batch_refs(&mut game_batches);
         let batch_refs: Vec<&SpriteBatch> = self.game_runs.build(&game_batches).iter().collect();
         // UI batches stay separate: they draw in their own post-tonemap
         // pass so authored UI colors display exactly. The UI draws strictly
@@ -219,43 +219,53 @@ impl<G: Game> GameRunner<G> {
             }
         }
     }
+}
 
-    /// Sort sprite batch refs by depth (min, then max, then texture handle for determinism).
-    fn sort_batch_refs(batches: &mut [&SpriteBatch]) {
-        let mut keyed: Vec<_> = batches
-            .iter()
-            .map(|&batch| {
-                let min = batch
-                    .instances
-                    .iter()
-                    .map(|i| i.depth)
-                    .min_by(|x, y| x.total_cmp(y))
-                    .unwrap_or(0.0);
-                let max = batch
-                    .instances
-                    .iter()
-                    .map(|i| i.depth)
-                    .max_by(|x, y| x.total_cmp(y))
-                    .unwrap_or(0.0);
-                ((min, max, batch.texture_handle.id, batch.clip), batch)
-            })
-            .collect();
-        keyed.sort_by(|(a, _), (b, _)| {
-            a.0.total_cmp(&b.0)
-                .then_with(|| a.1.total_cmp(&b.1))
-                .then_with(|| a.2.cmp(&b.2))
-                .then_with(|| a.3.cmp(&b.3))
-        });
-        for (slot, (_, batch)) in batches.iter_mut().zip(keyed) {
-            *slot = batch;
-        }
+/// Sort sprite batch refs by depth (min, then max, then texture handle for determinism). Gear has no
+/// say in it, for it is drawn with its wearer: what one character puts on would otherwise change which
+/// of two others at one depth is in front, by sharing a texture with one of them.
+fn sort_batch_refs(batches: &mut [&SpriteBatch]) {
+    let mut keyed: Vec<_> = batches
+        .iter()
+        .map(|&batch| {
+            let depths = || batch.instances.iter().filter(|sprite| sprite.worn_layer == 0).map(|sprite| sprite.depth);
+            let min = depths().min_by(f32::total_cmp).unwrap_or(0.0);
+            let max = depths().max_by(f32::total_cmp).unwrap_or(0.0);
+            ((min, max, batch.texture_handle.id, batch.clip), batch)
+        })
+        .collect();
+    keyed.sort_by(|(a, _), (b, _)| {
+        a.0.total_cmp(&b.0)
+            .then_with(|| a.1.total_cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.3.cmp(&b.3))
+    });
+    for (slot, (_, batch)) in batches.iter_mut().zip(keyed) {
+        *slot = batch;
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::sprite_draw_position;
+    use super::{sort_batch_refs, sprite_draw_position};
     use glam::Vec2;
+    use renderer::{Sprite, SpriteBatcher, TextureHandle};
+
+    #[test]
+    fn what_one_character_wears_does_not_reorder_the_others() {
+        let sprite = |texture, depth| Sprite::new(TextureHandle { id: texture }).with_depth(depth);
+        let order = |worn: &[u32]| -> Vec<u32> {
+            let mut batcher = SpriteBatcher::new();
+            batcher.add_sprite(&sprite(6, 0.0));
+            batcher.add_sprite(&sprite(7, 0.0));
+            batcher.add_dressed(&sprite(9, -1.0), worn.iter().map(|&texture| sprite(texture, -1.0)));
+            let mut batches: Vec<_> = batcher.batches().values().collect();
+            sort_batch_refs(&mut batches);
+            batches.iter().map(|batch| batch.texture_handle.id).filter(|&texture| texture < 9).collect()
+        };
+        assert_eq!(order(&[]), [6, 7]);
+        assert_eq!(order(&[7]), [6, 7]);
+    }
 
     #[test]
     fn test_sprite_offset_moves_the_drawn_cell_and_turns_with_the_entity() {

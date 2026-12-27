@@ -74,8 +74,8 @@ pub struct SpriteInstance {
     pub has_snap_anchor: u32,
     /// CPU-only. The same nonzero number on a wearer and on what he wears, which draw as one.
     pub dressed: u32,
-    /// CPU-only. Nonzero on what is worn, and zero on its wearer.
-    pub is_worn: u32,
+    /// CPU-only. Zero on a wearer, then counting outward through what he wears.
+    pub worn_layer: u32,
 }
 
 impl SpriteInstance {
@@ -101,7 +101,7 @@ impl SpriteInstance {
             snap_anchor: [0.0; 2],
             has_snap_anchor: 0,
             dressed: 0,
-            is_worn: 0,
+            worn_layer: 0,
         }
     }
 

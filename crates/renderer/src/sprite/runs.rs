@@ -88,7 +88,7 @@ impl RunBuilder {
             (batch, &batch.instances[instance_index as usize])
         };
         for (batch_index, batch) in batches.iter().enumerate() {
-            for (instance_index, sprite) in batch.instances.iter().enumerate().filter(|(_, sprite)| sprite.dressed != 0 && sprite.is_worn == 0) {
+            for (instance_index, sprite) in batch.instances.iter().enumerate().filter(|(_, sprite)| sprite.dressed != 0 && sprite.worn_layer == 0) {
                 let number = sprite.dressed as usize;
                 if self.wearers.len() <= number {
                     self.wearers.resize(number + 1, (0, 0));
@@ -97,7 +97,7 @@ impl RunBuilder {
             }
         }
         let wearers = &self.wearers;
-        let place = |own: &(u32, u32), sprite: &SpriteInstance| match sprite.is_worn {
+        let place = |own: &(u32, u32), sprite: &SpriteInstance| match sprite.worn_layer {
             0 => *own,
             _ => wearers.get(sprite.dressed as usize).copied().unwrap_or(*own),
         };
@@ -108,7 +108,7 @@ impl RunBuilder {
                 .depth
                 .total_cmp(&second_instance.depth)
                 .then_with(|| place(first, first_instance).cmp(&place(second, second_instance)))
-                .then_with(|| first_instance.is_worn.cmp(&second_instance.is_worn))
+                .then_with(|| first_instance.worn_layer.cmp(&second_instance.worn_layer))
                 .then_with(|| first.cmp(second))
         });
 
@@ -265,8 +265,8 @@ mod tests {
         for (behind_wears, front_wears) in [(1, 2), (8, 9), (9, 1), (5, 5)] {
             let mut batcher = SpriteBatcher::new();
             // Their order at one depth is that of the batches, so the front one can be added first.
-            batcher.add_dressed(&sprite(7, 0.0), &sprite(front_wears, 3.0));
-            batcher.add_dressed(&sprite(6, 0.0), &sprite(behind_wears, 3.0));
+            batcher.add_dressed(&sprite(7, 0.0), [sprite(front_wears, 3.0)]);
+            batcher.add_dressed(&sprite(6, 0.0), [sprite(behind_wears, 3.0)]);
             batcher.add_sprite(&sprite(3, 0.0005));
             batcher.sort_all_batches();
             let batches: Vec<_> = batcher.batches().values().collect();
@@ -275,6 +275,25 @@ mod tests {
                 runs_summary(builder.build(&batches)),
                 vec![(6, vec![0.0]), (behind_wears, vec![0.0]), (7, vec![0.0]), (front_wears, vec![0.0]), (3, vec![0.0005])]
             );
+        }
+    }
+
+    /// Pieces lie one over another in the order they were put on, whatever their texture numbers, and
+    /// two characters in the same pieces do not share a run where they overlap.
+    #[test]
+    fn test_runs_draw_several_pieces_of_gear_in_the_order_they_are_worn() {
+        use crate::sprite::{Sprite, SpriteBatcher};
+        let sprite = |texture: u32| Sprite::new(TextureHandle { id: texture }).with_scale(Vec2::splat(10.0));
+        for [body, neck, head] in [[1, 2, 3], [3, 2, 1], [9, 1, 8], [5, 9, 5]] {
+            let mut batcher = SpriteBatcher::new();
+            for wearer in [7, 6] {
+                batcher.add_dressed(&sprite(wearer), [body, neck, head].map(sprite));
+            }
+            batcher.sort_all_batches();
+            let batches: Vec<_> = batcher.batches().values().collect();
+            let mut builder = RunBuilder::new();
+            let order: Vec<u32> = builder.build(&batches).iter().map(|run| run.texture_handle.id).collect();
+            assert_eq!(order, [6, body, neck, head, 7, body, neck, head]);
         }
     }
 

@@ -482,6 +482,24 @@ fn turning_a_tall_preview_fits_the_final_pose_and_keeps_the_selected_frame() {
 }
 
 #[test]
+fn a_dressed_cell_lays_each_piece_over_the_one_before_and_skips_one_without_that_cell() {
+    use glam::Vec2;
+    let mut sheet = SpriteSheet::placeholder();
+    sheet.grid = common::SheetGrid::new(4, 2);
+    let piece = |texture, rows| ecs::WornSprite::new(texture, common::SheetGrid::new(2, rows), Vec2::splat(20.), sheet.grid, Vec2::splat(100.), Vec2::ZERO);
+    let mut ui = ui::UIContext::new();
+    let mut another_wearers = piece(4, 4);
+    another_wearers.wearer_grid = common::SheetGrid::new(2, 4);
+    let worn: ecs::WornSprites = [piece(9, 4), piece(5, 2), another_wearers, piece(3, 4)].into_iter().collect();
+    crate::players_menu::draw_dressed_cell(&mut ui, ui::Rect::new(0., 0., 200., 200.), &sheet, &worn, 6, false);
+    let textures: Vec<_> = ui.draw_list().commands().iter().map(|command| match command {
+        ui::DrawCommand::Image { texture_id, .. } => *texture_id,
+        _ => panic!("only pictures are drawn"),
+    }).collect();
+    assert_eq!(textures, [0, 9, 3], "the second has four cells and the third is cut for another sheet, as in play");
+}
+
+#[test]
 fn a_dressed_preview_lays_the_same_cell_of_the_gear_over_him_and_mirrors_both() {
     use glam::Vec2;
     use ui::{DrawCommand, Rect, UIContext};

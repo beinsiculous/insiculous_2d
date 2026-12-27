@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use common::SheetGrid;
-use ecs::{AnimationClip, Sprite, SpriteAnimation, World, WornSprite};
+use ecs::{AnimationClip, Sprite, SpriteAnimation, World, WornSprite, WornSprites};
 use engine_core::prelude::{Game, GameContext, RenderContext, Transform2D};
 use engine_core::RENDER_UNIT;
 use glam::{Vec2, Vec4};
@@ -81,7 +81,7 @@ fn gear_is_placed_mirrored_turned_and_hidden_with_its_wearer() {
         assert!((Vec2::from(gear.position) - Vec2::from(him.position) - offset).length() < 1e-3, "{mirror} {body} {own}");
         assert_eq!(gear.scale, [28.0 * mirror, 28.0]);
         assert_eq!((gear.rotation, gear.color), (him.rotation, him.color));
-        assert_eq!((gear.depth, gear.dressed, gear.is_worn, him.is_worn), (him.depth, him.dressed, 1, 0), "drawn as one");
+        assert_eq!((gear.depth, gear.dressed, gear.worn_layer, him.worn_layer), (him.depth, him.dressed, 1, 0), "drawn as one");
     }
     world.get_mut::<Sprite>(wearer).expect("drawn").visible = false;
     assert!(drawn(&render(&world), GEAR).is_none());
@@ -116,7 +116,7 @@ fn gear_keeps_the_cell_its_wearer_keeps() {
     assert_eq!(shown(&world), sixth);
     world.get_mut::<WornSprite>(wearer).expect("worn").grid = SheetGrid::new(2, 3);
     assert_eq!(shown(&world), None, "the gear has no such cell");
-    assert!(drawn(&render(&world), BODY).is_some());
+    assert_eq!(drawn(&render(&world), BODY).expect("he is still drawn").dressed, 0, "as if he wore nothing");
 }
 
 #[test]
@@ -139,4 +139,31 @@ fn a_wearer_mirrored_by_his_region_mirrors_his_gear() {
             assert_eq!((Vec2::from(gear.scale), gear.tex_region), (Vec2::splat(28.0) * turned, SheetGrid::new(2, 4).uv_rect(5)));
         }
     }
+}
+
+#[test]
+fn several_pieces_are_drawn_innermost_first_each_in_its_own_place() {
+    let mut world = World::new();
+    let wearer = dressed(&mut world);
+    let piece = |texture, rows, offset| WornSprite::new(texture, SheetGrid::new(2, rows), Vec2::splat(20.0), SheetGrid::new(4, 2), CELL, offset);
+    let (tie, hat) = (Vec2::new(4.0, 6.0), Vec2::new(-2.0, 30.0));
+    let pieces = WornSprites::from_iter([piece(12, 4, tie), piece(13, 2, tie), piece(1, 4, hat)]);
+    world.add_component(&wearer, pieces).ok();
+    let sprites = render(&world);
+    let him = drawn(&sprites, BODY).expect("he is drawn");
+    for (texture, layer, offset) in [(GEAR, 1, Vec2::new(10.0, -40.0)), (12, 2, tie), (1, 3, hat)] {
+        let gear = drawn(&sprites, texture).expect("each piece is drawn");
+        assert_eq!((gear.worn_layer, gear.dressed, gear.depth), (layer, him.dressed, him.depth));
+        assert!((Vec2::from(gear.position) - Vec2::from(him.position) - offset).length() < 1e-3);
+    }
+    assert!(drawn(&sprites, 13).is_none(), "it has no fifth cell");
+
+    world.remove_component::<WornSprite>(&wearer).ok();
+    let sprites = render(&world);
+    assert!(drawn(&sprites, GEAR).is_none());
+    assert_eq!(drawn(&sprites, 12).expect("the rest stay on").worn_layer, 1);
+    world.add_component(&wearer, WornSprites::default()).ok();
+    let undressed = render(&world);
+    assert!(drawn(&undressed, 12).is_none());
+    assert_eq!(drawn(&undressed, BODY).expect("he is still drawn").dressed, 0);
 }

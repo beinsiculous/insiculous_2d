@@ -213,16 +213,21 @@ impl SpriteBatcher {
         self.add_instance(sprite, sprite.to_instance());
     }
 
-    /// Add a sprite and what it wears, at the wearer's depth. A pass's
-    /// [`RunBuilder`](crate::sprite::RunBuilder) draws the gear straight after its wearer, so whatever
-    /// covers him covers it too, though the two are of different textures.
-    pub fn add_dressed(&mut self, wearer: &Sprite, gear: &Sprite) {
+    /// Add a sprite and what it wears, innermost first, at the wearer's depth. A pass's
+    /// [`RunBuilder`](crate::sprite::RunBuilder) draws the gear straight after its wearer and in that
+    /// order, so whatever covers him covers it too, though they are of different textures.
+    pub fn add_dressed(&mut self, wearer: &Sprite, gear: impl IntoIterator<Item = Sprite>) {
         self.dressed_count += 1;
-        for (sprite, is_worn) in [(wearer, 0), (gear, 1)] {
-            let mut instance = sprite.to_instance();
-            (instance.depth, instance.dressed, instance.is_worn) = (wearer.depth, self.dressed_count, is_worn);
-            self.add_instance(sprite, instance);
+        self.add_layer(wearer, wearer.depth, 0);
+        for (piece, layer) in gear.into_iter().zip(1..) {
+            self.add_layer(&piece, wearer.depth, layer);
         }
+    }
+
+    fn add_layer(&mut self, sprite: &Sprite, depth: f32, layer: u32) {
+        let mut instance = sprite.to_instance();
+        (instance.depth, instance.dressed, instance.worn_layer) = (depth, self.dressed_count, layer);
+        self.add_instance(sprite, instance);
     }
 
     fn add_instance(&mut self, sprite: &Sprite, instance: SpriteInstance) {

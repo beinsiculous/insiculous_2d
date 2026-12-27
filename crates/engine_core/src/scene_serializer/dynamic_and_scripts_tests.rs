@@ -132,7 +132,7 @@ fn unknown_dynamic_component_refuses_the_whole_load() {
 fn a_component_that_is_never_saved_refuses_the_whole_load() {
     // It is registered for the editor's own snapshots, but it names what this run loaded, and the
     // next save would drop it without a word.
-    for name in ["WornSprite", "GlobalTransform2D"] {
+    for name in ["WornSprite", "WornSprites", "GlobalTransform2D"] {
         let text = format!(r#"SceneData(name: "Transient", entities: [EntityData(components: [Dynamic(type: "{name}", data: {{}})])])"#);
         let parsed = crate::scene_loader::SceneLoader::parse(&text).expect("parse is schema-level");
         let error = crate::scene_loader::SceneLoader::instantiate(&parsed, &mut World::new(), &mut StubResolver::default())

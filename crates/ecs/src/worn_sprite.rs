@@ -1,4 +1,4 @@
-//! Clothes for a sprite: a second sheet drawn over an entity's own, always on the same frame.
+//! Clothes for a sprite: other sheets drawn over an entity's own, always on the same frame.
 
 use common::SheetGrid;
 use glam::Vec2;
@@ -14,7 +14,7 @@ use crate::{ComponentMeta, DeriveComponentMeta};
 /// point of it, since gear drawn in cells the wearer's size costs as much memory as a second wearer.
 /// The engine's default `Game::render` honours it, except on a [`SpriteTiling`](crate::SpriteTiling)
 /// sprite. The two blend one after the other, so a wearer faded by his alpha shows through his gear.
-/// It names a loaded texture, so a scene does not save it.
+/// It names a loaded texture, so a scene does not save it. Several pieces at once are [`WornSprites`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, DeriveComponentMeta)]
 pub struct WornSprite {
     /// The gear sheet's texture handle id.
@@ -47,5 +47,26 @@ impl WornSprite {
     /// one cell of it, or the gear has no such cell.
     pub fn region(&self, drawn: [f32; 4]) -> Option<[f32; 4]> {
         self.grid.uv_rect_checked(self.wearer_grid.cell_at(drawn)?)
+    }
+}
+
+/// Several pieces of gear on one entity, the innermost first: each is drawn over those before it, and
+/// all of them as [`WornSprite`] says. A piece without the cell the wearer draws is left out and the
+/// rest are still drawn. An entity with a [`WornSprite`] too wears that one innermost.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, DeriveComponentMeta)]
+pub struct WornSprites(pub Vec<WornSprite>);
+
+impl FromIterator<WornSprite> for WornSprites {
+    fn from_iter<Pieces: IntoIterator<Item = WornSprite>>(pieces: Pieces) -> Self {
+        Self(pieces.into_iter().collect())
+    }
+}
+
+impl<'worn> IntoIterator for &'worn WornSprites {
+    type Item = &'worn WornSprite;
+    type IntoIter = std::slice::Iter<'worn, WornSprite>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
     }
 }

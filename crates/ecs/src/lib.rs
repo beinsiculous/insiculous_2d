@@ -81,7 +81,7 @@ pub use sound_emitter::{SoundEmitter, SoundRef, Spatial};
 pub use sprite_components::*;
 pub use sprite_system::*;
 pub use sprite_tiling::{SpriteTile, SpriteTiling};
-pub use worn_sprite::WornSprite;
+pub use worn_sprite::{WornSprite, WornSprites};
 pub use state_machine::StateMachine;
 pub use system::*;
 pub use tilemap::{TileInstance, Tilemap};
