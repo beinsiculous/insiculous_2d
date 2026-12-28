@@ -2,7 +2,7 @@
 //!
 //! The hosting page forwards decoded remote-controller packets into
 //! [`set_remote_player_input`] and [`clear_remote_player`], and who is in the room into
-//! [`set_remote_seats`], and what each guest chose into [`set_seat_identity`]. Events buffer in a
+//! [`set_remote_seats`], and what each guest chose into [`set_guest_identity`]. Events buffer in a
 //! bounded thread-local queue until [`drain_remote_input`] transfers them into
 //! [`input::InputHandler`] at the start of the next frame.
 
@@ -136,17 +136,18 @@ pub fn set_remote_seats(seat_mask: u32) {
     wake_host();
 }
 
-/// Say who the guest in `seat` is: their code, color id and look. An empty string is a choice not made.
+/// Say who the guest in `seat` is: their code, their color id, and their saved look for this game as
+/// JSON. An empty string is a choice not made.
 ///
 /// Call it after [`set_remote_seats`] has reported the guest: taking a seat forgets whoever had it.
-/// Call it again whenever the guest changes something, and as `set_seat_identity?.(…)`: bundles built
+/// Call it again whenever the guest changes something, and as `set_guest_identity?.(…)`: bundles built
 /// before it lack the export.
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
-pub fn set_seat_identity(seat: u8, code: &str, color: &str, base: &str, accessory: &str) {
+pub fn set_guest_identity(seat: u8, code: &str, color: &str, look: &str) {
     if host_page_exited() {
         return;
     }
-    let identity = PlayerIdentity::from_text(code, color, base, accessory);
+    let identity = PlayerIdentity::from_text(code, color, look);
     PENDING_IDENTITIES.with(|pending| {
         if let Some(slot) = pending.borrow_mut().get_mut(usize::from(seat)) {
             *slot = Some(identity);

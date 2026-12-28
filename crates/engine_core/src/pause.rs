@@ -31,8 +31,7 @@
 //!
 //! The example uses the fixed four-row API. To add Players, use the
 //! context-aware pair `update_with_settings` and `draw_with_settings`
-//! and consume `take_players_request` before resuming play. A mode whose
-//! actors wear no outfits turns the row off with `offer_players`.
+//! and consume `take_players_request` before resuming play.
 
 use glam::Vec2;
 use input::{GameAction, InputHandler, InputSettings};
@@ -195,20 +194,10 @@ impl PauseMenu {
     #[cfg(feature = "player-menu")]
     #[must_use]
     pub fn with_players(mut self) -> Self {
-        self.offer_players(true);
-        self
-    }
-
-    /// Show the Players entry or leave it out, for a mode whose actors wear no outfits.
-    #[cfg(feature = "player-menu")]
-    pub fn offer_players(&mut self, offered: bool) {
-        match self.items.iter().position(|&item| item == PauseItem::Players) {
-            None if offered => self.items.insert(1, PauseItem::Players),
-            Some(index) if !offered => {
-                self.items.remove(index);
-            }
-            _ => {}
+        if !self.items.contains(&PauseItem::Players) {
+            self.items.insert(1, PauseItem::Players);
         }
+        self
     }
 
     /// Consume this frame's request without changing the paused state.

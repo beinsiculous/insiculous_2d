@@ -98,7 +98,7 @@ mod tests {
         assert_eq!(site.profiles().len(), 3);
         let active = site.active().unwrap();
         assert_eq!(active.id, "brave-little-toaster");
-        assert_eq!(active.identity, PlayerIdentity::from_text("EM", "sky", "grape", "gingham"));
+        assert_eq!(active.identity, PlayerIdentity::from_text("EM", "sky", r#"{"base":"grape","accessory":"gingham"}"#));
         let worn = site.profiles()[1].identity.outfit.as_ref().unwrap();
         assert_eq!((worn.base.as_str(), worn.accessory.as_deref()), ("strawberry", None));
         assert_eq!(worn.piece(GearSlot::Neck), Some("gold"));
@@ -128,7 +128,7 @@ mod tests {
         let site = SiteProfiles::parse(text, "tong");
         assert_eq!(site.active(), None);
         assert_eq!(site.profiles().len(), 2);
-        assert_eq!(site.profiles()[0].identity, PlayerIdentity::from_text("", "sky", "", ""));
-        assert_eq!(site.profiles()[1].identity, PlayerIdentity::from_text("BB", "", "", ""));
+        assert_eq!(site.profiles()[0].identity, PlayerIdentity::from_text("", "sky", ""));
+        assert_eq!(site.profiles()[1].identity, PlayerIdentity::from_text("BB", "", ""));
     }
 }

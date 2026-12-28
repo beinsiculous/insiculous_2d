@@ -9,6 +9,7 @@ use input::{PlayerId, RemotePlayerManager, MAX_REMOTE_SEATS};
 use serde::{Deserialize, Serialize};
 
 use super::{Outfit, NAME_CHARACTERS};
+use crate::party_seats::SeatBadge;
 
 /// Longest code, in characters.
 pub const CODE_LIMIT: usize = 3;
@@ -90,7 +91,9 @@ pub enum PlayerColor {
 }
 
 impl PlayerColor {
-    /// Every color, in the order the seats start with them.
+    /// Every color, in the order the seats start with them. `DEFAULT_SEAT_PALETTE` in the site's
+    /// `src/lib/party-room/controller-layouts.js` paints a phone the same until it is told who it is:
+    /// change one, change the other.
     pub const ALL: [Self; MAX_REMOTE_SEATS] = [
         Self::Green,
         Self::Gold,
@@ -153,12 +156,14 @@ pub struct PlayerIdentity {
 impl PlayerIdentity {
     /// Read what a page sends as plain text, where an empty string is a choice not made. A value
     /// that breaks its rule is dropped alone, so a bad color never costs a player their code.
-    pub fn from_text(code: &str, color: &str, base: &str, accessory: &str) -> Self {
-        let outfit = Outfit::new(base, (!accessory.is_empty()).then_some(accessory));
+    ///
+    /// `look` is one game's saved look as the page keeps it, in JSON: `{"base":"grape","head":"crown"}`.
+    pub fn from_text(code: &str, color: &str, look: &str) -> Self {
+        let look = serde_json::from_str(look).unwrap_or_default();
         Self {
             code: PlayerCode::parse(code),
             color: PlayerColor::from_id(color),
-            outfit: outfit.valid().then_some(outfit),
+            outfit: Outfit::read(&look),
         }
     }
 }
@@ -253,6 +258,11 @@ impl SeatIdentities {
         self.colors[player.index() % MAX_REMOTE_SEATS]
     }
 
+    /// `player` as the big screen shows them.
+    pub fn badge(&self, player: PlayerId) -> SeatBadge {
+        SeatBadge { label: self.label(player), color: self.color(player) }
+    }
+
     /// What `player`'s phone shows: their label with the part they play, on their color.
     pub fn room_cue(&self, player: PlayerId, part: &str) -> crate::room_cue::RoomCue {
         let label = format!("{} — {part}", self.label(player));
@@ -277,6 +287,7 @@ impl SeatIdentities {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::players::GearSlot;
 
     fn named(code: &str, color: Option<PlayerColor>) -> PlayerIdentity {
         PlayerIdentity { code: PlayerCode::parse(code), color, outfit: None }
@@ -398,13 +409,14 @@ mod tests {
 
     #[test]
     fn each_bad_value_from_a_page_is_dropped_alone() {
-        let whole = PlayerIdentity::from_text("em", "sky", "grape", "gingham");
+        let whole = PlayerIdentity::from_text("em", "sky", r#"{"base":"grape","head":"crown","neck":"gingham"}"#);
         assert_eq!(whole.code, PlayerCode::parse("EM"));
         assert_eq!(whole.color, Some(PlayerColor::Sky));
-        assert_eq!(whole.outfit, Some(Outfit::new("grape", Some("gingham"))));
-        assert_eq!(PlayerIdentity::from_text("em", "sky", "grape", "").outfit, Some(Outfit::new("grape", None)));
-        assert_eq!(PlayerIdentity::from_text("", "", "", ""), PlayerIdentity::default());
-        let partial = PlayerIdentity::from_text("toolong", "sky", "../grape", "");
+        let worn = Outfit::new("grape", None).with(GearSlot::Head, Some("crown")).with(GearSlot::Neck, Some("gingham"));
+        assert_eq!(whole.outfit, Some(worn));
+        assert_eq!(PlayerIdentity::from_text("em", "sky", r#"{"base":"grape","accessory":null}"#).outfit, Some(Outfit::new("grape", None)));
+        assert_eq!(PlayerIdentity::from_text("", "", ""), PlayerIdentity::default());
+        let partial = PlayerIdentity::from_text("toolong", "sky", r#"{"base":"../grape"}"#);
         assert_eq!(partial, PlayerIdentity { color: Some(PlayerColor::Sky), ..Default::default() });
     }
 

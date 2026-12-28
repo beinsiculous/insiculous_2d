@@ -38,10 +38,8 @@ fn guests_who_press_nothing_stay_and_a_departed_one_goes_after_the_grace() {
     assert_eq!(room.here(), [0]);
     room.frame(&[InputEvent::RemoteSeatsChanged { seat_mask: 0b1000_0010 }], FRAME, true);
     assert_eq!(room.here(), [0, 1, 7]);
-    assert_eq!(room.seats.just_connected().collect::<Vec<_>>(), [PlayerId(1), PlayerId(7)]);
     room.frame(&[], 60.0, false);
     assert_eq!(room.here(), [0, 1, 7]);
-    assert_eq!(room.seats.just_connected().count(), 0);
 
     room.frame(&[InputEvent::RemoteSeatsChanged { seat_mask: 0b10 }], FRAME, false);
     room.frame(&[], PARTY_SEAT_GRACE_SECONDS - 0.1, false);
@@ -224,23 +222,30 @@ fn a_seat_past_the_modes_capacity_is_not_here() {
     assert!(!room.seats.is_present(PlayerId(4)));
 }
 
+fn named(code: &str, color: Option<PlayerColor>) -> crate::players::PlayerIdentity {
+    crate::players::PlayerIdentity { code: crate::players::PlayerCode::parse(code), color, outfit: None }
+}
+
 #[test]
-fn the_end_is_told_to_every_guest_whoever_won() {
+fn the_end_is_told_to_every_guest_with_everyone_named_as_they_were() {
     let mut room = Room::new(4);
     room.frame(&[InputEvent::RemoteSeatsChanged { seat_mask: 0b110 }], FRAME, true);
-    let told = |winners: &[PlayerId]| -> Vec<String> {
-        result_cues(&room.seats, winners)
+    for (winners, second, third) in [
+        (&[PlayerId::P1][..], "EM — JB wins", "P3 — JB wins"),
+        (&[PlayerId(2)][..], "EM — P3 wins", "P3 — You win!"),
+        (&[PlayerId::P1, PlayerId(2)][..], "EM — JB & P3 win", "P3 — Shared win: JB & P3"),
+        (&[][..], "EM — Draw", "P3 — Draw"),
+    ] {
+        let mut identities = SeatIdentities::default();
+        identities.set_local(PlayerId::P1, named("jb", None));
+        identities.set_guest(PlayerId::P2, named("em", None));
+        let result = PartyResult::new(&identities, winners.iter().copied());
+        identities.clear(PlayerId::P1);
+        let cues: Vec<String> = result
+            .cues(&identities, &room.seats)
             .iter()
             .map(|cue| crate::room_cue::serialize_room_cue(cue).expect("a cue serializes"))
-            .collect()
-    };
-    for (winners, second, third) in [
-        (&[PlayerId::P1][..], "Player 2 — Player 1 wins", "Player 3 — Player 1 wins"),
-        (&[PlayerId(2)][..], "Player 2 — Player 3 wins", "Player 3 — You win!"),
-        (&[PlayerId::P1, PlayerId(2)][..], "Player 2 — Players 1 & 3 win", "Player 3 — Shared win: 1 & 3"),
-        (&[][..], "Player 2 — Draw", "Player 3 — Draw"),
-    ] {
-        let cues = told(winners);
+            .collect();
         assert_eq!(cues.len(), 2, "the host has the picture");
         assert!(cues[0].contains(second), "{}", cues[0]);
         assert!(cues[1].contains(third), "{}", cues[1]);
@@ -248,18 +253,82 @@ fn the_end_is_told_to_every_guest_whoever_won() {
 }
 
 #[test]
-fn every_seat_has_its_own_color_and_the_cue_names_the_one_drawn() {
-    for index in 0..MAX_PARTY_SEATS as u8 {
-        let color = seat_color(PlayerId(index));
-        let hex = [color.r, color.g, color.b]
-            .map(|channel| format!("{:02X}", (channel * 255.0).round() as u8))
-            .concat();
-        assert_eq!(seat_color_hex(PlayerId(index)), format!("#{hex}"));
-        for other in 0..index {
-            assert_ne!(seat_color_hex(PlayerId(other)), seat_color_hex(PlayerId(index)));
-        }
+fn a_phone_that_came_back_while_nobody_asked_is_still_told() {
+    let mut room = Room::new(4);
+    let identities = SeatIdentities::default();
+    let (away, back) = (InputEvent::RemoteSeatsChanged { seat_mask: 0 }, InputEvent::RemoteSeatsChanged { seat_mask: 0b10 });
+    room.frame(std::slice::from_ref(&back), FRAME, true);
+    room.seats.tell_everyone(&identities);
+    for events in [vec![away], vec![back], vec![]] {
+        room.frame(&events, FRAME, false);
     }
-    assert_eq!(seat_label(PlayerId(7)), "P8");
+    assert_eq!(room.seats.to_tell(&identities), [PlayerId::P2]);
+    assert_eq!(room.seats.to_tell(&identities), []);
+}
+
+#[test]
+fn whoever_takes_a_winners_seat_is_told_who_won() {
+    let mut identities = SeatIdentities::default();
+    identities.set_guest(PlayerId::P2, named("em", None));
+    let result = PartyResult::new(&identities, [PlayerId::P2]);
+    identities.set_guest(PlayerId::P2, named("jo", None));
+    let cue = crate::room_cue::serialize_room_cue(&result.cue(&identities, PlayerId::P2)).expect("a cue serializes");
+    assert!(cue.contains("JO — EM wins"), "{cue}");
+    assert_eq!(PartyResult::shown(&Some(result), &identities).label(PlayerId::P2), "EM", "the board keeps the winner");
+    assert_eq!(PartyResult::shown(&None, &identities).label(PlayerId::P2), "JO");
+}
+
+#[test]
+fn a_phone_is_told_again_when_its_label_or_a_color_it_was_lent_changes() {
+    let mut room = Room::new(4);
+    let mut identities = SeatIdentities::default();
+    room.frame(&[InputEvent::RemoteSeatsChanged { seat_mask: 0b10 }], FRAME, true);
+    assert_eq!(room.seats.tell_everyone(&identities), [PlayerId::P1, PlayerId::P2]);
+    room.frame(&[], FRAME, false);
+    assert_eq!(room.seats.to_tell(&identities), []);
+
+    identities.set_guest(PlayerId::P2, named("em", None));
+    assert_eq!(room.seats.to_tell(&identities), [PlayerId::P2]);
+    assert_eq!(room.seats.to_tell(&identities), []);
+    // Gold was only lent to player 2, and player 1 now picks it.
+    identities.set_local(PlayerId::P1, named("", Some(PlayerColor::Gold)));
+    assert_eq!(room.seats.to_tell(&identities), [PlayerId::P1, PlayerId::P2]);
+
+    // The same guest on a new connection: nothing about them changed, but the phone knows nothing.
+    room.frame(&[InputEvent::RemoteSeatsChanged { seat_mask: 0 }], FRAME, false);
+    room.frame(&[InputEvent::RemoteSeatsChanged { seat_mask: 0b10 }], FRAME, false);
+    assert_eq!(room.seats.to_tell(&identities), [PlayerId::P2]);
+}
+
+#[test]
+fn eight_wide_codes_stand_apart_in_the_lobby_on_the_narrowest_picture() {
+    let mut room = Room::new(8);
+    room.frame(&[InputEvent::RemoteSeatsChanged { seat_mask: 0xFE }], FRAME, true);
+    let mut identities = SeatIdentities::default();
+    for seat in 0..8 {
+        identities.set_guest(PlayerId(seat), named("WWW", None));
+    }
+    for (window, menu_scale) in [(Vec2::new(800.0, 600.0), 1.0), (Vec2::new(480.0, 600.0), 1.5), (Vec2::new(200.0, 600.0), 1.0)] {
+        let mut ui = UIContext::new();
+        ui.begin_frame(&InputHandler::new(), window);
+        draw_party_lobby(&mut ui, window, menu_scale, &room.seats, &identities, ["", ""], None);
+        ui.end_frame();
+        let colors = PlayerColor::ALL.map(PlayerColor::color);
+        let badges: Vec<Rect> = ui
+            .draw_list()
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                ui::DrawCommand::Rect { bounds, color, .. } if colors.contains(color) => Some(*bounds),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(badges.len(), 8);
+        for pair in badges.windows(2) {
+            assert!(pair[0].right() < pair[1].x, "{pair:?} at {window}");
+        }
+        assert!(badges[0].x >= 0.0 && badges[7].right() <= window.x);
+    }
 }
 
 #[test]
