@@ -130,12 +130,17 @@ fn a_first_match_waits_for_the_player_and_the_next_launch_never_asks() {
     let file = directory.path().join("players.json");
     let mut run = first_match(&file, [true, false]);
     assert!(run.game().wardrobe.is_open());
-    assert!(run.draws_text("Your letters"));
+    assert!(run.draws_text("Pick 1 to 3 letters"));
+    assert!(run.draws_text("They show who you are in multiplayer"));
     assert_eq!(run.game().matches, 0);
 
     type_letters(&mut run, "jb");
     run.tap(KeyCode::Enter);
     assert!(run.draws_text("Pick your color"));
+    for color in ["Green", "Gold", "Sky", "Pink", "Violet", "Orange", "Mint", "Lemon"] {
+        assert!(run.draws_text(color), "{color} is named on its swatch");
+    }
+    assert!(!run.draws_text("They show who you are in multiplayer"));
     pick(&mut run, Control::Choice(1));
     pick(&mut run, Control::Next);
     pick(&mut run, Control::Choice(1));

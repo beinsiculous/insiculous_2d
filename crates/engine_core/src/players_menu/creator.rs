@@ -245,7 +245,7 @@ impl PlayersMenu {
     fn question(&self, strings: &Strings) -> String {
         match self.creator.step {
             Step::Who => strings.tr_or("players.ask.who", "Who is playing?").to_owned(),
-            Step::Letters => strings.tr_or("players.ask.letters", "Your letters").to_owned(),
+            Step::Letters => strings.tr_or("players.ask.letters", "Pick 1 to 3 letters").to_owned(),
             Step::Color => strings.tr_or("players.ask.color", "Pick your color").to_owned(),
             Step::Look => strings.tr_or("players.ask.look", "Pick your look").to_owned(),
             Step::Gear(index) => {
@@ -253,6 +253,12 @@ impl PlayersMenu {
                 strings.tr_or("players.ask.gear", "Pick your {gear}").replace("{gear}", &name.to_lowercase())
             }
         }
+    }
+
+    /// What the letters are for, said under them. The other choices are pictures of themselves.
+    fn explanation<'a>(&self, strings: &'a Strings) -> Option<&'a str> {
+        (self.creator.step == Step::Letters)
+            .then(|| strings.tr_or("players.why.letters", "They show who you are in multiplayer"))
     }
 
     fn step_name(&self, step: Step, strings: &Strings) -> String {

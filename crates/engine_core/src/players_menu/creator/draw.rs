@@ -59,6 +59,7 @@ impl PlayersMenu {
         let look = self.catalog.look(draft, self.seat);
         let color = draft.selected(self.seat).and_then(Profile::color).unwrap_or(PlayerColor::Green).color();
         let heading = self.question(ctx.strings);
+        let explanation = self.explanation(ctx.strings);
         let lacks_art = self.catalog.missing && matches!(self.creator.step, Step::Look | Step::Gear(_));
         let trouble = (self.error.is_some() || lacks_art).then(|| self.message(ctx.strings, false));
         let is_touched = ctx.touch.is_shown();
@@ -69,6 +70,9 @@ impl PlayersMenu {
         ui.rect(screen, BACKGROUND);
         self.draw_character(ui, &layout, look, color, draw_preview);
         label(ui, trouble.as_deref().unwrap_or(&heading), layout.heading, if trouble.is_some() { GOLD } else { INK }, 20., Label::Ordinary);
+        if let Some(explanation) = explanation.filter(|_| layout.explanation.height > 0.) {
+            label(ui, explanation, layout.explanation, INK, 16., Label::Ordinary);
+        }
         for &(control, bounds) in &layout.places {
             let is_chosen = self.is_shown_chosen(control);
             match control {
@@ -90,6 +94,9 @@ impl PlayersMenu {
                     self.draw_tab(ui, bounds, step, look, color, draw_preview);
                 }
                 Control::Seat(seat) => self.draw_seat(ui, bounds, seat, is_chosen),
+                Control::Choice(choice) if self.creator.step == Step::Color => {
+                    draw_color(ui, bounds, choice, &self.choice_name(choice, ctx.strings), is_chosen);
+                }
                 Control::Choice(choice) => self.draw_choice(ui, bounds, choice, is_chosen, look, draw_preview),
                 Control::Letter(_) | Control::Erase | Control::Delete => {
                     card(ui, bounds, false);
@@ -109,7 +116,10 @@ impl PlayersMenu {
             labels: controls.iter().map(|control| self.control_name(*control, ctx.strings)).collect(),
             pressed: controls.iter().map(|control| is_toggle(*control).then(|| self.is_shown_chosen(*control))).collect(),
             focus: controls.iter().position(|control| *control == self.creator.focus).unwrap_or(0),
-            message: trouble.unwrap_or_else(|| format!("{heading}  {position}/{}", steps.len())),
+            message: trouble.unwrap_or_else(|| {
+                let explanation = explanation.map_or(String::new(), |words| format!("{words}.  "));
+                format!("{heading}  {explanation}{position}/{}", steps.len())
+            }),
             heading,
             name: (self.creator.step == Step::Letters).then(|| self.creator.letters.clone()),
             field: layout.of(Control::Field).map(|bounds| ctx.share_of_screen(bounds)),
@@ -223,17 +233,6 @@ impl PlayersMenu {
     }
 
     fn draw_choice(&self, ui: &mut UIContext, bounds: Rect, choice: usize, is_chosen: bool, look: &Outfit, draw_preview: DrawPreview<'_>) {
-        if self.creator.step == Step::Color {
-            let Some(color) = PlayerColor::ALL.get(choice) else {
-                return;
-            };
-            ui.rect_rounded(bounds, color.color(), CORNER);
-            if is_chosen {
-                ui.rect_border(bounds, INK, 4., CORNER);
-                check(ui, bounds.center(), DARK);
-            }
-            return;
-        }
         card(ui, bounds, is_chosen);
         let picture = bounds.expand(-5.);
         match self.creator.step {
@@ -274,6 +273,23 @@ impl PlayersMenu {
         let color = player.color().map_or(INK, PlayerColor::color);
         label(ui, &name, Rect::new(bounds.x, picture.bottom(), bounds.width, words), color, words * 0.8, Label::Identity);
     }
+}
+
+/// A color with its name on it, for whoever cannot tell it from the next one by sight.
+fn draw_color(ui: &mut UIContext, bounds: Rect, choice: usize, name: &str, is_chosen: bool) {
+    let Some(color) = PlayerColor::ALL.get(choice) else {
+        return;
+    };
+    ui.rect_rounded(bounds, color.color(), CORNER);
+    let mut words = bounds.expand(-4.);
+    if is_chosen {
+        ui.rect_border(bounds, INK, 4., CORNER);
+        // The check stands over the name, so both are read at a glance.
+        let mark = words.height * 0.5;
+        check(ui, vec2(words.center().x, words.y + mark * 0.6), DARK);
+        words = Rect::new(words.x, words.y + mark, words.width, words.height - mark);
+    }
+    label(ui, name, words, DARK, (words.height * 0.7).clamp(11., 18.), Label::Ordinary);
 }
 
 fn is_toggle(control: Control) -> bool {

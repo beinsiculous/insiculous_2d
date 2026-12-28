@@ -60,7 +60,7 @@ pub(super) fn fit_label(
     if natural <= width {
         return (text.to_owned(), preferred);
     }
-    let size = (preferred * width / natural.max(1.)).clamp(13., preferred);
+    let size = (preferred * width / natural.max(1.)).clamp(preferred.min(13.), preferred);
     let measure = |candidate: &str| ui.measure_text_styled(candidate, size).x;
     if measure(text) <= width {
         return (text.to_owned(), size);
@@ -137,6 +137,17 @@ mod tests {
             saved.draw(ctx, |ctx| assert_eq!(ctx.ui.default_font(), Some(body)));
             assert_eq!(ctx.ui.default_font(), Some(body));
         });
+    }
+
+    #[test]
+    fn words_that_start_small_are_cut_short_and_never_grow() {
+        let mut ui = UIContext::new();
+        let font = ui.load_font(BODY).unwrap();
+        ui.set_default_font(font);
+        for preferred in [11., 12.9, 13., 18.] {
+            let (shown, size) = fit_label(&ui, "Aquamarine", 13., preferred, Label::Ordinary);
+            assert!(size <= preferred, "{preferred}: {shown} at {size}");
+        }
     }
 
     #[test]

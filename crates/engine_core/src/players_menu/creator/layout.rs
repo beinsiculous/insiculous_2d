@@ -15,6 +15,9 @@ const COMFORTABLE: f32 = 80.;
 const TALLEST_CHOICE: f32 = 124.;
 const WIDEST: f32 = 560.;
 const HEADING_HEIGHT: f32 = 28.;
+const EXPLANATION_HEIGHT: f32 = 20.;
+/// The character is not pushed below this height to explain something.
+const SMALLEST_CHARACTER: f32 = 48.;
 const TAG_HEIGHT: f32 = 38.;
 /// Below this height a screen is mostly covered by a phone's keyboard.
 const TYPING_ONLY_HEIGHT: f32 = 230.;
@@ -25,6 +28,9 @@ pub(super) struct Layout {
     /// The code under it, when no seat buttons take its place.
     pub tag: Rect,
     pub heading: Rect,
+    /// What the letters are for, under the heading. Empty on the other screens, and where
+    /// there is no room for it.
+    pub explanation: Rect,
     pub places: Vec<(Control, Rect)>,
 }
 
@@ -65,6 +71,7 @@ impl Layout {
             character: Rect::default(),
             tag: Rect::default(),
             heading: Rect::default(),
+            explanation: Rect::default(),
             places: Vec::with_capacity(controls.len()),
         };
         let widest = if is_sideways { 1000. } else { WIDEST };
@@ -93,19 +100,32 @@ impl Layout {
 
         // Upright, the choices get what they need and the character the rest.
         let most = if is_sideways { column.height() } else { column.height() * if is_short { 0.58 } else { 0.55 } };
-        let room = vec2(column.width, (most - HEADING_HEIGHT - GAP).max(1.));
+        let explanation = if step == Step::Letters { EXPLANATION_HEIGHT } else { 0. };
+        let words = HEADING_HEIGHT + explanation;
+        // Upright, the character gives up the room for the explanation, so letter keys keep their size.
+        let words_beside_choices = if is_sideways { words } else { HEADING_HEIGHT };
+        let room = vec2(column.width, (most - words_beside_choices - GAP).max(1.));
         let (height, choices) = arrange_choices(room, controls);
         if is_sideways {
-            layout.heading = column.take_top(HEADING_HEIGHT);
+            layout.words(column.take_top(words), explanation);
             let spare = (column.height() - height).max(0.) / 2.;
             layout.place(vec2(column.left, column.top + spare), choices);
         } else {
             let area = column.take_bottom(height);
-            layout.heading = column.take_bottom(HEADING_HEIGHT);
+            // Who is playing comes before what the letters are for, when there is no room for both.
+            let has_room = column.height() >= words + GAP + TAG_HEIGHT + GAP + SMALLEST_CHARACTER;
+            let (words, explanation) = if has_room { (words, explanation) } else { (HEADING_HEIGHT, 0.) };
+            layout.words(column.take_bottom(words), explanation);
             layout.place(area.position(), choices);
             layout.stand(&mut column, controls);
         }
         layout
+    }
+
+    /// The heading, with the last `explanation` points of `area` for what explains it.
+    fn words(&mut self, area: Rect, explanation: f32) {
+        self.heading = Rect::new(area.x, area.y, area.width, area.height - explanation);
+        self.explanation = Rect::new(area.x, self.heading.bottom(), area.width, explanation);
     }
 
     /// Letters and the big button, side by side above a keyboard that takes everything else.
@@ -299,9 +319,55 @@ mod tests {
                             assert!(apart, "{where_} is over {other:?} {taken:?}");
                         }
                     }
+                    let has_words = step == Step::Letters;
+                    assert_eq!(layout.explanation.height > 0., has_words, "{size} {step:?}: only the letters are explained");
+                    for (control, rect) in &layout.places {
+                        let words = layout.explanation;
+                        let is_over = has_words && rect.x < words.right() && words.x < rect.right() && rect.y < words.bottom() && words.y < rect.bottom();
+                        assert!(!is_over, "{size}: {control:?} is over what the letters are for");
+                    }
                     // Only the letters are asked for in what a phone's keyboard leaves.
                     let least = if size.y > 400. || size.x >= 520. || step == Step::Letters { 60. } else { 24. };
                     assert!(layout.character.height >= least, "{size} {step:?} {count}: the character shows: {:?}", layout.character);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn letters_picked_with_a_controller_stay_big_enough_to_tap() {
+        for size in SCREENS.into_iter().filter(|size| size.y >= 480. || size.x >= 520.) {
+            let screen = Rect::new(0., 0., size.x, size.y);
+            let mut all = controls(Step::Letters, 0, &STEPS);
+            all.extend(('A'..='Z').map(Control::Letter));
+            all.push(Control::Erase);
+            let layout = Layout::new(screen, Step::Letters, &all);
+            assert!(layout.explanation.height > 0.);
+            for (index, (control, rect)) in layout.places.iter().enumerate() {
+                assert!(rect.width >= 24. && rect.height >= 24., "{size}: {control:?} {rect:?} is too small to tap");
+                let words = layout.explanation;
+                for taken in layout.places[index + 1..].iter().map(|(_, taken)| *taken).chain([words]) {
+                    let apart = rect.right() <= taken.x || taken.right() <= rect.x || rect.bottom() <= taken.y || taken.bottom() <= rect.y;
+                    assert!(apart, "{size}: {control:?} {rect:?} is over {taken:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn both_seats_stay_clear_of_the_tabs_whatever_a_keyboard_leaves() {
+        for height in 255..600 {
+            let screen = Rect::new(0., 0., 390., height as f32);
+            let mut all = controls(Step::Letters, 0, &STEPS);
+            all.extend([Seat::One, Seat::Two].map(Control::Seat));
+            let layout = Layout::new(screen, Step::Letters, &all);
+            assert_eq!(layout.places.len(), all.len(), "{height}: every control has a place");
+            let is_crowded = layout.explanation.height > 0. && layout.character.height < SMALLEST_CHARACTER;
+            assert!(!is_crowded, "{height}: {:?}", layout.character);
+            for (index, (control, rect)) in layout.places.iter().enumerate() {
+                for (other, taken) in &layout.places[index + 1..] {
+                    let apart = rect.right() <= taken.x || taken.right() <= rect.x || rect.bottom() <= taken.y || taken.bottom() <= rect.y;
+                    assert!(apart, "{height}: {control:?} {rect:?} is over {other:?} {taken:?}");
                 }
             }
         }
