@@ -109,13 +109,9 @@ impl<G: Game> EditorGame<G> {
         let TextureReload { handles, width, height, previous_grid, sheet, cell_count, sheet_filter_change } = reload;
         if let Some(entry) = self.editor.asset_browser.entries.iter_mut().find(|entry| entry.relative_path == path) {
             entry.load_failed = false;
-            if entry.kind == editor::AssetKind::Aseprite {
-                if let Some(sheet) = &sheet {
-                    entry.first_cell = Some(sheet.grid.uv_rect(0));
-                    entry.image_size = Some((width / sheet.grid.cols, height / sheet.grid.rows));
-                }
-            } else {
-                entry.image_size = Some((width, height));
+            entry.set_picture((width, height), sheet.as_ref().map(|sheet| sheet.grid.uv_rect(0)));
+            if let Some((_, refiltered)) = sheet_filter_change {
+                entry.texture_handle = entry.texture_handle.map(|_| refiltered.id);
             }
         }
 

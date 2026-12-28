@@ -389,7 +389,8 @@ ctx.world.add_component(&hero, animation).ok();
 Playback rules worth knowing:
 - Pass `sprites/deion.aseprite` or `sprites/deion.ase` to load frames and tagged
   clips directly from an Aseprite master. A plain sprite assigned a master in
-  the editor starts on its first cell. When a scene loads a master, a region of
+  the editor starts on its first cell, and so does a PNG with a `.sheet.ron`; a PNG's
+  scene file holds that cell's region. When a scene loads a master, a region of
   `(0.0, 0.0, 1.0, 1.0)` also selects the first cell. This applies to omitted and
   explicit defaults. A selected clip takes over when its frame resolves.
   Other regions retain their authored values until a clip supplies its frame.

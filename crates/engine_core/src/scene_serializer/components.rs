@@ -143,14 +143,12 @@ fn extract_sprite(
 ) -> Option<ComponentData> {
     world.get::<Sprite>(entity).map(|sprite| {
         let texture = texture_path_fn(sprite.texture_handle);
-        let tex_region = if sprite.master_first_cell == Some(sprite.tex_region)
-            && common::asset_path::is_aseprite_path(std::path::Path::new(&texture))
-        {
-            crate::scene_data::default_tex_region()
-        } else {
-            let [left, top, width, height] = sprite.tex_region;
-            (left, top, width, height)
-        };
+        let [left, top, width, height] = sprite.tex_region;
+        let region = (left, top, width, height);
+        let shows_first_cell = sprite.master_first_cell == Some(sprite.tex_region);
+        let is_master = common::asset_path::is_aseprite_path(std::path::Path::new(&texture));
+        let tex_region = if shows_first_cell && is_master { crate::scene_data::default_tex_region() } else { region };
+        let first_cell = (shows_first_cell && !is_master && !texture.starts_with('#')).then_some(region);
         ComponentData::Sprite {
             texture,
             offset: (sprite.offset.x, sprite.offset.y),
@@ -161,6 +159,7 @@ fn extract_sprite(
             emissive: sprite.emissive,
             alpha_cutoff: sprite.alpha_cutoff,
             tex_region,
+            first_cell,
             visible: sprite.visible,
         }
     })

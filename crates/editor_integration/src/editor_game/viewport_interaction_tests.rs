@@ -151,7 +151,7 @@ fn dropping_a_master_on_an_empty_entitys_handle_creates_a_sprite_on_its_first_ce
     let first_cell = [0.0, 0.0, 0.25, 0.5];
     game.editor.drag_drop.arm(
         editor::DragPayload::Texture {
-            texture: editor::SpriteTexture { handle: 17, first_cell: Some(first_cell) },
+            texture: editor::SpriteTexture { handle: 17, first_cell: Some(first_cell), is_master: true },
             path: "sprites/crate.aseprite".into(),
         },
         position - Vec2::new(20.0, 0.0),

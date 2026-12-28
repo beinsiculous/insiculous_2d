@@ -13,23 +13,31 @@ use glam::Vec2;
 /// payload becomes a drag (below this, release is a plain click).
 pub const DRAG_THRESHOLD: f32 = 4.0;
 
-/// A loaded texture and, for a sheet master, the first cell it displays.
+/// A loaded texture and, for a sheet, the first cell it displays.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpriteTexture {
     pub handle: u32,
     pub first_cell: Option<[f32; 4]>,
+    /// An Aseprite master, whose first cell replaces even a crop someone made.
+    pub is_master: bool,
 }
 
 impl SpriteTexture {
-    /// Apply the handle and any authored default region together.
+    /// Apply the handle and the region that goes with it. A crop someone made stays, unless
+    /// either texture is an Aseprite master.
     pub fn assign_to(self, sprite: &mut ecs::Sprite, previous_path: Option<&str>) {
-        let replacing_master = self.handle != sprite.texture_handle
+        const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+        let shows_default = sprite.tex_region == WHOLE || sprite.master_first_cell == Some(sprite.tex_region);
+        let leaves_master = self.handle != sprite.texture_handle
             && previous_path.is_some_and(|path| common::asset_path::is_aseprite_path(std::path::Path::new(path)));
         sprite.texture_handle = self.handle;
+        if !shows_default && !leaves_master && !self.is_master {
+            return;
+        }
         if let Some(first_cell) = self.first_cell {
             sprite.use_master_first_cell(first_cell);
-        } else if replacing_master {
-            sprite.tex_region = [0.0, 0.0, 1.0, 1.0];
+        } else {
+            sprite.tex_region = WHOLE;
             sprite.master_first_cell = None;
         }
     }
@@ -155,7 +163,7 @@ mod tests {
     const ANYWHERE: Rect = Rect::new(0.0, 0.0, 1000.0, 1000.0);
 
     fn texture_payload() -> DragPayload {
-        DragPayload::Texture { texture: crate::SpriteTexture { handle: 7, first_cell: None }, path: "player.png".into() }
+        DragPayload::Texture { texture: crate::SpriteTexture { handle: 7, first_cell: None, is_master: false }, path: "player.png".into() }
     }
 
     /// Arm at (100,100), drag past the threshold, release at `drop_pos`.
@@ -212,7 +220,7 @@ mod tests {
         dd.arm(texture_payload(), Vec2::new(100.0, 100.0));
         dd.begin_frame(Vec2::new(150.0, 150.0), true, false);
 
-        let other = DragPayload::Texture { texture: crate::SpriteTexture { handle: 99, first_cell: None }, path: "other.png".into() };
+        let other = DragPayload::Texture { texture: crate::SpriteTexture { handle: 99, first_cell: None, is_master: false }, path: "other.png".into() };
         dd.arm(other, Vec2::ZERO);
 
         assert_eq!(dd.dragging_payload(), Some(&texture_payload()), "the in-flight drag wins");

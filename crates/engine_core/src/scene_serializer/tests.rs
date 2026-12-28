@@ -290,7 +290,7 @@ fn sprite_extraction_writes_all_fields() {
     let components = saved_components(&world);
 
     assert_eq!(components.len(), 1);
-    let ComponentData::Sprite { texture, offset, rotation, scale, color, depth, emissive, alpha_cutoff, tex_region, visible } =
+    let ComponentData::Sprite { texture, offset, rotation, scale, color, depth, emissive, alpha_cutoff, tex_region, first_cell: _, visible } =
         &components[0]
     else {
         panic!("expected Sprite, got {:?}", components[0]);

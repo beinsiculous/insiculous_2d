@@ -309,7 +309,7 @@ fn test_focus_loss_cancels_asset_drag_without_dropping_and_allows_fresh_click() 
         ],
     );
     harness.game_mut().editor.drag_drop.arm(
-        DragPayload::Texture { texture: editor::SpriteTexture { handle: 0, first_cell: None }, path: "hero.png".to_string() },
+        DragPayload::Texture { texture: editor::SpriteTexture { handle: 0, first_cell: None, is_master: false }, path: "hero.png".to_string() },
         arm_pos,
     );
     harness.step(STEP, &[InputEvent::MouseMoved(drag_physical.x, drag_physical.y)]);

@@ -8,6 +8,7 @@ use common::SheetGrid;
 use ecs::sprite_components::{Sprite, SpriteAnimation};
 use ecs::{EntityId, World};
 use editor::console::Severity;
+use engine_core::AssetManager;
 
 use super::hot_reload_tests::Session;
 use super::play_session::PausedEdits;
@@ -347,4 +348,129 @@ fn a_playing_clip_the_reloaded_sheet_no_longer_has_is_named_and_stays_selected()
         .find_map(|entity| reloaded.get::<SpriteAnimation>(entity))
         .expect("saved animation");
     assert_eq!(saved_animation.current_clip, None);
+}
+
+/// The browser's entry for the sheet, its picture loaded as a frame loads it.
+fn browsed(session: &mut Session) -> editor::AssetEntry {
+    let browser = &mut session.editor.editor.asset_browser;
+    browser.apply_scan(editor::scan_assets(session.project.path(), &[]));
+    crate::panel_renderer::asset_browser::load_pending_thumbnails(&mut browser.entries, &mut session.assets);
+    browser.entries.iter().find(|entry| entry.relative_path == PNG).expect("the sheet is listed").clone()
+}
+
+/// The sheet dropped from the browser onto empty scene space.
+fn dropped(session: &mut Session) -> EntityId {
+    let texture = browsed(session).sprite_texture().expect("the picture loaded");
+    crate::entity_ops::create_sprite_entity_with_texture(
+        &mut session.world, &mut session.editor.editor.selection, glam::Vec2::ZERO, texture, "paddle", &mut 0,
+        &mut session.editor.command_history,
+    )
+}
+
+fn region(world: &World, entity: EntityId) -> [f32; 4] {
+    world.get::<Sprite>(entity).expect("the sprite").tex_region
+}
+
+const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+#[test]
+fn a_dropped_png_sheet_shows_its_first_cell_through_undo_a_recut_and_a_reopened_scene() {
+    let mut session = sheet_session(&sidecar(8, "Nearest", "0, 1"));
+    let entity = dropped(&mut session);
+    assert_eq!(region(&session.world, entity), SheetGrid::new(2, 2).uv_rect(0), "one frame, not all of them");
+    assert_eq!(browsed(&mut session).image_size, Some((8, 8)), "the tile is one frame's shape");
+    assert!(session.editor.command_history.undo(&mut session.world));
+    assert!(session.editor.command_history.redo(&mut session.world));
+    let entity = session.world.entities()[0];
+    session.watch_now();
+
+    session.write(SIDECAR, &sidecar(4, "Linear", "0, 1"));
+    session.changed(SIDECAR);
+    let first_cell = SheetGrid::new(4, 4).uv_rect(0);
+    assert_eq!(region(&session.world, entity), first_cell, "a recut reaches it");
+    let entry = browsed(&mut session);
+    assert_eq!((entry.first_cell, entry.image_size), (Some(first_cell), Some((4, 4))));
+    assert_eq!(entry.texture_handle, Some(texture(&session.world, entity)), "the tile follows a new filter too");
+
+    let scene = engine_core::scene_serializer::world_to_scene_data(&session.world, "Sheet", None, &|handle| {
+        session.assets.texture_path(handle).unwrap().to_string()
+    });
+    session.write(SIDECAR, &sidecar(2, "Linear", "0, 1"));
+    let first_cell = SheetGrid::new(8, 8).uv_rect(0);
+    let text = engine_core::scene_serializer::serialize_to_ron(&scene).unwrap();
+    let scene = engine_core::scene_loader::SceneLoader::parse(&text).unwrap();
+    let mut reopened = World::new();
+    engine_core::scene_loader::SceneLoader::instantiate(&scene, &mut reopened, &mut session.assets).unwrap();
+    let sprite = reopened.get::<Sprite>(reopened.entities()[0]).unwrap();
+    assert_eq!((sprite.tex_region, sprite.master_first_cell), (first_cell, Some(first_cell)), "cut as the sheet is now, not as it was saved");
+}
+
+#[test]
+fn a_plain_picture_in_a_sheets_place_shows_whole_and_a_crop_of_a_png_is_kept() {
+    let mut session = sheet_session(&sidecar(8, "Nearest", "0, 1"));
+    let entity = dropped(&mut session);
+    let plain = editor::SpriteTexture { handle: 99, first_cell: None, is_master: false };
+    let mut sprite = session.world.get::<Sprite>(entity).unwrap().clone();
+    let sheet = browsed(&mut session).sprite_texture().unwrap();
+    let uncut = editor::SpriteTexture { handle: sheet.handle, first_cell: None, is_master: false };
+    for assigned in [plain, sheet, uncut, editor::SpriteTexture { handle: 98, ..sheet }] {
+        let mut cropped = sprite.clone().with_tex_region(0.5, 0.5, 0.5, 0.5);
+        assigned.assign_to(&mut cropped, Some(PNG));
+        assert_eq!((cropped.texture_handle, cropped.tex_region), (assigned.handle, [0.5, 0.5, 0.5, 0.5]));
+    }
+
+    let mut without_sidecar = sprite.clone();
+    uncut.assign_to(&mut without_sidecar, Some(PNG));
+    assert_eq!(without_sidecar.tex_region, WHOLE, "the same picture, once its sheet file is gone");
+    plain.assign_to(&mut sprite, Some(PNG));
+    assert_eq!((sprite.tex_region, sprite.master_first_cell), (WHOLE, None));
+}
+
+#[test]
+fn a_sheet_that_does_not_parse_shows_whole_until_it_is_repaired_and_one_that_arrives_late_is_cut() {
+    let mut session = sheet_session("not a sheet");
+    let broken = browsed(&mut session);
+    assert_eq!((broken.first_cell, broken.image_size, broken.load_failed), (None, Some((16, 16)), false));
+    session.watch_now();
+    session.changed(PNG);
+    assert!(session.console_mentions("sprites/paddle.png reloaded"), "a broken sheet never holds the picture back: {:?}", session.console());
+    session.write(SIDECAR, &sidecar(8, "Nearest", "0, 1"));
+    assert_eq!(browsed(&mut session).first_cell, Some(SheetGrid::new(2, 2).uv_rect(0)), "a rescan sees it repaired");
+
+    let mut session = sheet_session("");
+    std::fs::remove_file(session.path(SIDECAR)).unwrap();
+    assert_eq!(browsed(&mut session).first_cell, None, "a plain picture drops whole");
+    session.write(SIDECAR, &sidecar(8, "Nearest", "0, 1"));
+    assert_eq!(browsed(&mut session).first_cell, Some(SheetGrid::new(2, 2).uv_rect(0)), "a new sheet file is read");
+}
+
+#[test]
+fn a_scene_opened_while_its_sheet_is_broken_follows_the_sheet_again_once_it_is_repaired() {
+    let mut session = sheet_session(&sidecar(8, "Nearest", "0, 1"));
+    dropped(&mut session);
+    let reopened = |session: &Session, scene: &engine_core::scene_data::SceneData| {
+        let config = engine_core::AssetConfig { base_path: session.project.path().to_string_lossy().into_owned(), ..Default::default() };
+        let mut world = World::new();
+        engine_core::scene_loader::SceneLoader::instantiate(scene, &mut world, &mut AssetManager::headless(config)).unwrap();
+        world
+    };
+    let scene = engine_core::scene_serializer::world_to_scene_data(&session.world, "Sheet", None, &|handle| {
+        session.assets.texture_path(handle).unwrap().to_string()
+    });
+
+    session.write(SIDECAR, "not a sheet");
+    let world = reopened(&session, &scene);
+    assert_eq!(region(&world, world.entities()[0]), SheetGrid::new(2, 2).uv_rect(0), "the cut it was saved with");
+    let sprite = world.get::<Sprite>(world.entities()[0]).unwrap();
+    assert_eq!(sprite.master_first_cell, Some(sprite.tex_region), "and a save now still says it is the default");
+
+    session.write(SIDECAR, &sidecar(4, "Nearest", "0, 1"));
+    let world = reopened(&session, &scene);
+    assert_eq!(region(&world, world.entities()[0]), SheetGrid::new(4, 4).uv_rect(0));
+}
+
+#[test]
+fn a_tile_has_the_shape_of_one_cell_even_when_the_picture_has_pixels_to_spare() {
+    let mut session = sheet_session(&sidecar(6, "Nearest", "0, 1"));
+    assert_eq!(browsed(&mut session).image_size, Some((6, 6)), "two cells of six across sixteen pixels");
 }

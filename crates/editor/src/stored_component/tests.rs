@@ -129,7 +129,7 @@ fn assigning_a_master_in_the_inspector_undoes_and_redoes_the_handle_and_cell_tog
     }).expect("the sprite has a texture slot");
     let first_cell = [0.0, 0.0, 0.25, 0.5];
     drag_drop.arm(crate::DragPayload::Texture {
-        texture: crate::SpriteTexture { handle: 2, first_cell: Some(first_cell) },
+        texture: crate::SpriteTexture { handle: 2, first_cell: Some(first_cell), is_master: true },
         path: "sprites/hero.aseprite".into(),
     }, Vec2::ZERO);
     drag_drop.begin_frame(slot, true, false);
