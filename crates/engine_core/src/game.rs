@@ -49,6 +49,7 @@ mod render;
 mod tiled_sprite;
 #[cfg(not(target_arch = "wasm32"))]
 mod manifest_export;
+mod worn_sprite;
 mod save_documents;
 mod settings_sync;
 mod startup_frame;
@@ -166,7 +167,7 @@ pub struct WakeUp;
 /// - `GameLoopManager`: Frame timing
 pub(crate) struct GameRunner<G: Game> {
     #[cfg(feature = "player-menu")]
-    player_access: crate::players_menu::access::Access,
+    pub(crate) player_access: crate::players_menu::access::Access,
     game: G,
     config: GameConfig,
     identities: crate::players::SeatIdentities,
@@ -580,6 +581,7 @@ impl<G: Game> GameRunner<G> {
         self.game.update(&mut ctx);
         let outcome = ctx.into_outcome();
         self.absorb(outcome);
+        self.touch.cover(self.requests.covers_screen, &mut self.input);
 
         // Engine-side frame tail: particles, lines, scene-defined UI,
         // toasts, locale fonts (game/frame_tail.rs).

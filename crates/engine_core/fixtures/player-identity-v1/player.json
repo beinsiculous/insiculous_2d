@@ -21,7 +21,14 @@
       "id": "quiet-green-pear",
       "code": "JO",
       "color": "pink",
-      "looks": {}
+      "looks": {
+        "toast-busters": {
+          "base": "strawberry",
+          "accessory": null,
+          "neck": "gold",
+          "head": "crown"
+        }
+      }
     },
     {
       "id": "new-tall-fern"

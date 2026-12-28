@@ -98,7 +98,7 @@ fn touch_alone_can_name_equip_apply_swap_seats_and_cancel_a_pause_edit() {
             Row::New,
             Row::Insert,
             Row::Done,
-            Row::Gear,
+            Row::Gear(0),
             Row::Seat,
             Row::Profile,
             Row::Apply,
@@ -114,7 +114,7 @@ fn touch_alone_can_name_equip_apply_swap_seats_and_cancel_a_pause_edit() {
         assert_eq!(menu.look(Some(Seat::Two)), &outfit);
         harness.context(|game, ctx| assert!(game.0.open(ctx, Entry::Pause([true; 2]))));
         harness.step(0.016, &[]);
-        for row in [Row::Seat, Row::Gear, Row::Cancel] {
+        for row in [Row::Seat, Row::Gear(0), Row::Cancel] {
             tap(&mut harness, row);
         }
         assert!(!harness.game().0.is_open());

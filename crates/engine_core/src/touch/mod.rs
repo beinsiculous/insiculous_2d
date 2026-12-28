@@ -73,11 +73,30 @@ impl TouchControls {
 pub struct TouchView<'a> {
     controls: Option<&'a TouchControls>,
     menu_scale: f32,
+    #[cfg(feature = "player-menu")]
+    surface: Option<common::Rect>,
 }
 
 impl<'a> TouchView<'a> {
     pub(crate) fn new(controls: Option<&'a TouchControls>, menu_scale: f32) -> Self {
-        Self { controls, menu_scale }
+        Self {
+            controls,
+            menu_scale,
+            #[cfg(feature = "player-menu")]
+            surface: None,
+        }
+    }
+
+    /// The same view for a menu that may cover `surface`, given in design coordinates.
+    #[cfg(feature = "player-menu")]
+    pub(crate) fn over(self, surface: Option<common::Rect>) -> Self {
+        Self { surface, ..self }
+    }
+
+    /// The whole surface in design coordinates, when the picture is placed inside it.
+    #[cfg(feature = "player-menu")]
+    pub(crate) fn surface(&self) -> Option<common::Rect> {
+        self.surface
     }
 
     /// Whether the on-screen controls are up, so a prompt should name them and not keys.

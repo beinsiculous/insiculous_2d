@@ -535,6 +535,8 @@ editor_component_registry! {
         GlobalTransform2D => GlobalTransform2D,
         BehaviorState     => BehaviorState,
         PrefabOrigin      => ecs::PrefabOrigin,
+        WornSprite        => ecs::WornSprite,
+        WornSprites       => ecs::WornSprites,
     ],
     builtin: [
         Name        => Name { edit edit_name },

@@ -3,6 +3,7 @@
 
 mod identity;
 mod model;
+mod outfit;
 mod site;
 mod site_store;
 mod storage;
@@ -10,9 +11,10 @@ mod storage;
 pub(crate) mod web;
 pub use identity::{PlayerCode, PlayerColor, PlayerIdentity, SeatIdentities, CODE_LIMIT};
 pub use model::{
-    EditError, Outfit, Players, Profile, ProfileId, Seat, NAME_CHARACTERS, NAME_LIMIT,
+    EditError, Players, Profile, ProfileId, Seat, NAME_CHARACTERS, NAME_LIMIT,
     PROFILE_LIMIT,
 };
+pub use outfit::{GearSlot, Outfit};
 pub use site::{SiteProfile, SiteProfiles};
 
 use std::{path::PathBuf, rc::Rc};

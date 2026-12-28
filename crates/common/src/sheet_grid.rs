@@ -139,6 +139,22 @@ impl SheetGrid {
         (index < self.cell_count()).then(|| self.uv_rect(index))
     }
 
+    /// The cell `region` draws, mirrored or not: the way back from [`SheetGrid::uv_rect`]. `None`
+    /// for a region that is not one cell of this grid, such as a crop or the whole texture.
+    pub fn cell_at(&self, region: [f32; 4]) -> Option<u32> {
+        let [left, top, width, height] = region;
+        let size = Vec2::new(width, height);
+        if !((size.abs() - self.cell_uv).abs().cmple(self.cell_uv * 0.01).all()) {
+            return None;
+        }
+        // From its middle, so that a rounded edge cannot tip it into the next cell.
+        let cell = ((Vec2::new(left, top) + size * 0.5) / self.cell_uv).floor();
+        let is_inside = cell.cmpge(Vec2::ZERO).all() && cell.x < self.cols as f32 && cell.y < self.rows as f32;
+        let corner = Vec2::new(left, top) + size.min(Vec2::ZERO);
+        let is_whole = (corner - cell * self.cell_uv).abs().cmple(self.cell_uv * 0.01).all();
+        (is_inside && is_whole).then(|| cell.y as u32 * self.cols + cell.x as u32)
+    }
+
     /// Normalized size of one cell.
     #[inline]
     pub fn cell_uv_size(&self) -> Vec2 {
@@ -167,6 +183,21 @@ mod tests {
         assert_eq!(first, [0.0, 0.0, 0.25, 0.25]);
         assert_eq!(last_of_first_row, [0.75, 0.0, 0.25, 0.25]);
         assert_eq!(second_row_second_column, [0.25, 0.25, 0.25, 0.25]);
+    }
+
+    #[test]
+    fn test_cell_at_finds_the_cell_a_region_draws_and_nothing_else() {
+        let grid = SheetGrid::from_cell_size(1344, 3808, 112, 112);
+        for cell in 0..grid.cell_count() {
+            let [left, top, width, height] = grid.uv_rect(cell);
+            assert_eq!(grid.cell_at([left, top, width, height]), Some(cell));
+            assert_eq!(grid.cell_at([left + width, top, -width, height]), Some(cell), "mirrored");
+        }
+        let [_, _, width, height] = grid.uv_rect(0);
+        let not_cells = [[0.0, 0.0, 1.0, 1.0], [0.0, 0.0, width / 2.0, height], [1.0, 0.0, width, height], [width * 0.4, 0.0, width, height], [-width, 0.0, width, height], [f32::NAN, 0.0, width, height]];
+        for region in not_cells {
+            assert_eq!(grid.cell_at(region), None, "{region:?}");
+        }
     }
 
     #[test]

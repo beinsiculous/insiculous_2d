@@ -192,6 +192,8 @@ pub struct SpriteBatcher {
     batches: BTreeMap<(TextureHandle, Option<[u32; 4]>), SpriteBatch>,
     /// Clip applied to sprites added from now on (a cursor, not a filter).
     current_clip: Option<[u32; 4]>,
+    /// Dressed sprites added since the last clear, which number themselves by it.
+    dressed_count: u32,
 }
 
 impl SpriteBatcher {
@@ -208,6 +210,27 @@ impl SpriteBatcher {
 
     /// Add a sprite to the batcher
     pub fn add_sprite(&mut self, sprite: &Sprite) {
+        self.add_instance(sprite, sprite.to_instance());
+    }
+
+    /// Add a sprite and what it wears, innermost first, at the wearer's depth. A pass's
+    /// [`RunBuilder`](crate::sprite::RunBuilder) draws the gear straight after its wearer and in that
+    /// order, so whatever covers him covers it too, though they are of different textures.
+    pub fn add_dressed(&mut self, wearer: &Sprite, gear: impl IntoIterator<Item = Sprite>) {
+        self.dressed_count += 1;
+        self.add_layer(wearer, wearer.depth, 0);
+        for (piece, layer) in gear.into_iter().zip(1..) {
+            self.add_layer(&piece, wearer.depth, layer);
+        }
+    }
+
+    fn add_layer(&mut self, sprite: &Sprite, depth: f32, layer: u32) {
+        let mut instance = sprite.to_instance();
+        (instance.depth, instance.dressed, instance.worn_layer) = (depth, self.dressed_count, layer);
+        self.add_instance(sprite, instance);
+    }
+
+    fn add_instance(&mut self, sprite: &Sprite, instance: SpriteInstance) {
         let clip = self.current_clip;
         let batch = self.batches
             .entry((sprite.texture_handle, clip))
@@ -217,7 +240,7 @@ impl SpriteBatcher {
                 batch
             });
 
-        batch.add_instance(sprite.to_instance());
+        batch.add_instance(instance);
     }
 
     /// Move every sprite's origin onto the whole device pixel nearest it as
@@ -279,6 +302,7 @@ impl SpriteBatcher {
             batch.clear();
         }
         self.current_clip = None;
+        self.dressed_count = 0;
     }
 
     /// Discard all clip batches for a retired, single-use preview texture.

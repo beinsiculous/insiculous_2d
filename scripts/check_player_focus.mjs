@@ -134,6 +134,56 @@ try {
     await page.evaluate(() => window.controls.close_players());
     assert.equal(await page.evaluate(() => document.activeElement.id), "game-canvas");
     assert.equal(await page.getByRole("button", { name: "Outside" }).evaluate(button => button.inert), false);
+    // The picture screens: a box for letters laid over the drawn one, arrows that point, and choices
+    // that say whether they are on.
+    await page.evaluate(() => {
+        window.controls.close_players();
+        document.querySelector("canvas").style.cssText = "display:block;width:300px;height:400px;margin:40px 0 1200px 20px";
+        const view = Object.assign(new EventTarget(), { offsetTop: 0, height: innerHeight, scale: 1 });
+        Object.defineProperty(window, "visualViewport", { value: view, configurable: true });
+        window.keyboardUp = height => { view.height = height; view.dispatchEvent(new Event("resize")); };
+        const coarse = window.matchMedia;
+        window.matchMedia = query => query === "(pointer: coarse)" ? { matches: true } : coarse.call(window, query);
+        window.pictures = change => window.controls.present_players(JSON.stringify({
+            heading: "Your letters", labels: ["Your letters", "Next", "Color"], pressed: [null, null, false],
+            name: "A", focus: 0, message: "", field: [0.1, 0.5, 0.8, 0.2], letters: 3, is_grid: true, ...change,
+        }));
+        window.pictures();
+    });
+    while (await read() !== undefined) { /* What opening queued is not under test. */ }
+    const letters = page.getByRole("textbox");
+    const box = await letters.boundingBox();
+    const picture = await canvas.boundingBox();
+    for (const [edge, expected] of Object.entries({ x: picture.x + 30, y: picture.y + 200, width: 240, height: 80 })) {
+        assert.ok(Math.abs(box[edge] - expected) < 1, `${edge}: ${box[edge]} and not ${expected}`);
+    }
+    assert.equal(await letters.getAttribute("maxlength"), "3");
+    await page.evaluate(() => window.scrollBy(0, 30));
+    await page.waitForFunction(() => Math.abs(document.querySelector("input").getBoundingClientRect().top - document.querySelector("canvas").getBoundingClientRect().top - 200) < 1);
+    await page.keyboard.press("ArrowDown");
+    assert.deepEqual(JSON.parse(await read()), { Move: [0, 1] });
+    assert.equal(await page.getByRole("button", { name: "Color" }).getAttribute("aria-pressed"), "false");
+    assert.equal(await page.getByRole("button", { name: "Next" }).getAttribute("aria-pressed"), null);
+    // A press on a canvas that is partly out of view leaves the page where it is.
+    const scrolled = await page.evaluate(() => {
+        const canvas = document.querySelector("canvas");
+        window.scrollTo(0, canvas.getBoundingClientRect().top + scrollY + 100);
+        const before = scrollY;
+        canvas.focus();
+        return [before, scrollY];
+    });
+    assert.equal(scrolled[0], scrolled[1]);
+    assert.ok(scrolled[0] > 0);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    // A phone's keyboard comes up, and goes when the box is left.
+    await page.evaluate(() => window.keyboardUp(200));
+    const { InView: [top, bottom] } = JSON.parse(await read());
+    assert.ok(top === 0 && Math.abs(bottom - 0.5) < 0.05, `half the canvas is left: ${top} to ${bottom}`);
+    assert.equal(await read(), undefined);
+    await page.evaluate(() => window.pictures({ heading: "Pick your color", name: null, field: null, focus: 1 }));
+    assert.deepEqual(JSON.parse(await read()), { InView: [0, 1] });
+    assert.equal(await active(), "Next");
+
     assert.deepEqual(errors, []);
     console.log(name, "passed canvas focus restoration, field entry, announcements, keyboard activation and close");
 } finally {

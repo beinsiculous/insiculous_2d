@@ -57,6 +57,8 @@ pub(crate) struct TouchScreen {
     placement: Option<Placement>,
     insets: SafeInsets,
     fingers: Vec<Finger>,
+    /// A menu has the whole surface, so the controls are away and every finger points.
+    covered: bool,
 }
 
 impl TouchScreen {
@@ -84,7 +86,26 @@ impl TouchScreen {
     /// What the game is told.
     pub(crate) fn view(&self) -> TouchView<'_> {
         let controls = self.controls.as_ref().filter(|_| self.shown);
-        TouchView::new(controls, self.placement.as_ref().map_or(1.0, |placement| placement.menu_scale))
+        let view = TouchView::new(controls, self.placement.as_ref().map_or(1.0, |placement| placement.menu_scale));
+        #[cfg(feature = "player-menu")]
+        let view = view.over(self.surface());
+        view
+    }
+
+    /// The surface in design coordinates.
+    fn surface(&self) -> Option<Rect> {
+        let presentation = self.presentation()?;
+        Some(presentation.to_design(Rect::from_pos_size(Vec2::ZERO, presentation.surface())))
+    }
+
+    /// Give a menu the whole surface, or take it back. Whatever a finger held on the controls it
+    /// lets go of.
+    pub(crate) fn cover(&mut self, covered: bool, input: &mut InputHandler) {
+        if covered != self.covered {
+            self.covered = covered;
+            self.fingers.clear();
+            input.hold_touch_controls(0);
+        }
     }
 
     /// Arrange the picture and the controls on `surface`. Fingers held the old arrangement,
@@ -179,11 +200,14 @@ impl TouchScreen {
     /// What a finger landing at `position` holds.
     fn landing(&self, position: Vec2, design: Vec2) -> Hold {
         let controls = self.placement.as_ref().map_or(&[][..], |placement| &placement.controls);
-        if let Some(index) = controls.iter().position(|control| control.bounds.contains(position)) {
+        let control = controls.iter().position(|control| control.bounds.contains(position));
+        if let Some(index) = control.filter(|_| !self.covered) {
             return Hold::Control { index, mask: controls[index].held_by(position) };
         }
         let pointer_down = self.fingers.iter().any(|finger| matches!(finger.hold, Hold::Pointer { .. }));
-        if pointer_down || !Rect::from_pos_size(Vec2::ZERO, design).contains(position) {
+        let picture = Rect::from_pos_size(Vec2::ZERO, design);
+        let area = if self.covered { self.surface().unwrap_or(picture) } else { picture };
+        if pointer_down || !area.contains(position) {
             return Hold::Nothing;
         }
         Hold::Pointer { landed: position, last: position, travel: None }
@@ -199,7 +223,8 @@ impl TouchScreen {
 
     /// Each control with the actions held on it now.
     pub(super) fn controls_with_holds(&self) -> impl Iterator<Item = (&Control, u32)> {
-        let controls = self.placement.as_ref().map_or(&[][..], |placement| &placement.controls);
+        let placement = self.placement.as_ref().filter(|_| !self.covered);
+        let controls = placement.map_or(&[][..], |placement| &placement.controls);
         controls.iter().enumerate().map(|(index, control)| {
             let held = self.fingers.iter().fold(0, |held, finger| match finger.hold {
                 Hold::Control { index: of, mask } if of == index => held | mask,

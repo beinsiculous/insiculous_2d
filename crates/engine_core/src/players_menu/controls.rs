@@ -12,12 +12,9 @@ pub(super) enum Row {
     New,
     Rename,
     Remove,
-    Code,
-    Color,
-    Play,
-    Earlier,
     Base,
-    Gear,
+    /// One place gear is worn, by its position in the catalog's list.
+    Gear(usize),
     Pose,
     Motion,
     Step,
@@ -41,10 +38,8 @@ impl Row {
             self,
             Self::Seat
                 | Self::Profile
-                | Self::Color
-                | Self::Earlier
                 | Self::Base
-                | Self::Gear
+                | Self::Gear(_)
                 | Self::Motion
                 | Self::Pose
                 | Self::Letter
@@ -58,12 +53,8 @@ impl Row {
             Self::New => ("players.new", "New player"),
             Self::Rename => ("players.rename", "Rename"),
             Self::Remove => ("players.remove", "Delete player"),
-            Self::Code => ("players.code", "Code"),
-            Self::Color => ("players.color", "Color"),
-            Self::Play => ("players.play", "Play"),
-            Self::Earlier => ("players.earlier", "Use an earlier player"),
             Self::Base => ("players.look", "Look"),
-            Self::Gear => ("players.gear", "Gear"),
+            Self::Gear(_) => ("players.gear", "Gear"),
             Self::Pose => ("players.pose", "Pose"),
             Self::Motion => ("players.motion", "Animate"),
             Self::Step => ("players.step", "Step pose"),
@@ -99,7 +90,20 @@ impl PlayersMenu {
                 return vec![Row::Retry, Row::Continue]
             }
             Screen::Notice => return vec![Row::Continue],
-            Screen::Name(_) | Screen::Code => {
+            Screen::Trouble => {
+                let mut rows = vec![Row::Continue];
+                if self.status == SaveStatus::Retry {
+                    rows.push(Row::Retry);
+                }
+                if !self.roster.is_site() {
+                    if self.status == SaveStatus::Damaged {
+                        rows.push(Row::Recover);
+                    }
+                    rows.push(Row::Reload);
+                }
+                return rows;
+            }
+            Screen::Name(_) => {
                 return vec![
                     Row::Name,
                     Row::Letter,
@@ -110,9 +114,6 @@ impl PlayersMenu {
                 ]
             }
             Screen::Confirm(_) => return vec![Row::Cancel, Row::Confirm],
-            Screen::Main if matches!(self.entry, Entry::FirstPlay(_)) => {
-                return self.first_play_rows(draft)
-            }
             Screen::Main => {}
         }
         let mut rows = Vec::new();
@@ -128,10 +129,9 @@ impl PlayersMenu {
                 rows.extend([Row::Rename, Row::Remove]);
             }
         }
-        if self.has_codes && draft.selected(self.seat).is_some() {
-            rows.extend([Row::Code, Row::Color]);
-        }
-        rows.extend([Row::Base, Row::Gear, Row::Pose, Row::Motion]);
+        rows.push(Row::Base);
+        rows.extend((0..self.catalog.places().count()).map(Row::Gear));
+        rows.extend([Row::Pose, Row::Motion]);
         if !self.motion {
             rows.push(Row::Step);
         }
@@ -179,37 +179,14 @@ impl PlayersMenu {
         let Some(draft) = &self.draft else {
             return vec![];
         };
-        let (base, gear) = self.catalog.indices(self.catalog.look(draft, self.seat));
-        let base = &self.catalog.bases[base];
+        let look = self.catalog.look(draft, self.seat);
+        let base = self.catalog.base_index(look);
         self.rows()
             .into_iter()
             .map(|row| {
                 let label = row.text(strings);
                 let value = match row {
                     Row::Seat => return format!("{label}   {}", self.seat_label()),
-                    Row::Rename if matches!(self.entry, Entry::FirstPlay(_)) => {
-                        let name = draft
-                            .selected(self.seat)
-                            .map_or("", |profile| profile.name());
-                        return format!("{}   {name}", Row::Name.text(strings));
-                    }
-                    Row::Code => draft
-                        .selected(self.seat)
-                        .and_then(|profile| profile.code())
-                        .map_or("-", |code| code.as_str()),
-                    Row::Color => self.color_name(draft, strings),
-                    Row::Earlier => match self.earlier_name() {
-                        Some(name) => name,
-                        None => return label.to_owned(),
-                    },
-                    Row::Done if self.screen == Screen::Code => {
-                        return strings.tr_or("players.useCode", "Use code").to_owned()
-                    }
-                    Row::Profile if self.fresh.is_some() => {
-                        return strings
-                            .tr_or("players.useSaved", "Use a saved player")
-                            .to_owned()
-                    }
                     Row::Profile => return self.identity(strings),
                     Row::New => {
                         return format!(
@@ -218,11 +195,16 @@ impl PlayersMenu {
                             crate::players::PROFILE_LIMIT
                         )
                     }
-                    Row::Base => base.choice.text(strings),
-                    Row::Gear => gear
-                        .checked_sub(1)
-                        .map(|index| base.gear[index].text(strings))
-                        .unwrap_or_else(|| strings.tr_or("players.bare", "None")),
+                    Row::Base => self.catalog.bases[base].choice.text(strings),
+                    Row::Gear(index) => {
+                        let Some((place, name)) = self.catalog.places().nth(index) else {
+                            return label.to_owned();
+                        };
+                        let worn = look.piece_in(place);
+                        let gear = self.catalog.gear(base, place).find(|gear| Some(gear.id) == worn);
+                        let value = gear.map_or_else(|| strings.tr_or("players.bare", "None"), |gear| gear.text(strings));
+                        return format!("{}   {value}", name.text(strings));
+                    }
                     Row::Pose => self.catalog.poses[self.pose].text(strings),
                     Row::Motion => {
                         if self.motion {
@@ -230,9 +212,6 @@ impl PlayersMenu {
                         } else {
                             strings.tr_or("players.off", "Off")
                         }
-                    }
-                    Row::Name if self.screen == Screen::Code => {
-                        return format!("{}   {}_", Row::Code.text(strings), self.name)
                     }
                     Row::Name => return format!("{label}   {}_", self.name),
                     Row::Letter => {
@@ -287,14 +266,6 @@ impl PlayersMenu {
         if matches!(self.screen, Screen::Name(_)) {
             return strings
                 .tr_or("players.type", "Type a name or choose a letter and add it.")
-                .into();
-        }
-        if self.screen == Screen::Code {
-            return strings
-                .tr_or(
-                    "players.typeCode",
-                    "1–3 characters. Everyone who plays with you sees it.",
-                )
                 .into();
         }
         match self.status {

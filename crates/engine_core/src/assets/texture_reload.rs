@@ -250,7 +250,7 @@ impl AssetManager {
         }
         for &handle in &handles {
             if self.texture_manager.replace_rgba(handle, pixels.width, pixels.height, &pixels.rgba)? {
-                self.replaced_views.push(handle);
+                self.retired_views.push(handle);
             }
         }
         let sheet = prepared.as_ref().map(|prepared| prepared.sheet.clone());
@@ -269,12 +269,12 @@ impl AssetManager {
         Ok(TextureReload { handles, width, height, previous_grid, sheet, cell_count, sheet_filter_change })
     }
 
-    pub(crate) fn take_replaced_texture_views(&mut self) -> Vec<TextureHandle> {
-        std::mem::take(&mut self.replaced_views)
+    pub(crate) fn take_retired_texture_views(&mut self) -> Vec<TextureHandle> {
+        std::mem::take(&mut self.retired_views)
     }
 }
 
-fn read_image(base: &Path, path: &str) -> Result<ComposedPixels, AssetError> {
+pub(super) fn read_image(base: &Path, path: &str) -> Result<ComposedPixels, AssetError> {
     let full_path = resolve_against(base, Path::new(path));
     let bytes = vfs::read(&full_path).map_err(|error| AssetError::NotFound(format!("{path}: {error}")))?;
     let image = image::load_from_memory(&bytes)

@@ -42,7 +42,7 @@ pub struct SpriteSheet {
     /// The source path exactly as it was passed to
     /// [`AssetManager::load_sprite_sheet`]. Stamped onto every
     /// [`SpriteAnimation`] this sheet builds so a scene reload can find the
-    /// sheet again.
+    /// sheet again. Empty for a sheet that no file holds as it is, such as a dyed one.
     pub path: String,
 }
 
@@ -67,7 +67,7 @@ impl SpriteSheet {
         SpriteAnimation {
             grid: self.grid,
             clips: self.clips.clone(),
-            sheet: Some(self.path.clone()),
+            sheet: (!self.path.is_empty()).then(|| self.path.clone()),
             ..SpriteAnimation::default()
         }
     }
@@ -351,6 +351,27 @@ impl AssetManager {
         })
     }
 
+    /// Load a PNG sheet with some of its colours exchanged, so that art which differs only in colour
+    /// is one file. Each pair is the RGB drawn in the file and the RGB it becomes; transparency and
+    /// every other colour stay.
+    ///
+    /// Every call makes a texture of its own, for the caller to unload. The sheet has no path, so a
+    /// scene cannot save it and hot reload leaves its picture and its animations as they are.
+    pub fn load_dyed_sheet(&mut self, path: &str, dyes: &[([u8; 3], [u8; 3])]) -> Result<SpriteSheet, AssetError> {
+        let base = Path::new(&self.config.base_path);
+        if is_aseprite_path(Path::new(path)) {
+            return Err(AssetError::InvalidData(format!("{path}: only a PNG sheet can be dyed")));
+        }
+        let (label, sidecar) = read_sidecar(base, path)?;
+        let mut pixels = super::texture_reload::read_image(base, path)?;
+        let (grid, clips, filter) = sidecar.into_parts(&label, pixels.width, pixels.height)?;
+        dye(&mut pixels.rgba, dyes);
+        let config = TextureLoadConfig { sampler_config: filter.into(), ..TextureLoadConfig::default() };
+        let texture = self.texture_manager.load_texture_from_rgba(pixels.width, pixels.height, &pixels.rgba, config)?;
+        self.handle_to_path.insert(texture.id, crate::texture_ref::RUNTIME_RGBA_TEXTURE_REF.to_string());
+        Ok(SpriteSheet { texture, grid, clips, path: String::new() })
+    }
+
     /// Upload validated RGBA8 under a file path, with the same cache and
     /// serialization identity as an image loaded from disk.
     pub(super) fn load_texture_rgba_at_path(
@@ -431,6 +452,15 @@ impl AssetManager {
     }
 }
 
+/// Exchange each RGB drawn in RGBA8 `pixels` for the one it becomes.
+pub(super) fn dye(pixels: &mut [u8], dyes: &[([u8; 3], [u8; 3])]) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        if let Some((_, dyed)) = dyes.iter().find(|(drawn, _)| pixel.starts_with(drawn)) {
+            pixel[..3].copy_from_slice(dyed);
+        }
+    }
+}
+
 fn cached_master<'cache>(
     entry: &'cache mut Result<Option<PreparedSheet>, AssetError>,
     path: &str,
@@ -505,6 +535,17 @@ mod tests {
                 assert!(message.contains(needle), "png {png}, sidecar {sidecar:?}: expected {needle:?} in {message}");
             }
         }
+    }
+
+    #[test]
+    fn dyeing_exchanges_colours_once_each_and_leaves_the_rest() {
+        let (red, blue, green) = ([200, 0, 0], [0, 0, 200], [0, 200, 0]);
+        let mut pixels = vec![200, 0, 0, 255, 0, 0, 200, 128, 200, 0, 1, 255, 200, 0, 0, 0];
+
+        // Red becomes blue and blue green: a pixel already dyed is not dyed again.
+        dye(&mut pixels, &[(red, blue), (blue, green)]);
+
+        assert_eq!(pixels, vec![0, 0, 200, 255, 0, 200, 0, 128, 200, 0, 1, 255, 0, 0, 200, 0]);
     }
 
     #[test]

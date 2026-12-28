@@ -260,7 +260,7 @@ fn preview_cap(run: &mut GameHarness<Host>) {
         let menu = &mut game.wardrobe;
         ctx.time_scale = 0.;
         assert!(menu.open(ctx, Entry::Pause(game.humans)));
-        menu.menu.activate(ctx, Row::Gear, 1);
+        menu.menu.activate(ctx, Row::Gear(0), 1);
     });
     run.step(0.016, &[]);
     assert_eq!(run.game().preview, Some(true));

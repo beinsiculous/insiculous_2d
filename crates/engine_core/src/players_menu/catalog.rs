@@ -2,7 +2,7 @@
 use crate::{
     assets::{sprite_sheet::SpriteSheet, AssetManager},
     localization::Strings,
-    players::{Outfit, Players, Seat},
+    players::{GearSlot, Outfit, Players, Seat},
 };
 use glam::Vec2;
 use ui::{Color, ImageRotation, Rect, UIContext};
@@ -37,11 +37,43 @@ pub struct Base {
     pub gear: Vec<Choice>,
 }
 
+/// One place gear is worn in a game that lets its players mix pieces.
+#[derive(Clone, Copy, Debug)]
+pub struct Slot {
+    /// Where the piece goes, which decides what it is drawn over.
+    pub worn_on: GearSlot,
+    /// What this game calls the slot.
+    pub name: Choice,
+    /// The ids of the gear that goes there, whichever looks have it.
+    pub gear: &'static [&'static str],
+}
+
+/// How a game's gear can be combined. The default is one piece at a time, with no slot named.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GearRules {
+    /// The slots, in menu order, each worn somewhere else. Every piece belongs to exactly one.
+    pub slots: &'static [Slot],
+    /// Pairs from different slots that are never worn together. Choosing one takes the other off.
+    pub clashes: &'static [(&'static str, &'static str)],
+}
+
+impl GearRules {
+    /// Whether every slot has a place of its own, as an outfit holds one piece for each.
+    pub(super) fn are_distinct(&self) -> bool {
+        self.slots.iter().enumerate().all(|(index, slot)| self.slots[..index].iter().all(|other| other.worn_on != slot.worn_on))
+    }
+}
+
+const ONLY_SLOT: Choice = Choice::new("gear", "players.gear", "Gear");
+
 /// A game's available looks and a sequence of poses to sample.
 pub struct Catalog {
     pub(super) bases: Vec<Base>,
     pub(super) poses: Vec<Choice>,
     pub(super) default: Outfit,
+    rules: GearRules,
+    /// Every outfit that can be worn, the bare look of each base before the rest of it.
+    outfits: Vec<Outfit>,
     guest_defaults: [Option<Outfit>; 2],
     pub(super) missing: bool,
 }
@@ -49,28 +81,104 @@ pub struct Catalog {
 impl Catalog {
     /// Empty catalogs should leave the title and pause menus unchanged.
     pub fn new(bases: Vec<Base>, poses: Vec<Choice>) -> Option<Self> {
+        Self::with_rules(bases, poses, GearRules::default())
+    }
+
+    /// A catalog whose gear is worn in several slots at once. None when a piece has no slot,
+    /// or two, or two slots are worn in one place.
+    pub fn with_rules(bases: Vec<Base>, poses: Vec<Choice>, rules: GearRules) -> Option<Self> {
         let default = Outfit::new(bases.first()?.choice.id, None);
         poses.first()?;
+        if !rules.are_distinct() {
+            return None;
+        }
+        let slots_of = |gear: &str| rules.slots.iter().filter(|slot| slot.gear.contains(&gear)).count();
         for (index, base) in bases.iter().enumerate() {
             if !Outfit::new(base.choice.id, None).valid()
                 || bases[..index]
                     .iter()
                     .any(|other| other.choice.id == base.choice.id)
-                || base.gear.iter().enumerate().any(|(slot, gear)| {
+                || base.gear.iter().enumerate().any(|(position, gear)| {
                     !Outfit::new(base.choice.id, Some(gear.id)).valid()
-                        || base.gear[..slot].iter().any(|other| other.id == gear.id)
+                        || base.gear[..position].iter().any(|other| other.id == gear.id)
+                        || (!rules.slots.is_empty() && slots_of(gear.id) != 1)
                 })
             {
                 return None;
             }
         }
-        Some(Self {
+        let mut catalog = Self {
             bases,
             poses,
             default,
+            rules,
+            outfits: Vec::new(),
             guest_defaults: [None, None],
             missing: false,
-        })
+        };
+        catalog.outfits = catalog.combinations();
+        Some(catalog)
+    }
+
+    /// Every outfit the rules allow, each after all of its own parts.
+    fn combinations(&self) -> Vec<Outfit> {
+        let mut all = Vec::new();
+        for (index, base) in self.bases.iter().enumerate() {
+            let mut outfits = vec![Outfit::new(base.choice.id, None)];
+            for (place, _) in self.places() {
+                for position in 0..outfits.len() {
+                    for gear in self.gear(index, place) {
+                        let mut outfit = outfits[position].clone();
+                        outfit.put(place, Some(gear.id));
+                        if self.goes_together(&outfit) {
+                            outfits.push(outfit);
+                        }
+                    }
+                }
+            }
+            all.extend(outfits);
+        }
+        all
+    }
+
+    fn goes_together(&self, outfit: &Outfit) -> bool {
+        let is_worn = |id| outfit.pieces().any(|piece| piece == id);
+        !self.rules.clashes.iter().any(|&(one, other)| is_worn(one) && is_worn(other))
+    }
+
+    pub(super) fn outfits(&self) -> &[Outfit] {
+        &self.outfits
+    }
+
+    /// Offer only these outfits, dropping looks and gear that are in none of them. None when
+    /// nothing is left.
+    pub(super) fn keep(mut self, outfits: Vec<Outfit>) -> Option<Self> {
+        self.missing |= outfits.len() < self.outfits.len();
+        self.bases.retain(|base| outfits.iter().any(|outfit| outfit.base == base.choice.id));
+        for base in &mut self.bases {
+            base.gear.retain(|gear| {
+                outfits.iter().any(|outfit| outfit.base == base.choice.id && outfit.pieces().any(|piece| piece == gear.id))
+            });
+        }
+        self.default = Outfit::new(self.bases.first()?.choice.id, None);
+        self.outfits = outfits;
+        Some(self)
+    }
+
+    /// Where gear is worn and what each place is called, in menu order. No slot means the only one.
+    pub(super) fn places(&self) -> impl Iterator<Item = (Option<GearSlot>, Choice)> {
+        let only = self.rules.slots.is_empty().then_some((None, ONLY_SLOT));
+        only.into_iter().chain(self.rules.slots.iter().map(|slot| (Some(slot.worn_on), slot.name)))
+    }
+
+    /// The gear a base has for one place, in menu order.
+    pub(super) fn gear(&self, base: usize, place: Option<GearSlot>) -> impl Iterator<Item = Choice> + '_ {
+        let slot = self.rules.slots.iter().find(|slot| Some(slot.worn_on) == place);
+        self.bases[base]
+            .gear
+            .iter()
+            .filter(move |gear| slot.is_none_or(|slot| slot.gear.contains(&gear.id)))
+            .copied()
     }
 
     /// Show a session notice when an optional variant failed to load.
@@ -95,33 +203,68 @@ impl Catalog {
         })
     }
 
-    pub(super) fn look<'a>(&'a self, players: &'a Players, seat: Seat) -> &'a Outfit {
-        if players.chosen_look(seat).is_none() {
-            return self.starting_look(seat).unwrap_or(&self.default);
+    pub(super) fn look<'a>(&'a self, players: &Players, seat: Seat) -> &'a Outfit {
+        match players.chosen_look(seat) {
+            None => self.starting_look(seat).unwrap_or(&self.default),
+            Some(saved) => self.find(saved).unwrap_or(&self.default),
         }
-        players.resolved(seat, &self.default, |look| {
-            self.bases.iter().any(|base| {
-                base.choice.id == look.base
-                    && look
-                        .accessory
-                        .as_ref()
-                        .is_none_or(|gear| base.gear.iter().any(|item| item.id == gear))
-            })
-        })
     }
 
-    pub(super) fn indices(&self, look: &Outfit) -> (usize, usize) {
-        let base = self
-            .bases
+    /// The outfit a saved look stands for here. None when a part of it is not offered.
+    pub(super) fn find(&self, saved: &Outfit) -> Option<&Outfit> {
+        let slot = saved
+            .accessory
+            .as_deref()
+            .and_then(|gear| self.rules.slots.iter().find(|slot| slot.gear.contains(&gear)));
+        let mut placed = saved.clone();
+        if let Some(slot) = slot {
+            let gear = placed.accessory.take();
+            if placed.piece(slot.worn_on).is_none() {
+                placed.put(Some(slot.worn_on), gear.as_deref());
+            }
+        }
+        self.outfits.iter().find(|outfit| **outfit == placed)
+    }
+
+    /// `look` with `piece` in one place. Whatever cannot be worn with it comes off.
+    pub(super) fn with_piece(&self, look: &Outfit, place: Option<GearSlot>, piece: Option<&str>) -> Outfit {
+        let mut chosen = Outfit::new(&look.base, None);
+        chosen.put(place, piece);
+        self.add_others(chosen, look, Some(place))
+    }
+
+    /// Another base in the same gear, as far as it is made for that base.
+    pub(super) fn with_base(&self, look: &Outfit, base: usize) -> Outfit {
+        self.add_others(Outfit::new(self.bases[base].choice.id, None), look, None)
+    }
+
+    /// Add every piece of `look` that `outfit` has room for and can be worn with.
+    fn add_others(&self, mut outfit: Outfit, look: &Outfit, chosen: Option<Option<GearSlot>>) -> Outfit {
+        let mut whole = outfit.clone();
+        for (place, _) in self.places().filter(|(place, _)| chosen != Some(*place)) {
+            whole.put(place, look.piece_in(place));
+        }
+        // All of it may have art where some part of it has none.
+        if self.outfits.contains(&whole) {
+            return whole;
+        }
+        for (place, _) in self.places() {
+            if chosen != Some(place) && look.piece_in(place).is_some() {
+                let mut fuller = outfit.clone();
+                fuller.put(place, look.piece_in(place));
+                if self.outfits.contains(&fuller) {
+                    outfit = fuller;
+                }
+            }
+        }
+        outfit
+    }
+
+    pub(super) fn base_index(&self, look: &Outfit) -> usize {
+        self.bases
             .iter()
             .position(|base| base.choice.id == look.base)
-            .unwrap_or(0);
-        let gear = self.bases[base]
-            .gear
-            .iter()
-            .position(|item| Some(item.id) == look.accessory.as_deref())
-            .map_or(0, |index| index + 1);
-        (base, gear)
+            .unwrap_or(0)
     }
 }
 
@@ -192,23 +335,44 @@ impl Preview<'_> {
         let Some(cell) = self.cell(sheet, clip) else {
             return;
         };
-        let cell_pixels = rotation.oriented_size(cell_pixels);
-        let fit = (self.bounds.width / cell_pixels.x).min(self.bounds.height / cell_pixels.y);
-        let scale = if fit >= 1.0 { fit.floor() } else { fit };
-        // A half-pixel origin can put the pixel centers on texel boundaries.
-        // Keep the nearest full pixel that still fits the preview.
-        let size = cell_pixels * scale;
-        let target = Rect::centered(self.bounds.center(), size);
-        let density = ui.pixels_per_point();
-        let origin = target.position() * density;
-        let margin = ((self.bounds.size() - size) * 0.5).max(Vec2::ZERO);
-        let adjustment = ((origin.round() - origin) / density).clamp(-margin, margin);
         ui.image_region_rotated(
-            target.translate(adjustment),
+            self.fitted(ui, rotation.oriented_size(cell_pixels)),
             sheet.texture.id,
             Color::new(1., 1., 1., 1.),
             sheet.grid.uv_rect(cell),
             rotation,
         );
+    }
+
+    /// The same preview closer up, so that `part` of a cell fills the area and the rest of it lies
+    /// outside. Both are in pixels, `part` from the cell's top left corner. For art with room
+    /// around it, which the menu's clipping cuts away.
+    #[must_use]
+    pub fn close_up(&self, ui: &UIContext, part: Rect, cell_pixels: Vec2) -> Self {
+        let density = ui.pixels_per_point();
+        let fit = (self.bounds.width / part.width).min(self.bounds.height / part.height);
+        let whole = (fit * density).floor();
+        let scale = if whole >= 1.0 { whole / density } else { fit };
+        let corner = self.bounds.center() - part.center() * scale;
+        Self { bounds: Rect::from_pos_size(corner, cell_pixels * scale), ..*self }
+    }
+
+    /// Where a cell this many pixels in size is drawn: at an integer scale when the viewport
+    /// permits, in the middle, on whole physical pixels. An area made to measure is filled.
+    pub(super) fn fitted(&self, ui: &UIContext, cell_pixels: Vec2) -> Rect {
+        let fit = (self.bounds.width / cell_pixels.x).min(self.bounds.height / cell_pixels.y);
+        let density = ui.pixels_per_point();
+        let physical = fit * density;
+        let is_filled = (self.bounds.size() - cell_pixels * fit).abs().max_element() < 0.001;
+        let is_measured = is_filled && (physical - physical.round()).abs() < 0.001 && physical >= 1.0;
+        let scale = if fit >= 1.0 && !is_measured { fit.floor() } else { fit };
+        // A half-pixel origin can put the pixel centers on texel boundaries.
+        // Keep the nearest full pixel that still fits the preview.
+        let size = cell_pixels * scale;
+        let target = Rect::centered(self.bounds.center(), size);
+        let origin = target.position() * density;
+        let margin = ((self.bounds.size() - size) * 0.5).max(Vec2::ZERO);
+        let adjustment = ((origin.round() - origin) / density).clamp(-margin, margin);
+        target.translate(adjustment)
     }
 }

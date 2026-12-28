@@ -45,3 +45,11 @@ pub(crate) fn frame_picture(base_path: &Path, path: &str, clip: &str) -> Result<
     let picture = imageops::crop_imm(&pixels, left, top, width, height).to_image();
     Ok((picture, SheetLayout { sheet: prepared.sheet, filter: prepared.filter, size: pixels.dimensions() }))
 }
+
+/// [`frame_picture`] for art that is laid over another sheet, with some of its colours exchanged as
+/// `AssetManager::load_dyed_sheet` does.
+pub(crate) fn dyed_frame(base_path: &Path, path: &str, clip: &str, dyes: &[([u8; 3], [u8; 3])]) -> Result<RgbaImage, AssetError> {
+    let (mut picture, _) = frame_picture(base_path, path, clip)?;
+    super::sprite_sheet::dye(&mut picture, dyes);
+    Ok(picture)
+}

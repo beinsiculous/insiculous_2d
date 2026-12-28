@@ -130,7 +130,7 @@ pub trait Game: Sized + 'static {
                 if let Some(tiling) = ctx.world.get::<ecs::SpriteTiling>(entity_id) {
                     super::tiled_sprite::append_tiled_sprite(&renderer_sprite, tiling, ctx.sprites);
                 } else {
-                    ctx.sprites.add_sprite(&renderer_sprite);
+                    super::worn_sprite::append_sprite(ctx.world, entity_id, &renderer_sprite, ctx.sprites);
                 }
             }
         }

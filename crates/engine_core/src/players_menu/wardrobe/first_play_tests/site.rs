@@ -92,16 +92,10 @@ fn a_profile_new_to_this_game_chooses_only_a_look() {
     let mut run = first_site_match(roster, [true, false]);
     assert_eq!(run.game().matches, 0);
     assert!(!run.draws_text("Some outfits are unavailable."));
-    assert!(run
-        .game()
-        .wardrobe
-        .menu
-        .rows()
-        .iter()
-        .all(|row| { !matches!(row, super::super::super::Row::Rename) }));
-    walk_to(&mut run, "Look   Egg");
-    run.tap(KeyCode::ArrowRight);
-    choose(&mut run, "Play");
+    assert_eq!(step(&run), Step::Look);
+    pick(&mut run, Control::Choice(1));
+    pick(&mut run, Control::Next);
+    go_on(&mut run);
     assert_eq!(run.game().matches, 1);
     let look = json!({"base": "pear", "accessory": null});
     assert_eq!(
@@ -114,7 +108,7 @@ fn a_profile_new_to_this_game_chooses_only_a_look() {
 fn a_new_player_is_saved_under_the_name_the_page_gives_them() {
     let page = Page::answering(&[Ok("quiet-green-kettle"), Ok("quiet-green-kettle")]);
     let mut run = first_site_match(page.open(json!([]), "", Roster::default()), [true, false]);
-    choose(&mut run, "Play");
+    go_on(&mut run);
     assert_eq!(run.game().matches, 1);
     let request = &page.requests()[0];
     assert_eq!(request["profile"], Value::Null);
@@ -136,7 +130,7 @@ fn a_new_player_is_saved_under_the_name_the_page_gives_them() {
 fn a_save_the_page_refuses_is_sent_again_only_when_asked() {
     let page = Page::answering(&[Err("storage is full"), Ok("quiet-green-kettle")]);
     let mut run = first_site_match(page.open(json!([]), "", Roster::default()), [true, false]);
-    choose(&mut run, "Play");
+    go_on(&mut run);
     assert_eq!(run.game().matches, 0);
     for _ in 0..5 {
         run.step(0.016, &[]);
@@ -151,7 +145,7 @@ fn a_save_the_page_refuses_is_sent_again_only_when_asked() {
 fn a_page_that_has_not_answered_holds_the_match() {
     let page = Page::default();
     let mut run = first_site_match(page.open(json!([]), "", Roster::default()), [true, false]);
-    choose(&mut run, "Play");
+    go_on(&mut run);
     for _ in 0..5 {
         run.step(0.016, &[]);
     }
@@ -172,7 +166,7 @@ fn a_second_player_is_offered_the_other_profiles_and_never_the_first_ones() {
     let menu = &run.game().wardrobe.menu;
     let draft = menu.draft.as_ref().unwrap();
     assert_eq!(draft.selected(Seat::Two).unwrap().name(), "loud-red-pan");
-    choose(&mut run, "Play");
+    go_on(&mut run);
     assert_eq!(run.game().matches, 1);
     assert_eq!(labels(&mut run), ["EM", "LR"]);
     assert!(
@@ -186,16 +180,21 @@ fn a_look_from_before_profiles_can_be_worn_and_its_file_is_left_alone() {
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join("players.json");
     let old = r#"{"version":1,"next_id":2,"profiles":[
-        {"id":1,"name":"Rye","outfit":{"base":"pear","accessory":null}}],"seats":[null,null]}"#;
+        {"id":1,"name":"Rye","outfit":{"base":"pear","accessory":"hat"}}],"seats":[null,null]}"#;
     std::fs::write(&file, old).unwrap();
     let page = Page::answering(&[Ok("quiet-green-kettle")]);
     let roster = page.open(json!([]), "", Roster::at(&file));
-    let mut run = first_site_match(roster, [true, false]);
-    walk_to(&mut run, "Use an earlier player");
-    run.tap(KeyCode::ArrowRight);
-    assert!(run.draws_text("<  Use an earlier player   Rye  >"));
-    choose(&mut run, "Play");
-    assert_eq!(page.requests()[0]["look"]["base"], "pear");
+    let mut run = launch_with(roster, [true, false], &[HAT], GearRules::default());
+    run.context(|game, ctx| game.ask(ctx));
+    run.step(0.016, &[]);
+    pick(&mut run, Control::Tab(Step::Look));
+    let last = run.game().wardrobe.menu.controls().iter().filter(|control| matches!(control, Control::Choice(_))).count() - 1;
+    let name = run.context(|game, ctx| game.wardrobe.menu.choice_name(last, ctx.strings));
+    assert_eq!(name, "Rye");
+    pick(&mut run, Control::Choice(last));
+    pick(&mut run, Control::Next);
+    go_on(&mut run);
+    assert_eq!(page.requests()[0]["look"], json!({"base": "pear", "accessory": "hat"}));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), old);
 }
 
@@ -203,7 +202,7 @@ fn a_look_from_before_profiles_can_be_worn_and_its_file_is_left_alone() {
 fn a_refused_save_waits_for_a_retry_even_when_something_else_changes() {
     let page = Page::answering(&[Err("storage is full")]);
     let mut run = first_site_match(page.open(json!([]), "", Roster::default()), [true, false]);
-    choose(&mut run, "Play");
+    go_on(&mut run);
     choose(&mut run, "Continue");
     assert_eq!(run.game().matches, 1);
     let menu = &mut run.game_mut().wardrobe.menu;
@@ -220,8 +219,8 @@ fn a_refused_save_waits_for_a_retry_even_when_something_else_changes() {
 fn a_seat_taken_by_a_phone_during_a_save_starts_nothing() {
     let page = Page::default();
     let mut run = first_site_match(page.open(json!([]), "", Roster::default()), [true, true]);
-    choose(&mut run, "Play");
-    choose(&mut run, "Play");
+    go_on(&mut run);
+    go_on(&mut run);
     assert_eq!(page.requests().len(), 2);
     run.step(0.016, &[InputEvent::RemoteSeatsChanged { seat_mask: 0b10 }]);
     assert!(run.game().wardrobe.is_open());
@@ -237,7 +236,7 @@ fn an_answer_that_names_someone_else_is_a_failed_save() {
     let profiles = json!([{"id": "brave-little-toaster"}, complete("loud-red-pan", "LR", "gold")]);
     let roster = page.open(profiles, "brave-little-toaster", Roster::default());
     let mut run = first_site_match(roster, [true, false]);
-    choose(&mut run, "Play");
+    go_on(&mut run);
     assert_eq!(run.game().matches, 0);
     let players = run.game().wardrobe.menu.players();
     assert_eq!(players.profiles()[0].name(), "brave-little-toaster");
@@ -253,6 +252,6 @@ fn a_new_profile_starts_in_what_its_seat_last_wore_here() {
     let page = Page::answering(&[Ok("quiet-green-kettle")]);
     let roster = page.open(json!([]), "", Roster::at(&file));
     let mut run = first_site_match(roster, [true, false]);
-    choose(&mut run, "Play");
+    go_on(&mut run);
     assert_eq!(page.requests()[0]["look"]["base"], "pear");
 }

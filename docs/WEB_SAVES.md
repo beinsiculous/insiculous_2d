@@ -139,6 +139,11 @@ native game asks for before that player's first match. Files from before they ex
 and an engine from before them reads a file that has them as damaged. A game in a browser never writes
 them: there they belong to the website's profiles, below.
 
+An outfit may also have `body`, `neck` and `head`, one piece of gear each, for a game whose gear is worn
+in several places. An engine from before them reads a file that has them as damaged, too, and leaves it as it
+is. `accessory` is for a game with one piece at a time.
+A missing or null piece means bare there, or whatever that game's characters wear by default.
+
 A null seat is Guest. A null accessory means bare. The two seats cannot
 reference the same ID. The next ID increases across removals. Up to 16
 names of 1–16 characters use the shared picker repertoire. The game checks
@@ -173,7 +178,8 @@ are not a game's own. The shape is `crates/engine_core/fixtures/player-identity-
 - `code` is one to three characters of `NAME_CHARACTERS`, no space, uppercase. Uppercase it first and
   check it after, since `ß` becomes two letters. `codes.json` beside the shape holds the cases.
 - `color` is one of `green`, `gold`, `sky`, `pink`, `violet`, `orange`, `mint` and `lemon`.
-- `looks` maps a slug to that game's outfit. A profile with none has not played it yet.
+- `looks` maps a slug to that game's outfit: `base`, `accessory`, and any of `body`, `neck` and `head`. A
+  profile with none has not played it yet.
 
 Any of the last three can be missing. A bad value is dropped alone. A damaged document, or one of
 another version, reads as no profiles.
@@ -328,4 +334,17 @@ game built without the `player-menu` feature.
 ```json
 {"version":1,"looks":[{"id":"grape","label":"Grape","picture":"wardrobe/grape.png",
   "gear":[{"id":"gingham","label":"Gingham","picture":"wardrobe/grape.gingham.png"}]}]}
+```
+
+A game whose gear is worn in several places lists them. `slots` names the places, in the order a menu shows
+them. Whatever that order is, lay pieces over the body as `body`, `neck`, then `head`. Each piece then says its `slot` and has a `layer`, a picture of the piece alone, to lay over the
+look's `body`, the character with nothing on. `picture` is still each look or piece shown by itself. `clashes`
+lists pairs of ids that cannot be worn together. A reader that knows none of these still has a correct picture
+of every piece on its own.
+
+```json
+{"version":1,"slots":[{"id":"neck","label":"Lid"},{"id":"head","label":"Topping"}],
+  "looks":[{"id":"grape","label":"Grape","picture":"wardrobe/grape.png","body":"wardrobe/grape.only.body.png",
+    "gear":[{"id":"gold","label":"Gold lid","picture":"wardrobe/grape.gold.png","slot":"neck",
+      "layer":"wardrobe/grape.gold.layer.png"}]}]}
 ```

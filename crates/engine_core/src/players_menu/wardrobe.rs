@@ -1,5 +1,5 @@
 //! Keep the catalog and the art that passed the game's compatibility checks together.
-use super::{Base, Catalog, Choice, Entry, Outcome, PlayersMenu, Preview};
+use super::{Base, Catalog, Choice, Entry, GearRules, Outcome, PlayersMenu, Preview};
 use crate::{
     contexts::GameContext,
     players::{Outfit, Roster, Seat},
@@ -40,35 +40,37 @@ impl<Art> Wardrobe<Art> {
         roster: Roster,
         bases: impl IntoIterator<Item = Base>,
         poses: &[Choice],
+        load: impl FnMut(&Outfit) -> Option<Art>,
+    ) -> Option<Self> {
+        Self::load_with_rules(roster, bases, poses, GearRules::default(), load)
+    }
+
+    /// [`load`](Self::load) for a game whose players wear a piece in each of several slots. It is
+    /// asked for the art of every combination the rules allow, after that of each piece alone, so
+    /// keep what a piece loads and use it again.
+    pub fn load_with_rules(
+        roster: Roster,
+        bases: impl IntoIterator<Item = Base>,
+        poses: &[Choice],
+        rules: GearRules,
         mut load: impl FnMut(&Outfit) -> Option<Art>,
     ) -> Option<Self> {
-        let mut outfits = Vec::new();
-        let mut available = Vec::new();
-        let mut missing = false;
-        for Base {
-            choice,
-            gear: accessories,
-        } in bases
-        {
-            let bare = Outfit::new(choice.id, None);
-            let Some(art) = load(&bare) else {
-                missing = true;
+        let catalog = Catalog::with_rules(bases.into_iter().collect(), poses.to_vec(), rules)?;
+        let mut outfits: Vec<(Outfit, Art)> = Vec::new();
+        let mut absent: Vec<&Outfit> = Vec::new();
+        for outfit in catalog.outfits() {
+            // Nothing can be worn with a piece whose own art is missing, or on such a look.
+            if absent.iter().any(|part| part.is_part_of(outfit)) {
                 continue;
-            };
-            outfits.push((bare, art));
-            let mut gear = Vec::new();
-            for item in accessories {
-                let look = Outfit::new(choice.id, Some(item.id));
-                if let Some(art) = load(&look) {
-                    outfits.push((look, art));
-                    gear.push(item);
-                } else {
-                    missing = true;
-                }
             }
-            available.push(Base { choice, gear });
+            match load(outfit) {
+                Some(art) => outfits.push((outfit.clone(), art)),
+                None if outfit.pieces().count() <= 1 => absent.push(outfit),
+                // Two pieces that fail together say nothing about either in other company.
+                None => {}
+            }
         }
-        let catalog = Catalog::new(available, poses.to_vec())?.with_missing_art(missing);
+        let catalog = catalog.keep(outfits.iter().map(|(outfit, _)| outfit.clone()).collect())?;
         Some(Self {
             menu: PlayersMenu::new(roster, catalog),
             outfits,
@@ -160,7 +162,7 @@ impl<Art> Wardrobe<Art> {
     pub fn draw(
         &self,
         ctx: &mut GameContext,
-        draw: impl FnOnce(&mut UIContext, Preview<'_>, &Art),
+        mut draw: impl FnMut(&mut UIContext, Preview<'_>, &Art),
     ) {
         self.menu.draw(ctx, |ui, preview| {
             let art = self.art(preview.look);

@@ -78,20 +78,16 @@ impl SiteProfiles {
 }
 
 fn identity(entry: &Value, slug: &str) -> PlayerIdentity {
-    let look = &entry["looks"][slug];
-    let outfit = look["base"].as_str().and_then(|base| match &look["accessory"] {
-        Value::Null => Some(Outfit::new(base, None)),
-        accessory => accessory.as_str().map(|accessory| Outfit::new(base, Some(accessory))),
-    });
     PlayerIdentity {
         code: entry["code"].as_str().and_then(PlayerCode::parse),
         color: entry["color"].as_str().and_then(PlayerColor::from_id),
-        outfit: outfit.filter(Outfit::valid),
+        outfit: Outfit::read(&entry["looks"][slug]),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::GearSlot;
     use super::*;
 
     const DOCUMENT: &str = include_str!("../../fixtures/player-identity-v1/player.json");
@@ -103,7 +99,11 @@ mod tests {
         let active = site.active().unwrap();
         assert_eq!(active.id, "brave-little-toaster");
         assert_eq!(active.identity, PlayerIdentity::from_text("EM", "sky", "grape", "gingham"));
-        assert_eq!(site.profiles()[1].identity.outfit, None);
+        let worn = site.profiles()[1].identity.outfit.as_ref().unwrap();
+        assert_eq!((worn.base.as_str(), worn.accessory.as_deref()), ("strawberry", None));
+        assert_eq!(worn.piece(GearSlot::Neck), Some("gold"));
+        assert_eq!(worn.piece(GearSlot::Head), Some("crown"));
+        assert_eq!(worn.piece(GearSlot::Body), None);
         assert_eq!(site.profiles()[2].identity, PlayerIdentity::default());
 
         let tong = SiteProfiles::parse(DOCUMENT, "tong");

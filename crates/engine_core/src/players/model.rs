@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(any(target_arch = "wasm32", all(test, feature = "player-menu")))]
 use super::SiteProfile;
-use super::{PlayerCode, PlayerColor, PlayerIdentity};
+use super::{Outfit, PlayerCode, PlayerColor, PlayerIdentity};
 
 /// Maximum number of named players in one game on this device.
 pub const PROFILE_LIMIT: usize = 16;
@@ -14,7 +14,7 @@ pub const NAME_LIMIT: usize = 16;
 pub const NAME_CHARACTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -'ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÕÖØÙÚÛÜÝßàáâãäåæçèéêëìíîïñòóôõöøùúûüýÿ";
 const ID_LENGTH: usize = 64;
 
-fn valid_key(key: &str) -> bool {
+pub(super) fn valid_key(key: &str) -> bool {
     (1..=ID_LENGTH).contains(&key.len())
         && key
             .bytes()
@@ -30,33 +30,15 @@ fn valid_name(name: &str) -> bool {
             .all(|character| NAME_CHARACTERS.contains(character))
 }
 
-/// An outfit is a pair of game-defined identifiers. No accessory means bare.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Outfit {
-    /// Stable base identifier, independent of its translated label.
-    pub base: String,
-    /// Optional compatible piece of gear.
-    pub accessory: Option<String>,
-}
-
-impl Outfit {
-    /// Build a look from catalog keys.
-    pub fn new(base: &str, accessory: Option<&str>) -> Self {
-        Self {
-            base: base.into(),
-            accessory: accessory.map(str::to_owned),
-        }
-    }
-
-    pub(crate) fn valid(&self) -> bool {
-        valid_key(&self.base) && self.accessory.as_deref().is_none_or(valid_key)
-    }
-}
-
 /// Stable within one roster, even across renames and removals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileId(u32);
+
+impl std::fmt::Display for ProfileId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
 
 /// A saved local player.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,7 +82,7 @@ impl Profile {
     }
     /// Stable number remains visible even when two names look identical.
     pub fn label(&self) -> String {
-        format!("{} ({})", self.name, self.id.0)
+        format!("{} ({})", self.name, self.id)
     }
     /// What they go by in play. A player saved by an earlier version has none.
     pub fn code(&self) -> Option<&PlayerCode> {
@@ -138,6 +120,16 @@ pub enum Seat {
     One,
     /// Second human.
     Two,
+}
+
+impl Seat {
+    /// The other of the two.
+    pub fn other(self) -> Self {
+        match self {
+            Self::One => Self::Two,
+            Self::Two => Self::One,
+        }
+    }
 }
 
 /// Localizable reasons an edit was refused.

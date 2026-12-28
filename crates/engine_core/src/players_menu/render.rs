@@ -111,7 +111,7 @@ impl Layout {
     }
 }
 
-fn label(ui: &mut UIContext, text: &str, bounds: Rect, color: Color, size: f32, kind: Label) {
+pub(super) fn label(ui: &mut UIContext, text: &str, bounds: Rect, color: Color, size: f32, kind: Label) {
     let available = (bounds.width - 10.).max(0.);
     let (text, size) = super::names::fit_label(ui, text, available, size, kind);
     ui.label_in_bounds_styled(&text, bounds, TextAlign::Center, color, size, 0.);
@@ -161,9 +161,11 @@ impl PlayersMenu {
     pub fn draw(
         &self,
         ctx: &mut GameContext,
-        draw_preview: impl FnOnce(&mut UIContext, Preview<'_>),
+        mut draw_preview: impl FnMut(&mut UIContext, Preview<'_>),
     ) {
-        if self.is_open() {
+        if self.is_creating() {
+            ctx.at_menu_scale(|ctx| self.draw_creator(ctx, &mut draw_preview));
+        } else if self.is_open() {
             ctx.at_menu_scale(|ctx| self.draw_panel(ctx, draw_preview));
         }
     }
@@ -184,15 +186,9 @@ impl PlayersMenu {
         };
         let identity = self.identity(ctx.strings);
         let message = self.message(ctx.strings, ctx.touch.is_shown());
-        let naming = self.is_typing();
-        let heading = if self.screen == Screen::Code {
-            ctx.strings.tr_or("players.code", "Code").to_owned()
-        } else if naming {
+        let naming = matches!(self.screen, Screen::Name(_));
+        let heading = if naming {
             ctx.strings.tr_or("players.name", "Name").to_owned()
-        } else if self.fresh.is_some() {
-            ctx.strings
-                .tr_or("players.make", "Make your player")
-                .to_owned()
         } else {
             format!("{title}     {identity}")
         };
@@ -276,19 +272,6 @@ impl PlayersMenu {
                 Label::Ordinary
             };
             label(ui, &value, bounds, text, 17., kind);
-            if let Some(color) = self
-                .chosen_color(draft)
-                .filter(|_| rows[index] == Row::Color)
-            {
-                let swatch = Rect::new(
-                    bounds.x + 6.,
-                    bounds.y + 6.,
-                    bounds.height - 12.,
-                    bounds.height - 12.,
-                );
-                ui.rect_rounded(swatch, BACKGROUND, 4.);
-                ui.rect_rounded(swatch.expand(-2.), color.color(), 3.);
-            }
         }
         ui.pop_clip_rect();
         if labels.len() > layout.count {
@@ -325,6 +308,7 @@ impl PlayersMenu {
             focus: self.focus,
             message,
             name: naming.then(|| self.name.clone()),
+            ..View::default()
         });
     }
 }
