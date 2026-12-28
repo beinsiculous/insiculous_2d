@@ -139,7 +139,7 @@ pub enum EditError {
     Name,
     /// The code is empty, too long or unsupported.
     Code,
-    /// Both local players would have this code.
+    /// Someone else playing here has this code.
     SharedCode,
     /// The roster or its ID space is full.
     Full,

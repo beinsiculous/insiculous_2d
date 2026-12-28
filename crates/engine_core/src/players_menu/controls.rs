@@ -242,7 +242,7 @@ impl PlayersMenu {
                 }
                 EditError::SharedCode => strings.tr_or(
                     "players.sharedCode",
-                    "Both players have this code. Change one.",
+                    "Someone has these letters. Pick others.",
                 ),
                 EditError::Outfit => {
                     strings.tr_or("players.invalidOutfit", "This outfit is unavailable.")

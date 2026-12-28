@@ -13,7 +13,7 @@ use input::{InputEvent, InputHandler, PlayerId};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::wasm_bindgen;
 
-use crate::players::{PlayerIdentity, SeatIdentities};
+use crate::players::{PlayerColor, PlayerIdentity, SeatIdentities};
 
 /// Cap on queued remote input events waiting for the next frame so a flooded
 /// host bridge cannot grow unboundedly while a tab is throttled or hidden.
@@ -21,6 +21,14 @@ const MAX_PENDING_REMOTE_EVENTS: usize = 256;
 /// Cap on queued room changes. They wait apart from input: a flood of packets into a hidden tab
 /// must never push out the one report that a guest left.
 const MAX_PENDING_SEAT_CHANGES: usize = 32;
+
+/// Someone at this machine, as the page is told of them.
+#[derive(serde::Serialize)]
+struct LocalPlayer {
+    seat: u8,
+    label: String,
+    color: PlayerColor,
+}
 
 thread_local! {
     static PENDING_REMOTE_EVENTS: RefCell<VecDeque<InputEvent>> =
@@ -30,6 +38,7 @@ thread_local! {
     /// The newest identity for each seat that has one waiting.
     static PENDING_IDENTITIES: RefCell<[Option<PlayerIdentity>; input::MAX_REMOTE_SEATS]> =
         const { RefCell::new([const { None }; input::MAX_REMOTE_SEATS]) };
+    static LOCAL_PLAYERS: RefCell<Vec<LocalPlayer>> = const { RefCell::new(Vec::new()) };
 }
 
 fn host_page_exited() -> bool {
@@ -154,6 +163,26 @@ pub fn set_guest_identity(seat: u8, code: &str, color: &str, look: &str) {
         }
     });
     wake_host();
+}
+
+/// Who is playing at this machine, as JSON: `[{"seat":0,"label":"EM","color":"sky"}]`, with the label
+/// and color the game draws them in. Empty until a mode with codes has seated someone.
+///
+/// The page holds guests against it, since only the game knows of a second player here. Call it as
+/// `local_players?.()`: bundles built before it lack the export.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+pub fn local_players() -> String {
+    LOCAL_PLAYERS.with(|players| serde_json::to_string(&*players.borrow()).unwrap_or_else(|_| "[]".to_owned()))
+}
+
+/// Keep what [`local_players`] answers with up to date.
+pub(crate) fn report_local_players(identities: &SeatIdentities) {
+    let players = identities.local_players().map(|player| LocalPlayer {
+        seat: player.0,
+        label: identities.label(player),
+        color: identities.color(player),
+    });
+    LOCAL_PLAYERS.with(|reported| *reported.borrow_mut() = players.collect());
 }
 
 /// Seat the identities the page has sent. Runs once this frame's seat changes are in.

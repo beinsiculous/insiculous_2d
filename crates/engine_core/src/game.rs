@@ -530,6 +530,8 @@ impl<G: Game> GameRunner<G> {
         }
         self.update_ui_begin(window_size, delta_time);
         self.initialize_and_update(delta_time, window_size);
+        #[cfg(target_arch = "wasm32")]
+        crate::web::remote_input::report_local_players(&self.identities);
         let ui_commands = self.update_ui_end();
         self.update_input_end();
         ui_commands

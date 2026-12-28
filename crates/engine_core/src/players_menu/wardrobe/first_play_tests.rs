@@ -1,7 +1,7 @@
 //! The screens a player meets before their first match, driven as they would drive them.
 use super::super::{controls::Row, creator::{Control, Step}, Base, Choice, Slot};
 use super::*;
-use crate::{game::Game, game_config::GameConfig, players::{GearSlot, PlayerColor}, test_support::GameHarness};
+use crate::{game::Game, game_config::GameConfig, players::{GearSlot, PlayerCode, PlayerColor, PlayerIdentity}, test_support::GameHarness};
 use input::{prelude::KeyCode, GamepadButton, InputEvent, PlayerId};
 use std::path::Path;
 
@@ -319,11 +319,36 @@ fn two_players_are_asked_in_turn_and_cannot_share_a_code_or_color() {
     go_on(&mut run);
     assert_eq!(run.game().matches, 0);
     assert_eq!(step(&run), Step::Letters);
-    assert!(run.draws_text("Both players have this code. Change one."));
+    assert!(run.draws_text("Someone has these letters. Pick others."));
     type_letters(&mut run, "p1x");
     go_on(&mut run);
     assert_eq!(run.game().matches, 1);
     assert_eq!(labels(&mut run), ["P1", "P1X"]);
+}
+
+#[test]
+fn nobody_here_can_take_the_letters_of_a_guest() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("players.json");
+    let mut run = first_match(&file, [true, false]);
+    go_on(&mut run);
+    let saved = || std::fs::read_to_string(&file).unwrap();
+    run.step(0.016, &[InputEvent::RemoteSeatsChanged { seat_mask: 0b1000 }]);
+    run.context(|game, ctx| {
+        let guest = PlayerIdentity { code: PlayerCode::parse("jo"), ..Default::default() };
+        ctx.identities.set_guest(PlayerId(3), guest);
+        assert!(game.wardrobe.open(ctx, Entry::Pause([true, false])));
+    });
+    run.step(0.016, &[]);
+    type_letters(&mut run, "jo");
+    pick(&mut run, Control::Close);
+    assert!(run.game().wardrobe.is_open());
+    assert!(run.draws_text("Someone has these letters. Pick others."));
+    assert!(!saved().contains("JO"));
+    type_letters(&mut run, "joe");
+    pick(&mut run, Control::Close);
+    assert!(!run.game().wardrobe.is_open());
+    assert!(saved().contains("JOE"));
 }
 
 #[test]

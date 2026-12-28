@@ -168,10 +168,18 @@ impl PlayerIdentity {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Holder {
+    #[default]
+    Nobody,
+    Local,
+    Guest,
+}
+
 #[derive(Clone, Debug, Default)]
 struct SeatHolder {
     identity: PlayerIdentity,
-    is_guest: bool,
+    kind: Holder,
     /// Whether nobody else can take this seat's color. Apart from the color asked for, since a
     /// refused request must not give up the color the seat keeps.
     keeps_color: bool,
@@ -195,21 +203,21 @@ impl SeatIdentities {
     /// Seat a player at this machine. Returns whether they got the color they asked for: one that
     /// another player chose first stays with them, and this seat keeps the color it has.
     pub fn set_local(&mut self, player: PlayerId, identity: PlayerIdentity) -> bool {
-        self.set(player, identity, false)
+        self.set(player, identity, Holder::Local)
     }
 
     /// [`set_local`](Self::set_local) for a guest, who is forgotten once they have left.
     pub fn set_guest(&mut self, player: PlayerId, identity: PlayerIdentity) -> bool {
-        self.set(player, identity, true)
+        self.set(player, identity, Holder::Guest)
     }
 
-    fn set(&mut self, player: PlayerId, identity: PlayerIdentity, is_guest: bool) -> bool {
+    fn set(&mut self, player: PlayerId, identity: PlayerIdentity, kind: Holder) -> bool {
         let seat = player.index();
         if seat >= MAX_REMOTE_SEATS {
             return false;
         }
         let wanted = identity.color;
-        self.holders[seat] = SeatHolder { identity, is_guest, keeps_color: wanted.is_some() };
+        self.holders[seat] = SeatHolder { identity, kind, keeps_color: wanted.is_some() };
         let Some(wanted) = wanted else { return true };
         let Some(owner) = self.colors.iter().position(|&color| color == wanted) else { return false };
         if owner != seat && self.holders[owner].keeps_color {
@@ -232,7 +240,7 @@ impl SeatIdentities {
         for seat in 0..MAX_REMOTE_SEATS {
             let player = PlayerId(seat as u8);
             // A seat with no departure to time was never taken, so its guest is not coming back.
-            let has_left = self.holders[seat].is_guest
+            let has_left = self.holders[seat].kind == Holder::Guest
                 && !room.seat_connected(player)
                 && room.seconds_since_seat_left(player).is_none_or(|seconds| seconds >= GUEST_GRACE_SECONDS);
             if has_left || room.seat_just_connected(player) {
@@ -269,18 +277,19 @@ impl SeatIdentities {
         crate::room_cue::RoomCue::identity(player, label, self.color(player).hex())
     }
 
-    /// The first two of `players` who would be labelled alike, a code of `P1` beside a player 1
-    /// without one included. A match cannot start while there are any.
-    pub fn shared_code(&self, players: impl IntoIterator<Item = PlayerId>) -> Option<(PlayerId, PlayerId)> {
-        let mut seen: Vec<(PlayerId, String)> = Vec::new();
-        for player in players {
-            let label = self.label(player);
-            if let Some(&(first, _)) = seen.iter().find(|(other, taken)| *other != player && *taken == label) {
-                return Some((first, player));
-            }
-            seen.push((player, label));
-        }
-        None
+    /// What guests are labelled, a `P4` without a code included. Nobody at this machine may take one.
+    pub fn guest_codes(&self) -> Vec<PlayerCode> {
+        self.held_by(Holder::Guest).filter_map(|player| PlayerCode::parse(&self.label(player))).collect()
+    }
+
+    /// Everyone playing at this machine.
+    pub fn local_players(&self) -> impl Iterator<Item = PlayerId> + '_ {
+        self.held_by(Holder::Local)
+    }
+
+    fn held_by(&self, kind: Holder) -> impl Iterator<Item = PlayerId> + '_ {
+        let seats = self.holders.iter().enumerate();
+        seats.filter(move |(_, holder)| holder.kind == kind).map(|(seat, _)| PlayerId(seat as u8))
     }
 }
 
@@ -421,18 +430,20 @@ mod tests {
     }
 
     #[test]
-    fn two_players_who_would_be_labelled_alike_are_named() {
+    fn players_here_and_guests_are_told_apart() {
         let mut seats = SeatIdentities::default();
-        let everyone = || (0..4).map(PlayerId);
-        assert_eq!(seats.shared_code(everyone()), None);
+        assert_eq!(seats.local_players().count(), 0);
         seats.set_local(PlayerId(0), named("em", None));
-        seats.set_guest(PlayerId(3), named("EM", None));
-        assert_eq!(seats.shared_code(everyone()), Some((PlayerId(0), PlayerId(3))));
-        assert_eq!(seats.shared_code([PlayerId(0), PlayerId(1)]), None);
-        assert_eq!(seats.shared_code([PlayerId(0), PlayerId(0)]), None, "a player is not their own rival");
-
-        seats.set_guest(PlayerId(3), named("p2", None));
-        assert_eq!(seats.shared_code(everyone()), Some((PlayerId(1), PlayerId(3))));
+        seats.set_local(PlayerId(1), named("", None));
+        seats.set_guest(PlayerId(3), named("jo", None));
+        seats.set_guest(PlayerId(4), named("", None));
+        assert_eq!(seats.local_players().collect::<Vec<_>>(), [PlayerId(0), PlayerId(1)]);
+        assert_eq!(seats.guest_codes(), ["JO", "P5"].map(|code| PlayerCode::parse(code).unwrap()));
+        seats.clear(PlayerId(0));
+        seats.clear(PlayerId(3));
+        seats.clear(PlayerId(4));
+        assert_eq!(seats.local_players().collect::<Vec<_>>(), [PlayerId(1)]);
+        assert!(seats.guest_codes().is_empty());
     }
 
     #[test]

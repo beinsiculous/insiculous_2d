@@ -23,6 +23,7 @@ impl PlayersMenu {
     pub(in crate::players_menu) fn begin_creating(&mut self, ctx: &GameContext, seat: Seat) {
         self.creator.is_pointing = ctx.touch.is_shown() && !self.gamepad_hint;
         self.creator.opened_as = self.draft.clone();
+        self.guest_codes = ctx.identities.guest_codes();
         self.ask(seat);
     }
 
@@ -46,6 +47,7 @@ impl PlayersMenu {
 
     pub(in crate::players_menu) fn update_creator(&mut self, ctx: &mut GameContext, command: Option<Command>) -> Outcome {
         ctx.cover_screen();
+        self.guest_codes = ctx.identities.guest_codes();
         self.creator.hop = (self.creator.hop - ctx.delta_time).max(0.);
         let input = ctx.input;
         let is_typing = self.creator.step == Step::Letters;
@@ -180,11 +182,11 @@ impl PlayersMenu {
             self.go_to(step);
             return Outcome::Editing;
         }
-        if player::shares_code(self.draft.as_ref(), self.local) {
-            return self.refuse_shared_code();
+        if let Some(seat) = self.seat_sharing_code() {
+            return self.refuse_shared_code(seat);
         }
         if matches!(self.entry, Entry::FirstPlay(_)) {
-            if let Some(next) = self.draft.as_ref().and_then(|draft| player::unready_seat(draft, self.local)) {
+            if let Some(next) = self.draft.as_ref().and_then(|draft| player::unready_seat(draft, self.local, &self.guest_codes)) {
                 self.ask(next);
                 return Outcome::Editing;
             }
@@ -199,13 +201,23 @@ impl PlayersMenu {
         if matches!(self.entry, Entry::FirstPlay(_)) || self.draft == self.creator.opened_as {
             return self.finish(ctx, Outcome::Cancelled);
         }
-        if player::shares_code(self.draft.as_ref(), self.local) {
-            return self.refuse_shared_code();
+        if let Some(seat) = self.seat_sharing_code() {
+            return self.refuse_shared_code(seat);
         }
         self.activate(ctx, Row::Apply, 1)
     }
 
-    fn refuse_shared_code(&mut self) -> Outcome {
+    /// Who has to change their letters, starting with the player on screen.
+    fn seat_sharing_code(&self) -> Option<Seat> {
+        [self.seat, Seat::One, Seat::Two]
+            .into_iter()
+            .find(|&seat| player::shares_code(self.draft.as_ref(), self.local, &self.guest_codes, seat))
+    }
+
+    fn refuse_shared_code(&mut self, seat: Seat) -> Outcome {
+        if seat != self.seat {
+            self.ask(seat);
+        }
         self.go_to(Step::Letters);
         self.refuse(EditError::SharedCode)
     }

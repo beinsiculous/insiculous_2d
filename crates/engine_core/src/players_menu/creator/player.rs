@@ -13,7 +13,8 @@ impl PlayersMenu {
     pub(in crate::players_menu) fn open_first_play(&mut self, ctx: &mut GameContext, humans: [bool; 2]) -> bool {
         let entry = Entry::FirstPlay(humans);
         let local = Self::local_seats(ctx, entry);
-        let Some(seat) = unready_seat(self.players(), local) else {
+        let guests = ctx.identities.guest_codes();
+        let Some(seat) = unready_seat(self.players(), local, &guests) else {
             return false;
         };
         if !self.open(ctx, entry) {
@@ -50,7 +51,7 @@ impl PlayersMenu {
         let steps = self.steps();
         let step = first_missing.filter(|step| steps.contains(step)).unwrap_or(Step::Letters);
         self.go_to(step);
-        if shares_code(self.draft.as_ref(), self.local) {
+        if shares_code(self.draft.as_ref(), self.local, &self.guest_codes, seat) {
             self.go_to(Step::Letters);
             self.error = Some(EditError::SharedCode);
         }
@@ -105,7 +106,8 @@ impl PlayersMenu {
         let look = (!profile.has_look()).then_some(look);
         self.creator.letters = profile.code().map_or(String::new(), |code| code.as_str().to_owned());
         let code = profile.code().cloned().unwrap_or_else(|| {
-            let taken: Vec<_> = draft.profiles().iter().filter_map(|other| other.code().cloned()).collect();
+            let known = draft.profiles().iter().filter_map(|other| other.code());
+            let taken: Vec<_> = known.chain(&self.guest_codes).cloned().collect();
             PlayerCode::suggest(profile.name(), &taken)
         });
         self.creator.given_code = Some(code.clone());
@@ -209,20 +211,23 @@ pub(super) fn saved_players(draft: &Players, seat: Seat) -> Vec<ProfileId> {
     draft.profiles().iter().map(Profile::id).filter(|id| Some(*id) != taken).collect()
 }
 
-pub(super) fn shares_code(draft: Option<&Players>, local: [bool; 2]) -> bool {
-    let code = |seat| draft.and_then(|draft| draft.selected(seat)).and_then(Profile::code);
-    local == [true, true] && code(Seat::One).is_some() && code(Seat::One) == code(Seat::Two)
+/// Whether `seat` is played here under a code that the other player here, or a guest, also has.
+pub(super) fn shares_code(draft: Option<&Players>, local: [bool; 2], guests: &[PlayerCode], seat: Seat) -> bool {
+    let code = |seat: Seat| {
+        draft.filter(|_| local[seat as usize]).and_then(|draft| draft.selected(seat)).and_then(Profile::code)
+    };
+    code(seat).is_some_and(|own| code(seat.other()) == Some(own) || guests.contains(own))
 }
 
 fn is_ready(profile: &Profile) -> bool {
     profile.code().is_some() && profile.color().is_some() && profile.has_look()
 }
 
-pub(super) fn unready_seat(players: &Players, local: [bool; 2]) -> Option<Seat> {
+pub(super) fn unready_seat(players: &Players, local: [bool; 2], guests: &[PlayerCode]) -> Option<Seat> {
     [Seat::One, Seat::Two]
         .into_iter()
         .find(|&seat| local[seat as usize] && !players.selected(seat).is_some_and(is_ready))
-        .or_else(|| shares_code(Some(players), local).then_some(Seat::Two))
+        .or_else(|| [Seat::Two, Seat::One].into_iter().find(|&seat| shares_code(Some(players), local, guests, seat)))
 }
 
 pub(super) fn color_name(color: PlayerColor, strings: &Strings) -> &str {
