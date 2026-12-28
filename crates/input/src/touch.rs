@@ -43,14 +43,17 @@ pub struct TouchContact {
 pub struct TouchState {
     contacts: Vec<TouchContact>,
     events: Vec<TouchEvent>,
+    event_serials: Vec<u32>,
+    was_reset: bool,
     controls: RemotePlayerState,
 }
 
 impl TouchState {
-    /// Record one change. A move or an end for a finger that is not down — one whose
-    /// start came before the window lost focus — is dropped, so a finger resting through
-    /// a focus change holds nothing until it is lifted and put down again.
-    pub(crate) fn apply(&mut self, event: TouchEvent) {
+    /// Record one change stamped with its `InputHandler` event serial. A move or an end
+    /// for a finger that is not down — one whose start came before the window lost focus —
+    /// is dropped, so a finger resting through a focus change holds nothing until it is
+    /// lifted and put down again.
+    pub(crate) fn apply_at(&mut self, serial: u32, event: TouchEvent) {
         let known = self.contacts.iter().position(|contact| contact.id == event.id);
         match (event.phase, known) {
             (TouchPhase::Started, None) => {
@@ -65,6 +68,7 @@ impl TouchState {
             (_, None) => return,
         }
         self.events.push(event);
+        self.event_serials.push(serial);
     }
 
     /// The fingers down now, in the order they landed.
@@ -77,24 +81,47 @@ impl TouchState {
         &self.events
     }
 
+    /// This frame's changes paired with their chronological `InputHandler` event serials.
+    pub fn timed_events(&self) -> impl Iterator<Item = (u32, TouchEvent)> + '_ {
+        self.event_serials.iter().copied().zip(self.events.iter().copied())
+    }
+
     /// What the on-screen controls hold.
     pub fn controls(&self) -> &RemotePlayerState {
         &self.controls
+    }
+
+    /// Whether `release_all` ran since the end of the previous frame.
+    pub fn was_reset(&self) -> bool {
+        self.was_reset
     }
 
     /// Lift every finger and release every on-screen control, with no edge.
     pub(crate) fn release_all(&mut self) {
         self.contacts.clear();
         self.events.clear();
+        self.event_serials.clear();
+        self.was_reset = true;
         self.controls = RemotePlayerState::default();
     }
 
-    pub(crate) fn hold_controls(&mut self, action_mask: u32) {
-        self.controls.apply_update(action_mask, 0.0, 0.0);
+    pub(crate) fn hold_control_axes_at(
+        &mut self,
+        serial: u32,
+        action_mask: u32,
+        move_x: f32,
+        move_y: f32,
+        aim_x: f32,
+        aim_y: f32,
+    ) {
+        self.controls
+            .apply_axes_update_at(serial, action_mask, move_x, move_y, aim_x, aim_y);
     }
 
     pub(crate) fn clear_frame_state(&mut self) {
         self.events.clear();
+        self.event_serials.clear();
+        self.was_reset = false;
         self.controls.clear_frame_state();
     }
 }

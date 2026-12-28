@@ -1,0 +1,370 @@
+{
+  "version": 1,
+  "constants": {
+    "dead_zone": 0.18,
+    "ring_fraction": 0.35,
+    "puck_fraction": 0.145
+  },
+  "cases": [
+    {
+      "name": "center touchdown is neutral",
+      "bounds": {
+        "x": 10,
+        "y": 20,
+        "width": 132,
+        "height": 132
+      },
+      "steps": [
+        {
+          "touch": {
+            "x": 76,
+            "y": 86
+          },
+          "expect": {
+            "axes": [
+              0,
+              0
+            ],
+            "deflected": false,
+            "visual_anchor": [
+              76,
+              86
+            ],
+            "visual_puck": [
+              76,
+              86
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "edge touchdown stays neutral until dragged",
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 132,
+        "height": 132
+      },
+      "steps": [
+        {
+          "touch": {
+            "x": 131,
+            "y": 66
+          },
+          "expect": {
+            "axes": [
+              0,
+              0
+            ],
+            "deflected": false,
+            "visual_anchor": [
+              85.8,
+              66
+            ],
+            "visual_puck": [
+              85.8,
+              66
+            ]
+          }
+        },
+        {
+          "touch": {
+            "x": 122,
+            "y": 66
+          },
+          "expect": {
+            "axes": [
+              -0.1860905,
+              0
+            ],
+            "deflected": true,
+            "visual_anchor": [
+              85.8,
+              66
+            ],
+            "visual_puck": [
+              76.8,
+              66
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "inside deadzone stays neutral then small pull crosses deadzone",
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 132,
+        "height": 132
+      },
+      "steps": [
+        {
+          "touch": {
+            "x": 66,
+            "y": 66
+          },
+          "expect": {
+            "axes": [
+              0,
+              0
+            ],
+            "deflected": false,
+            "visual_anchor": [
+              66,
+              66
+            ],
+            "visual_puck": [
+              66,
+              66
+            ]
+          }
+        },
+        {
+          "touch": {
+            "x": 70,
+            "y": 66
+          },
+          "expect": {
+            "axes": [
+              0,
+              0
+            ],
+            "deflected": false,
+            "visual_anchor": [
+              66,
+              66
+            ],
+            "visual_puck": [
+              70,
+              66
+            ]
+          }
+        },
+        {
+          "touch": {
+            "x": 66,
+            "y": 57.882
+          },
+          "expect": {
+            "axes": [
+              0,
+              0.1463415
+            ],
+            "deflected": true,
+            "visual_anchor": [
+              66,
+              66
+            ],
+            "visual_puck": [
+              66,
+              57.882
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "diagonal drag past travel radius follows thumb and negates screen y",
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 132,
+        "height": 132
+      },
+      "steps": [
+        {
+          "touch": {
+            "x": 66,
+            "y": 66
+          },
+          "expect": {
+            "axes": [
+              0,
+              0
+            ],
+            "deflected": false,
+            "visual_anchor": [
+              66,
+              66
+            ],
+            "visual_puck": [
+              66,
+              66
+            ]
+          }
+        },
+        {
+          "touch": {
+            "x": 106,
+            "y": 36
+          },
+          "expect": {
+            "axes": [
+              0.8,
+              0.6
+            ],
+            "deflected": true,
+            "visual_anchor": [
+              84.352,
+              52.236
+            ],
+            "visual_puck": [
+              106,
+              36
+            ]
+          }
+        },
+        {
+          "touch": {
+            "x": 66,
+            "y": 36
+          },
+          "expect": {
+            "axes": [
+              -0.662662,
+              0.5862565
+            ],
+            "deflected": true,
+            "visual_anchor": [
+              84.352,
+              52.236
+            ],
+            "visual_puck": [
+              66,
+              36
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "final lift reversal evaluates at endpoint",
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 100,
+        "height": 100
+      },
+      "steps": [
+        {
+          "touch": {
+            "x": 50,
+            "y": 50
+          },
+          "expect": {
+            "axes": [
+              0,
+              0
+            ],
+            "deflected": false,
+            "visual_anchor": [
+              50,
+              50
+            ],
+            "visual_puck": [
+              50,
+              50
+            ]
+          }
+        },
+        {
+          "touch": {
+            "x": 50,
+            "y": 20
+          },
+          "expect": {
+            "axes": [
+              0,
+              1
+            ],
+            "deflected": true,
+            "visual_anchor": [
+              50,
+              40.5
+            ],
+            "visual_puck": [
+              50,
+              20
+            ]
+          }
+        },
+        {
+          "touch": {
+            "x": 10,
+            "y": 40.5
+          },
+          "expect": {
+            "axes": [
+              -1,
+              0
+            ],
+            "deflected": true,
+            "visual_anchor": [
+              35,
+              40.5
+            ],
+            "visual_puck": [
+              14.5,
+              40.5
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "degenerate bounds never panic",
+      "bounds": {
+        "x": 5,
+        "y": 5,
+        "width": 0.5,
+        "height": 0.5
+      },
+      "steps": [
+        {
+          "touch": {
+            "x": 5.25,
+            "y": 5.25
+          },
+          "expect": {
+            "axes": [
+              0,
+              0
+            ],
+            "deflected": false,
+            "visual_anchor": [
+              5.25,
+              5.25
+            ],
+            "visual_puck": [
+              5.25,
+              5.25
+            ]
+          }
+        },
+        {
+          "touch": {
+            "x": 10,
+            "y": 5.25
+          },
+          "expect": {
+            "axes": [
+              1,
+              0
+            ],
+            "deflected": true,
+            "visual_anchor": [
+              5.25,
+              5.25
+            ],
+            "visual_puck": [
+              6.25,
+              5.25
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

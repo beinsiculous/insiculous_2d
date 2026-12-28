@@ -326,7 +326,8 @@ impl<G: Game> GameRunner<G> {
         #[cfg(feature = "physics")]
         game.register_scripts(scripts.registry_mut());
 
-        let touch = touch::screen_for(&config);
+        let mut touch = touch::screen_for(&config);
+        touch.sync_style(&settings);
 
         Self {
             game,
@@ -503,8 +504,7 @@ impl<G: Game> GameRunner<G> {
         // then process everything FIRST so UI and game logic see fresh state
         // with identical frame semantics across devices.
         self.gamepad_backend.pump(&mut self.input);
-        #[cfg(target_arch = "wasm32")]
-        crate::web::remote_input::drain_remote_input(&mut self.input);
+        app_handler::drain_browser_remote_input(&mut self.input);
         #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
         if let Some(bookmarks) = &mut self.harness.bookmarks {
             bookmarks.begin(

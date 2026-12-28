@@ -29,6 +29,15 @@ pub enum GamepadButton {
     DPadRight,
 }
 
+impl GamepadButton {
+    pub(crate) const ALL: [Self; 16] = [
+        Self::A, Self::B, Self::X, Self::Y,
+        Self::LeftBumper, Self::RightBumper, Self::LeftTrigger, Self::RightTrigger,
+        Self::LeftStick, Self::RightStick, Self::Start, Self::Select,
+        Self::DPadUp, Self::DPadDown, Self::DPadLeft, Self::DPadRight,
+    ];
+}
+
 /// Represents a gamepad axis.
 ///
 /// Stick Y axes follow the gilrs convention: **positive = up**.
@@ -42,6 +51,17 @@ pub enum GamepadAxis {
     RightStickY,
     LeftTrigger,
     RightTrigger,
+}
+
+impl GamepadAxis {
+    pub(crate) const ALL: [Self; 6] = [
+        Self::LeftStickX,
+        Self::LeftStickY,
+        Self::RightStickX,
+        Self::RightStickY,
+        Self::LeftTrigger,
+        Self::RightTrigger,
+    ];
 }
 
 /// Which half of an axis' range counts as "pressed" when an analog axis is
@@ -62,6 +82,105 @@ fn axis_past_threshold(value: f32, direction: AxisDirection, threshold: f32) -> 
     }
 }
 
+/// Discrete cardinal direction selected by a stick driving menus with
+/// release and cone hysteresis so diagonal jitter cannot repeat edges.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum MenuStickDirection {
+    #[default]
+    Neutral,
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl MenuStickDirection {
+    pub(crate) fn bit(self) -> u8 {
+        match self {
+            Self::Neutral => 0,
+            Self::Up => 1 << 0,
+            Self::Down => 1 << 1,
+            Self::Left => 1 << 2,
+            Self::Right => 1 << 3,
+        }
+    }
+}
+
+/// Below this magnitude a latched cardinal menu direction releases back to neutral,
+/// separating release from `AXIS_ACTIVATION_THRESHOLD` (0.50).
+const MENU_RELEASE_THRESHOLD: f32 = 0.35;
+/// Extra axis margin required before a latched diagonal stick switches to the
+/// orthogonal axis while its current axis remains above `MENU_RELEASE_THRESHOLD`.
+const MENU_CONE_HYSTERESIS: f32 = 0.15;
+
+/// Advance a 5-state Schmitt-trigger menu direction from `(x, y)` (`+y` = up).
+/// Ties from neutral break vertical so diagonal pushes scroll menus predictably.
+/// DRY twin: `insiculous_web/src/lib/party-room/guest-session.js::stepMenuDirection`.
+pub(crate) fn step_menu_direction(
+    current: MenuStickDirection,
+    x: f32,
+    y: f32,
+    is_active: impl Fn(f32) -> bool,
+) -> MenuStickDirection {
+    let from_neutral = |axis_x: f32, axis_y: f32| -> MenuStickDirection {
+        let abs_x = axis_x.abs();
+        let abs_y = axis_y.abs();
+        if !is_active(abs_x) && !is_active(abs_y) {
+            MenuStickDirection::Neutral
+        } else if abs_x > abs_y {
+            if axis_x >= 0.0 { MenuStickDirection::Right } else { MenuStickDirection::Left }
+        } else if axis_y >= 0.0 {
+            MenuStickDirection::Up
+        } else {
+            MenuStickDirection::Down
+        }
+    };
+    let advance_axis = |lead: f32, orthogonal: f32, stay, ortho_pos, ortho_neg| -> MenuStickDirection {
+        if is_active((-lead).max(0.0)) {
+            from_neutral(x, y)
+        } else if is_active(orthogonal.abs())
+            && (lead < MENU_RELEASE_THRESHOLD || orthogonal.abs() > lead + MENU_CONE_HYSTERESIS)
+        {
+            if orthogonal >= 0.0 { ortho_pos } else { ortho_neg }
+        } else if lead >= MENU_RELEASE_THRESHOLD {
+            stay
+        } else {
+            MenuStickDirection::Neutral
+        }
+    };
+    match current {
+        MenuStickDirection::Neutral => from_neutral(x, y),
+        MenuStickDirection::Right => advance_axis(
+            x,
+            y,
+            MenuStickDirection::Right,
+            MenuStickDirection::Up,
+            MenuStickDirection::Down,
+        ),
+        MenuStickDirection::Left => advance_axis(
+            -x,
+            y,
+            MenuStickDirection::Left,
+            MenuStickDirection::Up,
+            MenuStickDirection::Down,
+        ),
+        MenuStickDirection::Up => advance_axis(
+            y,
+            x,
+            MenuStickDirection::Up,
+            MenuStickDirection::Right,
+            MenuStickDirection::Left,
+        ),
+        MenuStickDirection::Down => advance_axis(
+            -y,
+            x,
+            MenuStickDirection::Down,
+            MenuStickDirection::Right,
+            MenuStickDirection::Left,
+        ),
+    }
+}
+
 /// Represents the state of a single gamepad
 #[derive(Debug, Default, Clone)]
 pub struct GamepadState {
@@ -76,6 +195,11 @@ pub struct GamepadState {
     /// Axis values as of the end of the previous frame (snapshotted in
     /// [`GamepadState::clear_frame_state`]) — enables axis edge detection.
     prev_axis_values: HashMap<GamepadAxis, f32>,
+    /// Chronological axis updates observed this frame as `(serial, axis, value)`.
+    axis_transitions: Vec<(u32, GamepadAxis, f32)>,
+    /// Left-stick menu direction latched at the end of the previous frame so
+    /// split X and Y axis events arriving in one frame evaluate together.
+    prev_left_stick_menu_dir: MenuStickDirection,
 }
 
 fn trigger_pair_for_button(button: GamepadButton) -> Option<(GamepadButton, GamepadAxis)> {
@@ -133,6 +257,63 @@ impl GamepadState {
         if let Some((trigger_button, trigger_axis)) = trigger_pair_for_axis(axis) {
             self.sync_combined_trigger(trigger_button, trigger_axis);
         }
+    }
+
+    pub(crate) fn update_axis_at(&mut self, serial: u32, axis: GamepadAxis, value: f32) {
+        self.update_axis(axis, value);
+        self.axis_transitions.push((serial, axis, value));
+    }
+
+    /// Value of `axis` as of `target_serial` within the current frame.
+    pub fn axis_value_at_serial(&self, axis: GamepadAxis, target_serial: u32) -> f32 {
+        let mut value = self.prev_axis_value(axis);
+        for &(serial, transition_axis, next_value) in &self.axis_transitions {
+            if serial > target_serial {
+                break;
+            }
+            if transition_axis == axis {
+                value = next_value;
+            }
+        }
+        value
+    }
+
+    pub(crate) fn axis_transitions(&self) -> impl Iterator<Item = (u32, GamepadAxis)> + '_ {
+        self.axis_transitions
+            .iter()
+            .map(|&(serial, axis, _)| (serial, axis))
+    }
+
+    /// Release every currently active source on disconnect while keeping frame-start state
+    /// intact so chronological handoff checks can still evaluate earlier events this frame.
+    pub(crate) fn disconnect_at(
+        &mut self,
+        pad_id: u32,
+        serial: u32,
+    ) -> Vec<crate::input_mapping::InputSource> {
+        let mut released = Vec::new();
+        for button in GamepadButton::ALL {
+            if self.is_source_button_pressed(button) {
+                released.push(crate::input_mapping::InputSource::Gamepad(pad_id, button));
+            }
+        }
+        for axis in GamepadAxis::ALL {
+            let current = self.axis_value(axis);
+            if current != 0.0 {
+                self.axis_transitions.push((serial, axis, 0.0));
+            }
+            for direction in [AxisDirection::Positive, AxisDirection::Negative] {
+                if self.axis_active(axis, direction, AXIS_ACTIVATION_THRESHOLD) {
+                    released.push(crate::input_mapping::InputSource::GamepadAxis(
+                        pad_id, axis, direction,
+                    ));
+                }
+            }
+        }
+        self.buttons.clear_current_only();
+        self.combined_triggers.clear_current_only();
+        self.axis_values.clear();
+        released
     }
 
     /// Check if a button is currently pressed (raw digital button state)
@@ -204,6 +385,18 @@ impl GamepadState {
         *self.prev_axis_values.get(&axis).unwrap_or(&0.0)
     }
 
+    /// Whether the left stick's Schmitt-trigger menu direction just entered `direction`
+    /// this frame, preventing diagonal jitter around 45° or 0.5 from repeating edges.
+    pub fn left_stick_menu_just_activated(&self, direction: MenuStickDirection) -> bool {
+        let current = step_menu_direction(
+            self.prev_left_stick_menu_dir,
+            self.axis_value(GamepadAxis::LeftStickX),
+            self.axis_value(GamepadAxis::LeftStickY),
+            |magnitude| magnitude >= AXIS_ACTIVATION_THRESHOLD,
+        );
+        current == direction && self.prev_left_stick_menu_dir != direction
+    }
+
     /// Check if an axis is currently past `threshold` in `direction`
     pub fn axis_active(&self, axis: GamepadAxis, direction: AxisDirection, threshold: f32) -> bool {
         axis_past_threshold(self.axis_value(axis), direction, threshold)
@@ -241,9 +434,17 @@ impl GamepadState {
     /// Clear per-frame state for the next frame: just-pressed/just-released
     /// button sets, and the previous-frame axis snapshot.
     pub fn clear_frame_state(&mut self) {
+        let next_dir = step_menu_direction(
+            self.prev_left_stick_menu_dir,
+            self.axis_value(GamepadAxis::LeftStickX),
+            self.axis_value(GamepadAxis::LeftStickY),
+            |magnitude| magnitude >= AXIS_ACTIVATION_THRESHOLD,
+        );
         self.buttons.clear_frame_state();
         self.combined_triggers.clear_frame_state();
         self.prev_axis_values.clone_from(&self.axis_values);
+        self.axis_transitions.clear();
+        self.prev_left_stick_menu_dir = next_dir;
     }
 
     /// Drop every held button and axis value without emitting release edges.
@@ -252,6 +453,8 @@ impl GamepadState {
         self.combined_triggers.clear_held();
         self.axis_values.clear();
         self.prev_axis_values.clear();
+        self.axis_transitions.clear();
+        self.prev_left_stick_menu_dir = MenuStickDirection::Neutral;
     }
 }
 
@@ -260,6 +463,9 @@ impl GamepadState {
 pub struct GamepadManager {
     /// States for all connected gamepads
     gamepad_states: HashMap<u32, GamepadState>,
+    /// Pads removed this frame, retained solely until `clear_frame_state` so earlier
+    /// same-frame holds and axis updates remain visible to chronological queries.
+    disconnected_this_frame: HashMap<u32, GamepadState>,
 }
 
 impl GamepadManager {
@@ -270,17 +476,72 @@ impl GamepadManager {
 
     /// Register a new gamepad
     pub fn register_gamepad(&mut self, id: u32) {
-        self.gamepad_states.insert(id, GamepadState::new());
+        self.gamepad_states.insert(id, GamepadState::default());
     }
 
     /// Unregister a gamepad
     pub fn unregister_gamepad(&mut self, id: u32) {
-        self.gamepad_states.remove(&id);
+        let _ = self.unregister_gamepad_at(id, 0);
+    }
+
+    pub(crate) fn unregister_gamepad_at(
+        &mut self,
+        id: u32,
+        serial: u32,
+    ) -> Vec<crate::input_mapping::InputSource> {
+        let Some(mut state) = self.gamepad_states.remove(&id) else {
+            return Vec::new();
+        };
+        let released = state.disconnect_at(id, serial);
+        self.disconnected_this_frame.insert(id, state);
+        released
     }
 
     /// Get a reference to a gamepad state
     pub fn get_gamepad(&self, id: u32) -> Option<&GamepadState> {
         self.gamepad_states.get(&id)
+    }
+
+    pub(crate) fn get_frame_start_gamepad(&self, id: u32) -> Option<&GamepadState> {
+        self.disconnected_this_frame
+            .get(&id)
+            .or_else(|| self.gamepad_states.get(&id))
+    }
+
+    pub(crate) fn axis_value_at_serial(
+        &self,
+        id: u32,
+        axis: GamepadAxis,
+        target_serial: u32,
+    ) -> f32 {
+        let mut value = self
+            .get_frame_start_gamepad(id)
+            .map_or(0.0, |pad| pad.prev_axis_value(axis));
+        for state in [self.disconnected_this_frame.get(&id), self.gamepad_states.get(&id)]
+            .into_iter()
+            .flatten()
+        {
+            for &(serial, transition_axis, next_value) in &state.axis_transitions {
+                if serial > target_serial {
+                    break;
+                }
+                if transition_axis == axis {
+                    value = next_value;
+                }
+            }
+        }
+        value
+    }
+
+    pub(crate) fn axis_transitions(&self, id: u32) -> Vec<(u32, GamepadAxis)> {
+        let mut transitions = Vec::new();
+        for state in [self.disconnected_this_frame.get(&id), self.gamepad_states.get(&id)]
+            .into_iter()
+            .flatten()
+        {
+            transitions.extend(state.axis_transitions());
+        }
+        transitions
     }
 
     /// Get a gamepad state, registering it if not yet known.
@@ -309,6 +570,7 @@ impl GamepadManager {
         for state in self.gamepad_states.values_mut() {
             state.clear_frame_state();
         }
+        self.disconnected_this_frame.clear();
     }
 
     /// Drop held buttons and active axes on all connected gamepads without
@@ -317,79 +579,10 @@ impl GamepadManager {
         for state in self.gamepad_states.values_mut() {
             state.clear_held();
         }
+        self.disconnected_this_frame.clear();
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_axis_edges_fire_once_per_crossing_rearm_below_threshold_and_track_each_direction() {
-        let mut pad = GamepadState::new();
-        let axis = GamepadAxis::LeftStickX;
-        let (right, left) = (AxisDirection::Positive, AxisDirection::Negative);
-
-        // Frame 1: pushed right past the threshold — fires; the other direction stays quiet
-        pad.update_axis(axis, 0.8);
-        assert!(pad.axis_just_activated(axis, right, 0.5));
-        assert!(!pad.axis_active(axis, left, 0.5), "a positive deflection must not read as negative");
-        pad.clear_frame_state();
-
-        // Frame 2: still held — active, no re-trigger; a move on another axis
-        // does not disturb this one's value
-        pad.update_axis(axis, 0.9);
-        pad.update_axis(GamepadAxis::LeftStickY, -0.4);
-        assert_eq!(pad.axis_value(axis), 0.9, "axes are stored independently");
-        assert_eq!(pad.axis_value(GamepadAxis::LeftStickY), -0.4);
-        assert!(pad.axis_active(axis, right, 0.5));
-        assert!(!pad.axis_just_activated(axis, right, 0.5));
-        pad.clear_frame_state();
-
-        // Frame 3: released back inside the threshold — deactivation edge
-        pad.update_axis(axis, 0.1);
-        assert!(pad.axis_just_deactivated(axis, right, 0.5));
-        pad.clear_frame_state();
-
-        // Frame 4: pushed again — re-armed, fires again
-        pad.update_axis(axis, 0.7);
-        assert!(pad.axis_just_activated(axis, right, 0.5));
-        pad.clear_frame_state();
-
-        // Frame 5: swung hard right → hard left in one frame — each direction
-        // reports its own edge, and only the negative side is active
-        pad.update_axis(axis, -0.9);
-        assert!(pad.axis_active(axis, left, 0.5));
-        assert!(!pad.axis_active(axis, right, 0.5));
-        assert!(pad.axis_just_activated(axis, left, 0.5));
-        assert!(pad.axis_just_deactivated(axis, right, 0.5));
-    }
-
-    #[test]
-    fn test_manager_reflects_registration_and_clears_frame_state_on_every_pad() {
-        let mut manager = GamepadManager::new();
-        manager.register_gamepad(0);
-        manager.register_gamepad(1);
-
-        // `MenuInput` scans every connected pad through `iter`
-        let mut ids: Vec<u32> = manager.iter().map(|(id, _)| id).collect();
-        ids.sort_unstable();
-        assert_eq!(ids, vec![0, 1]);
-        assert_eq!(manager.iter().count(), 2);
-
-        // One end-of-frame call on the manager reaches every pad
-        for id in [0, 1] {
-            let pad = manager.get_or_register(id);
-            pad.handle_button_press(GamepadButton::A);
-        }
-        manager.clear_frame_state();
-        for (id, pad) in manager.iter() {
-            assert!(pad.is_button_pressed(GamepadButton::A), "pad {id} must stay held across the frame");
-            assert!(!pad.is_button_just_pressed(GamepadButton::A), "pad {id} must have its edge cleared");
-        }
-
-        manager.unregister_gamepad(0);
-        assert_eq!(manager.iter().map(|(id, _)| id).collect::<Vec<_>>(), vec![1]);
-        assert!(manager.get_gamepad(0).is_none());
-    }
-}
+#[path = "gamepad_tests.rs"]
+mod tests;

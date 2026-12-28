@@ -415,6 +415,57 @@ impl PlayerBindings {
             .any(|source| source_was_pressed(&source, input))
     }
 
+    pub(super) fn was_active_at_frame_start(&self, action: GameAction, input: &InputHandler) -> bool {
+        self.resolved_sources(action, |_| true)
+            .any(|source| input.was_source_pressed_at_frame_start(&source))
+    }
+
+    pub(super) fn resolved_action_sources(&self, action: GameAction) -> Vec<InputSource> {
+        self.resolved_sources(action, |_| true).collect()
+    }
+
+    /// Whether any bound local source for `action` was active at `release_serial`,
+    /// stayed active through the rest of the frame, and is still held now.
+    pub(super) fn is_held_across_serial(
+        &self,
+        action: GameAction,
+        release_serial: u32,
+        input: &InputHandler,
+    ) -> bool {
+        self.resolved_sources(action, |_| true).any(|source| {
+            if !input.is_source_pressed(&source) {
+                return false;
+            }
+            let mut active_at_release = input.was_source_pressed_at_frame_start(&source);
+            let mut released_after = false;
+            for &(serial, ref transition_source, next_active) in input.local_transitions() {
+                if *transition_source != source {
+                    continue;
+                }
+                if serial <= release_serial {
+                    active_at_release = next_active;
+                } else if !next_active {
+                    released_after = true;
+                }
+            }
+            active_at_release && !released_after
+        })
+    }
+
+    /// Whether any bound local source for `action` transitioned on strictly after `release_serial`.
+    pub(super) fn was_activated_after_serial(
+        &self,
+        action: GameAction,
+        release_serial: u32,
+        input: &InputHandler,
+    ) -> bool {
+        self.resolved_sources(action, |_| true).any(|source| {
+            input.local_transitions().iter().any(|&(serial, ref transition_source, next_active)| {
+                serial > release_serial && *transition_source == source && next_active
+            })
+        })
+    }
+
     /// Stamp this slot with a freshly minted attachment token and sync its base sequence.
     pub(super) fn attach_fresh_token(&mut self) -> (u64, u64) {
         let token = next_slot_token();
@@ -436,6 +487,31 @@ impl PlayerBindings {
         for &source in self.bindings(action) {
             if let PlayerSource::PadAxis(axis, direction) = source {
                 let raw = gamepad.axis_value(axis);
+                let directed = match direction {
+                    crate::gamepad::AxisDirection::Positive => raw.max(0.0),
+                    crate::gamepad::AxisDirection::Negative => (-raw).max(0.0),
+                };
+                max_magnitude = max_magnitude.max(directed);
+            }
+        }
+        max_magnitude
+    }
+
+    /// Maximum positive deflection (`0.0..=1.0`) across `PadAxis` bindings for `action`
+    /// evaluated as of `target_serial` within the current frame.
+    pub(super) fn bound_axis_magnitude_at_serial(
+        &self,
+        action: GameAction,
+        target_serial: u32,
+        input: &InputHandler,
+    ) -> f32 {
+        let Some(pad) = self.pad else {
+            return 0.0;
+        };
+        let mut max_magnitude = 0.0_f32;
+        for &source in self.bindings(action) {
+            if let PlayerSource::PadAxis(axis, direction) = source {
+                let raw = input.gamepads().axis_value_at_serial(pad, axis, target_serial);
                 let directed = match direction {
                     crate::gamepad::AxisDirection::Positive => raw.max(0.0),
                     crate::gamepad::AxisDirection::Negative => (-raw).max(0.0),
@@ -479,6 +555,17 @@ impl PlayerBindings {
     pub(super) fn is_active_digital(&self, action: GameAction, input: &InputHandler) -> bool {
         self.resolved_sources(action, |s| !matches!(s, PlayerSource::PadAxis(..)))
             .any(|source| input.is_source_pressed(&source))
+    }
+
+    /// Whether any non-axis local source bound to `action` was active at or before `target_serial`.
+    pub(super) fn is_active_digital_at_serial(
+        &self,
+        action: GameAction,
+        target_serial: u32,
+        input: &InputHandler,
+    ) -> bool {
+        self.resolved_sources(action, |source| !matches!(source, PlayerSource::PadAxis(..)))
+            .any(|source| input.is_source_active_at_serial(&source, target_serial))
     }
 }
 
