@@ -13,7 +13,7 @@ mod tab;
 mod wardrobe;
 #[cfg(not(target_arch = "wasm32"))]
 pub use listing::WardrobeExportError;
-pub use listing::{ListedGear, ListedLayer, ListedLook, WardrobeListing};
+pub use listing::{ListedCell, ListedGear, ListedLayer, ListedLook, WardrobeListing};
 pub use tab::{route_page_tab, TabUse};
 pub use wardrobe::{SheetLook, Wardrobe, WardrobeUpdate};
 #[cfg(test)]

@@ -253,6 +253,12 @@ impl SeatIdentities {
         self.colors[player.index() % MAX_REMOTE_SEATS]
     }
 
+    /// What `player`'s phone shows: their label with the part they play, on their color.
+    pub fn room_cue(&self, player: PlayerId, part: &str) -> crate::room_cue::RoomCue {
+        let label = format!("{} — {part}", self.label(player));
+        crate::room_cue::RoomCue::identity(player, label, self.color(player).hex())
+    }
+
     /// The first two of `players` who would be labelled alike, a code of `P1` beside a player 1
     /// without one included. A match cannot start while there are any.
     pub fn shared_code(&self, players: impl IntoIterator<Item = PlayerId>) -> Option<(PlayerId, PlayerId)> {

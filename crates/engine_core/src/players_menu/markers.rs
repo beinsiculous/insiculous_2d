@@ -111,6 +111,14 @@ pub fn draw(ui: &mut UIContext, plates: [Option<Rect>; 2]) {
     draw_labels(ui, plates, [("P1", LETTERS), ("P2", LETTERS)]);
 }
 
+/// [`draw`] with the code and color each of the two local players goes by.
+pub fn draw_seats(ui: &mut UIContext, plates: [Option<Rect>; 2], identities: &crate::players::SeatIdentities) {
+    let players = [input::PlayerId::P1, input::PlayerId::P2];
+    let labels = players.map(|player| identities.label(player));
+    let colors = players.map(|player| identities.color(player).color());
+    draw_labels(ui, plates, [(&labels[0], colors[0]), (&labels[1], colors[1])]);
+}
+
 /// [`draw`] with each player's own label and color, shrunk to its plate when it is long.
 pub fn draw_labels(ui: &mut UIContext, plates: [Option<Rect>; 2], labels: [(&str, Color); 2]) {
     let density = ui.pixels_per_point();

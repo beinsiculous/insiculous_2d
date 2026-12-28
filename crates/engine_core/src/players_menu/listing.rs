@@ -1,6 +1,7 @@
 //! What a game's players can wear, as a list the site reads to offer the same choices.
 
 use super::{Choice, GearRules, SheetLook};
+use crate::players::GearSlot;
 
 /// Art laid over a look's own sheet, with cells no larger than the look's.
 #[derive(Clone, Debug)]
@@ -31,8 +32,19 @@ pub struct ListedLook {
     pub sheet: String,
     /// What is drawn over the sheet while no gear is worn.
     pub bare: Option<ListedLayer>,
+    /// What a slot shows until a piece takes its place, such as a chicken's own crest.
+    pub usual: Vec<(GearSlot, ListedLayer)>,
     /// Each piece of gear, in menu order.
     pub gear: Vec<(Choice, ListedGear)>,
+}
+
+/// One cell of a look's picture.
+#[derive(Clone, Debug)]
+pub struct ListedCell {
+    /// The clip whose first frame it shows.
+    pub clip: String,
+    /// How many cells from the left and from the top of the picture it goes.
+    pub place: [u32; 2],
 }
 
 /// Every look a game offers, in menu order. The first bare one is the default.
@@ -40,13 +52,24 @@ pub struct ListedLook {
 pub struct WardrobeListing {
     /// The looks.
     pub looks: Vec<ListedLook>,
-    /// The clip whose first frame is the picture.
-    pub clip: String,
+    /// What the picture shows: one cell of the sheet, or several for a character built out of them.
+    pub cells: Vec<ListedCell>,
     /// How the gear can be combined.
     pub rules: GearRules,
 }
 
 impl WardrobeListing {
+    /// How many cells across and down the picture is.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn span(&self) -> [u32; 2] {
+        [0, 1].map(|axis| self.cells.iter().map(|cell| cell.place[axis]).max().map_or(1, |last| last + 1))
+    }
+
+    /// A picture of one cell: the first frame of `clip`.
+    pub fn one_cell(clip: &str) -> Vec<ListedCell> {
+        vec![ListedCell { clip: clip.to_owned(), place: [0, 0] }]
+    }
+
     /// List the same sheets a game gives [`Wardrobe::load_sheets`](super::Wardrobe::load_sheets).
     pub fn from_sheets(looks: &[SheetLook], clip: &str) -> Self {
         let looks = looks
@@ -55,10 +78,11 @@ impl WardrobeListing {
                 choice: look.choice,
                 sheet: look.bare.path.to_owned(),
                 bare: None,
+                usual: Vec::new(),
                 gear: look.gear.iter().map(|(choice, sheet)| (*choice, ListedGear::Sheet(sheet.path.to_owned()))).collect(),
             })
             .collect();
-        Self { looks, clip: clip.to_owned(), rules: GearRules::default() }
+        Self { looks, cells: Self::one_cell(clip), rules: GearRules::default() }
     }
 }
 
@@ -138,7 +162,16 @@ mod export {
         /// The look for layers to go over, where its own picture has something on it.
         #[serde(skip_serializing_if = "Option::is_none")]
         body: Option<String>,
+        /// What each slot shows while it is empty.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        usual: Vec<Usual>,
         gear: Vec<Item>,
+    }
+
+    #[derive(Serialize)]
+    struct Usual {
+        slot: GearSlot,
+        layer: String,
     }
 
     #[derive(Serialize)]
@@ -177,24 +210,42 @@ mod export {
         }
 
         fn sheet(&mut self, sheet: &str) -> Result<RgbaImage, WardrobeExportError> {
-            let (picture, layout) = frame_picture(self.asset_base, sheet, &self.listing.clip)?;
-            if *self.layout.get_or_insert_with(|| layout.clone()) != layout {
-                return Err(WardrobeExportError::Layout(sheet.to_owned()));
+            let mut frames = Vec::new();
+            for cell in &self.listing.cells {
+                let (frame, layout) = frame_picture(self.asset_base, sheet, &cell.clip)?;
+                if *self.layout.get_or_insert_with(|| layout.clone()) != layout {
+                    return Err(WardrobeExportError::Layout(sheet.to_owned()));
+                }
+                frames.push((frame, [0, 0]));
             }
-            Ok(picture)
+            let size = frames.first().map_or((1, 1), |(frame, _)| frame.dimensions());
+            Ok(self.lay_out(&frames, size))
         }
 
-        /// The layer alone, in a cell of `size`.
+        /// One picture of the listed cells, each `size`, from a frame for each and its corner in its cell.
+        fn lay_out(&self, frames: &[(RgbaImage, [u32; 2])], size: (u32, u32)) -> RgbaImage {
+            let [across, down] = self.listing.span();
+            let mut picture = RgbaImage::new(across * size.0, down * size.1);
+            for (cell, (frame, [left, top])) in self.listing.cells.iter().zip(frames) {
+                let [column, row] = cell.place;
+                imageops::replace(&mut picture, frame, (column * size.0 + left).into(), (row * size.1 + top).into());
+            }
+            picture
+        }
+
+        /// The layer alone, in a picture whose cells are `size`.
         fn layer(&self, layer: &ListedLayer, size: (u32, u32)) -> Result<RgbaImage, WardrobeExportError> {
-            let frame = dyed_frame(self.asset_base, &layer.sheet, &self.listing.clip, &layer.dyes)?;
             let [left, top] = layer.corner;
             let is_inside = |corner: u32, length: u32, room: u32| corner.checked_add(length).is_some_and(|end| end <= room);
-            if !is_inside(left, frame.width(), size.0) || !is_inside(top, frame.height(), size.1) {
-                return Err(WardrobeExportError::Fit(layer.sheet.clone()));
+            let mut frames = Vec::new();
+            for cell in &self.listing.cells {
+                let frame = dyed_frame(self.asset_base, &layer.sheet, &cell.clip, &layer.dyes)?;
+                if !is_inside(left, frame.width(), size.0) || !is_inside(top, frame.height(), size.1) {
+                    return Err(WardrobeExportError::Fit(layer.sheet.clone()));
+                }
+                frames.push((frame, layer.corner));
             }
-            let mut picture = RgbaImage::new(size.0, size.1);
-            imageops::replace(&mut picture, &frame, left.into(), top.into());
-            Ok(picture)
+            Ok(self.lay_out(&frames, size))
         }
 
         fn keep(&mut self, name: String, picture: RgbaImage) -> String {
@@ -209,17 +260,33 @@ mod export {
             let label = |choice: Choice, strings: &Strings| choice.text(strings).to_owned();
             let name = self.name(Outfit::new(base, None))?;
             let body = self.sheet(&look.sheet)?;
-            let over = |layer: &RgbaImage| {
+            let [across, down] = self.listing.span();
+            let cell = (body.width() / across, body.height() / down);
+            let mut usual = Vec::new();
+            for slot in GearSlot::BACK_TO_FRONT {
+                for (_, layer) in look.usual.iter().filter(|(worn_on, _)| *worn_on == slot) {
+                    usual.push((slot, self.layer(layer, cell)?));
+                }
+            }
+            // The look with `piece` on, over whatever goes beneath it and under whatever goes above.
+            let dressed = |piece: &RgbaImage, slot: Option<GearSlot>| {
                 let mut picture = body.clone();
-                imageops::overlay(&mut picture, layer, 0, 0);
+                let depth = |slot| GearSlot::BACK_TO_FRONT.iter().position(|other| Some(*other) == slot);
+                let mut layers: Vec<_> = usual.iter().map(|(worn_on, layer)| (Some(*worn_on), layer)).filter(|(worn_on, _)| *worn_on != slot).collect();
+                layers.push((slot, piece));
+                layers.sort_by_key(|(worn_on, _)| depth(*worn_on));
+                for (_, layer) in layers {
+                    imageops::overlay(&mut picture, layer, 0, 0);
+                }
                 picture
             };
+            let nothing = RgbaImage::new(body.width(), body.height());
             let (picture, own_body) = match &look.bare {
-                Some(layer) => {
-                    let layer = self.layer(layer, body.dimensions())?;
-                    (over(&layer), Some(self.keep(format!("{base}.only.body"), body.clone())))
+                None if usual.is_empty() => (body.clone(), None),
+                bare => {
+                    let bare = bare.as_ref().map(|layer| self.layer(layer, cell)).transpose()?.unwrap_or(nothing);
+                    (dressed(&bare, None), Some(self.keep(format!("{base}.only.body"), body.clone())))
                 }
-                None => (body.clone(), None),
             };
             let bare = Item { id: base, label: label(look.choice, self.strings), picture: self.keep(name, picture), slot: None, layer: None };
             let mut gear = Vec::new();
@@ -233,8 +300,10 @@ mod export {
                 let (picture, layer) = match art {
                     ListedGear::Sheet(sheet) => (self.sheet(sheet)?, None),
                     ListedGear::Layer(layer) => {
-                        let layer = self.layer(layer, body.dimensions())?;
-                        (over(&layer), Some(self.keep(format!("{name}.layer"), layer)))
+                        let layer = self.layer(layer, cell)?;
+                        // One piece at a time is never laid over another, so its own picture is enough.
+                        let alone = slot.is_some().then(|| self.keep(format!("{name}.layer"), layer.clone()));
+                        (dressed(&layer, slot), alone)
                     }
                 };
                 // Pieces from two slots can only be put together from layers.
@@ -243,7 +312,14 @@ mod export {
                 }
                 gear.push(Item { id: choice.id, label: label(*choice, self.strings), picture: self.keep(name, picture), slot, layer });
             }
-            Ok(Look { bare, body: own_body, gear })
+            let usual = usual
+                .into_iter()
+                .map(|(slot, layer)| {
+                    let name = format!("{base}.usual.{}", format!("{slot:?}").to_lowercase());
+                    Usual { slot, layer: self.keep(name, layer) }
+                })
+                .collect();
+            Ok(Look { bare, body: own_body, usual, gear })
         }
     }
 
@@ -252,7 +328,7 @@ mod export {
         /// `wardrobe` folder beside it. A look the game could not load fails the export
         /// before anything is written.
         pub fn write(&self, path: &Path, asset_base: &Path, strings: &Strings) -> Result<(), WardrobeExportError> {
-            if self.looks.is_empty() {
+            if self.looks.is_empty() || self.cells.is_empty() {
                 return Err(WardrobeExportError::Empty);
             }
             if !self.rules.are_distinct() {
@@ -290,9 +366,10 @@ mod tests {
             choice: Choice::new(id, "look", "A look"),
             sheet: "two_layers.png".to_owned(),
             bare: None,
+            usual: Vec::new(),
             gear: vec![(HAT, ListedGear::Sheet("two_layers.aseprite".to_owned()))],
         };
-        WardrobeListing { looks: vec![look("pear"), look("plum")], clip: clip.to_owned(), rules: GearRules::default() }
+        WardrobeListing { looks: vec![look("pear"), look("plum")], cells: WardrobeListing::one_cell(clip), rules: GearRules::default() }
     }
 
     fn write(listing: &WardrobeListing, folder: &Path) -> Result<(), WardrobeExportError> {
@@ -340,6 +417,50 @@ mod tests {
         assert!(matches!(write(&misfit), Err(WardrobeExportError::Layout(_))));
         assert!(!folder.path().join("out").exists(), "a refused list leaves nothing behind");
     }
+
+    #[test]
+    fn a_character_of_several_cells_is_put_together_in_one_picture() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut built = listing("idle");
+        built.looks.truncate(1);
+        built.looks[0].bare = Some(ListedLayer { sheet: "two_layers.png".to_owned(), corner: [0, 0], dyes: Vec::new() });
+        built.cells = [[0, 1], [1, 1], [1, 0]].map(|place| ListedCell { clip: "idle".to_owned(), place }).to_vec();
+        write(&built, folder.path()).unwrap();
+        let read = |name: &str| image::open(folder.path().join("out/wardrobe").join(name)).unwrap().into_rgba8();
+        let picture = read("pear.png");
+        assert_eq!(picture.dimensions(), (32, 32));
+        let cell = |left, top| image::imageops::crop_imm(&picture, left, top, 16, 16).to_image();
+        assert!(cell(0, 0).pixels().all(|pixel| pixel.0[3] == 0), "no cell goes there");
+        assert_eq!(cell(0, 16), cell(16, 0));
+        assert!(cell(16, 16).pixels().any(|pixel| pixel.0[3] > 0));
+        built.cells.clear();
+        assert!(matches!(write(&built, folder.path()), Err(WardrobeExportError::Empty)));
+    }
+
+    #[test]
+    fn a_slot_shows_its_usual_piece_until_another_takes_its_place() {
+        const SLOTS: [Slot; 2] = [
+            Slot { worn_on: GearSlot::Neck, name: Choice::new("neck", "slot.neck", "Collar"), gear: &["bow"] },
+            Slot { worn_on: GearSlot::Head, name: Choice::new("head", "slot.head", "Hat"), gear: &["hat"] },
+        ];
+        let folder = tempfile::tempdir().unwrap();
+        let layer = || ListedLayer { sheet: "two_layers.png".to_owned(), corner: [0, 0], dyes: Vec::new() };
+        let mut crested = listing("idle");
+        crested.rules = GearRules { slots: &SLOTS, clashes: &[] };
+        crested.looks.truncate(1);
+        crested.looks[0].usual = vec![(GearSlot::Head, layer()), (GearSlot::Neck, layer())];
+        crested.looks[0].gear = vec![(HAT, ListedGear::Layer(layer()))];
+        write(&crested, folder.path()).unwrap();
+        let out = folder.path().join("out");
+        let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("wardrobe.json")).unwrap()).unwrap();
+        assert_eq!(
+            written["looks"][0]["usual"],
+            serde_json::json!([{"slot": "neck", "layer": "wardrobe/pear.usual.neck.png"}, {"slot": "head", "layer": "wardrobe/pear.usual.head.png"}])
+        );
+        assert_eq!(written["looks"][0]["body"], "wardrobe/pear.only.body.png");
+        assert!(out.join("wardrobe/pear.usual.head.png").exists());
+    }
+
     #[test]
     fn gear_for_slots_is_listed_as_layers_that_go_over_one_body() {
         const SLOTS: [Slot; 2] = [
