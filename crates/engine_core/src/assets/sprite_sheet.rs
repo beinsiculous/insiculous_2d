@@ -74,13 +74,8 @@ impl SpriteSheet {
 
     /// A [`Sprite`] bound to this sheet's texture, showing the first cell.
     pub fn sprite(&self) -> Sprite {
-        let region = self.grid.uv_rect(0);
         let mut sprite = Sprite::new(self.texture.id);
-        if is_aseprite_path(Path::new(&self.path)) {
-            sprite.use_master_first_cell(region);
-        } else {
-            sprite.tex_region = region;
-        }
+        sprite.use_master_first_cell(self.grid.uv_rect(0));
         sprite
     }
 }
@@ -424,6 +419,12 @@ impl AssetManager {
     /// The sampling filter a PNG sheet declares, if usable.
     pub(crate) fn sidecar_filter(&mut self, texture_ref: &str) -> Option<TextureFilter> {
         self.png_sheet(texture_ref).map(|prepared| prepared.filter)
+    }
+
+    /// Check that a PNG has a sidecar that fits it. Unlike [`Self::load_sprite_sheet`], asking does
+    /// not make the PNG a sheet whose every reload needs that sidecar to be valid.
+    pub fn check_sheet(&self, path: &str) -> Result<(), AssetError> {
+        prepare_sheet(Path::new(&self.config.base_path), path).map(|_| ())
     }
 
     /// The grid and clips for a usable sheet.

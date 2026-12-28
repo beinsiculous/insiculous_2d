@@ -194,6 +194,11 @@ pub enum ComponentData {
         /// own frame region once resolved.
         #[serde(default = "default_tex_region")]
         tex_region: (f32, f32, f32, f32),
+        /// The first cell of a PNG sheet when the sprite was saved. While it equals `tex_region`
+        /// the region is the sheet's default and follows a recut, so the sheet is asked again on
+        /// load. Any other region is an authored crop.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        first_cell: Option<(f32, f32, f32, f32)>,
         /// Omitted means visible: a plain serde default would silently hide
         /// every sprite in scenes written before this field existed.
         #[serde(default = "default_true")]

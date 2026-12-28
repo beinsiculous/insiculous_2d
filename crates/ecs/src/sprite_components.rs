@@ -59,7 +59,8 @@ pub struct Sprite {
     /// plain serde default would be the empty region and render nothing.
     #[serde(default = "default_tex_region")]
     pub tex_region: [f32; 4],
-    /// The last region supplied by an Aseprite master's first-cell default.
+    /// The last region supplied by a sheet's first-cell default, from an Aseprite master or a
+    /// PNG with a sidecar.
     /// A different current region can be an authored crop or an animation frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub master_first_cell: Option<[f32; 4]>,
@@ -140,7 +141,7 @@ impl Sprite {
         self
     }
 
-    /// Show the master's first cell and retain the default across scene saves.
+    /// Show the sheet's first cell and remember that it is the default, not an authored crop.
     pub fn use_master_first_cell(&mut self, region: [f32; 4]) {
         self.tex_region = region;
         self.master_first_cell = Some(region);

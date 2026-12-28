@@ -99,9 +99,11 @@ pub fn edit_texture_field(
     if let Some((DragPayload::Texture { texture, .. }, _)) =
         drag_drop.take_drop_in(drop_bounds)
     {
-        if texture.handle != handle || texture.first_cell.is_some_and(|region| {
-            region != sprite.tex_region || Some(region) != sprite.master_first_cell
-        }) {
+        let mut assigned = sprite.clone();
+        texture.assign_to(&mut assigned, display);
+        if texture.handle != handle || assigned.tex_region != sprite.tex_region
+            || assigned.master_first_cell != sprite.master_first_cell
+        {
             return EditResult::Changed(texture);
         }
     }
@@ -127,12 +129,12 @@ mod tests {
         let style = EditableFieldStyle::default();
         // The slot spans x: 10+label_width .. +input_width+40, y: 12 .. 12+row_height-4.
         let slot_center = Vec2::new(10.0 + style.label_width + 20.0, 12.0 + 8.0);
-        let image = crate::SpriteTexture { handle: 7, first_cell: None };
-        let master = crate::SpriteTexture { handle: 1, first_cell: Some([0.0, 0.0, 0.25, 0.5]) };
+        let image = crate::SpriteTexture { handle: 7, first_cell: None, is_master: false };
+        let master = crate::SpriteTexture { handle: 1, first_cell: Some([0.0, 0.0, 0.25, 0.5]), is_master: true };
         let cases = [
             (image, slot_center, EditResult::Changed(image)),
             (image, Vec2::new(700.0, 500.0), EditResult::Unchanged),
-            (crate::SpriteTexture { handle: 1, first_cell: None }, slot_center, EditResult::Unchanged),
+            (crate::SpriteTexture { handle: 1, first_cell: None, is_master: false }, slot_center, EditResult::Unchanged),
             (master, slot_center, EditResult::Changed(master)),
         ];
         for (dropped, at, expected) in cases {

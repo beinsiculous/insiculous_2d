@@ -80,16 +80,24 @@ pub struct AssetEntry {
     pub has_sidecar: bool,
     /// Image dimensions read from the loaded thumbnail by the host.
     pub image_size: Option<(u32, u32)>,
-    /// The first frame's normalized region when the texture is a master.
+    /// The first frame's normalized region when the texture is a sheet.
     pub first_cell: Option<[f32; 4]>,
 }
 
 impl AssetEntry {
+    /// Record a loaded picture's size and first cell, which need not divide the picture evenly.
+    pub fn set_picture(&mut self, (width, height): (u32, u32), first_cell: Option<[f32; 4]>) {
+        let [_, _, across, down] = first_cell.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+        self.image_size = Some(((width as f32 * across).round() as u32, (height as f32 * down).round() as u32));
+        self.first_cell = first_cell;
+    }
+
     /// Loaded texture with the default region to use for a sprite.
     pub fn sprite_texture(&self) -> Option<crate::SpriteTexture> {
         self.texture_handle.map(|handle| crate::SpriteTexture {
             handle,
             first_cell: self.first_cell,
+            is_master: self.kind == AssetKind::Aseprite,
         })
     }
 }
@@ -160,7 +168,11 @@ impl AssetBrowserState {
     pub fn apply_scan(&mut self, scan: AssetScan) {
         let previous = std::mem::take(&mut self.entries);
         self.entries = scan.files.into_iter().map(|mut entry| {
-            if let Some(old) = previous.iter().find(|old| old.relative_path == entry.relative_path) {
+            // A sidecar that came or went changes how the picture is cut, and one that was broken
+            // may be repaired, so the picture loads again.
+            let is_cut = |old: &AssetEntry| old.has_sidecar == entry.has_sidecar
+                && (old.first_cell.is_some() || !old.has_sidecar || old.kind != AssetKind::Image);
+            if let Some(old) = previous.iter().find(|old| old.relative_path == entry.relative_path && is_cut(old)) {
                 entry.texture_handle = old.texture_handle;
                 entry.load_failed = old.load_failed;
                 entry.image_size = old.image_size;

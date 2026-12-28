@@ -83,6 +83,7 @@ impl SceneLoader {
                 emissive,
                 alpha_cutoff,
                 tex_region,
+                first_cell,
                 visible,
             } => {
                 let texture_handle = assets.resolve_texture(texture)?;
@@ -99,11 +100,20 @@ impl SceneLoader {
                     tex_region: [tex_region.0, tex_region.1, tex_region.2, tex_region.3],
                     master_first_cell: None,
                 };
-                if *tex_region == crate::scene_data::default_tex_region()
-                    && common::asset_path::is_aseprite_path(std::path::Path::new(texture))
-                {
+                // A master saves its first cell as the whole texture. A PNG saves the cell beside
+                // the region, because the whole texture is a region a scene can mean.
+                let is_master = common::asset_path::is_aseprite_path(std::path::Path::new(texture));
+                let shows_first_cell = if is_master {
+                    *tex_region == crate::scene_data::default_tex_region()
+                } else {
+                    *first_cell == Some(*tex_region)
+                };
+                if shows_first_cell {
                     if let Some(sheet) = assets.sheet_for(texture) {
                         sprite.use_master_first_cell(sheet.grid.uv_rect(0));
+                    } else if !is_master {
+                        // A sheet file broken today may be repaired: keep the cut, and that it is a default.
+                        sprite.use_master_first_cell(sprite.tex_region);
                     }
                 }
                 Self::add_component_logged(world, entity_id, sprite);

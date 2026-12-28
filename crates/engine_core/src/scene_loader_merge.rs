@@ -254,6 +254,7 @@ mod tests {
             emissive: 0.0,
             alpha_cutoff: 0.0,
             tex_region: (0.0, 0.0, 1.0, 1.0),
+            first_cell: None,
             visible: true,
         }];
 

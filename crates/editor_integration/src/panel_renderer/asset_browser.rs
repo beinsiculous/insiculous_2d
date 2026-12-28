@@ -179,7 +179,7 @@ fn select_tile(editor: &mut EditorContext, tile: &TileId) {
     }
 }
 
-fn load_pending_thumbnails(
+pub(crate) fn load_pending_thumbnails(
     entries: &mut [editor::AssetEntry],
     assets: &mut AssetManager,
 ) {
@@ -189,19 +189,22 @@ fn load_pending_thumbnails(
             break;
         }
         if entry.kind.is_texture() && entry.texture_handle.is_none() && !entry.load_failed {
-            let loaded = if entry.kind == AssetKind::Aseprite {
-                assets.load_sprite_sheet(&entry.relative_path).map(|sheet| {
-                    entry.first_cell = Some(sheet.grid.uv_rect(0));
-                    (sheet.texture, sheet.grid)
-                })
+            let is_sheet = entry.kind == AssetKind::Aseprite || entry.has_sidecar
+                && assets.check_sheet(&entry.relative_path)
+                    .inspect_err(|error| log::warn!("Asset browser: '{}' shows whole: {error}", entry.relative_path))
+                    .is_ok();
+            let loaded = if is_sheet {
+                assets.load_sprite_sheet(&entry.relative_path).map(|sheet| (sheet.texture, Some(sheet.grid.uv_rect(0))))
             } else {
-                assets.load_texture(&entry.relative_path).map(|handle| (handle, common::SheetGrid::new(1, 1)))
+                assets.load_texture(&entry.relative_path).map(|handle| (handle, None))
             };
             match loaded {
-                Ok((handle, grid)) => {
+                Ok((handle, first_cell)) => {
                     entry.texture_handle = Some(handle.id);
-                    entry.image_size = assets.texture_size(handle)
-                        .map(|(width, height)| (width / grid.cols, height / grid.rows));
+                    entry.first_cell = first_cell;
+                    if let Some(size) = assets.texture_size(handle) {
+                        entry.set_picture(size, first_cell);
+                    }
                 },
                 Err(error) => {
                     entry.load_failed = true;
