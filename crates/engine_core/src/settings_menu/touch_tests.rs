@@ -121,3 +121,32 @@ fn every_target_is_big_enough_for_a_finger_on_a_phone() {
         }
     }
 }
+
+#[test]
+fn vertical_navigation_suppresses_same_frame_horizontal_step_on_keyboard_and_gamepad() {
+    use crate::test_support::InputEvent;
+    use input::GamepadButton;
+    use winit::keyboard::KeyCode;
+
+    let mut keyboard = harness(PhoneScreen::Landscape);
+    let before_volume = master_volume(&mut keyboard);
+    let before_music = keyboard.context(|_, ctx| ctx.settings.effective().music_volume);
+    keyboard.step(FRAME, &[
+        InputEvent::KeyPressed(KeyCode::ArrowDown),
+        InputEvent::KeyPressed(KeyCode::ArrowLeft),
+    ]);
+    assert_eq!(keyboard.game().0.selected_row, 1);
+    assert_eq!(master_volume(&mut keyboard), before_volume);
+    assert_eq!(keyboard.context(|_, ctx| ctx.settings.effective().music_volume), before_music);
+
+    let mut gamepad = harness(PhoneScreen::Landscape);
+    let before_volume = master_volume(&mut gamepad);
+    let before_music = gamepad.context(|_, ctx| ctx.settings.effective().music_volume);
+    gamepad.step(FRAME, &[
+        InputEvent::GamepadButtonPressed(0, GamepadButton::DPadDown),
+        InputEvent::GamepadButtonPressed(0, GamepadButton::DPadLeft),
+    ]);
+    assert_eq!(gamepad.game().0.selected_row, 1);
+    assert_eq!(master_volume(&mut gamepad), before_volume);
+    assert_eq!(gamepad.context(|_, ctx| ctx.settings.effective().music_volume), before_music);
+}

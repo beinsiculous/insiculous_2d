@@ -14,7 +14,9 @@
 //! path translation.
 
 pub mod remote_input;
-pub use remote_input::{clear_remote_player, set_remote_player_input, set_remote_seats};
+pub use remote_input::{
+    clear_remote_player, set_remote_player_axes, set_remote_player_input, set_remote_seats,
+};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

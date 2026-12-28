@@ -6,11 +6,13 @@
 //! identifiers. Disconnecting or going silent past the timeout drops the seat's
 //! state so no action remains stuck held.
 
-use std::collections::HashMap;
+mod manager;
+mod timeline;
+pub use manager::{RemotePlayerManager, MAX_REMOTE_SEATS};
+pub(crate) use timeline::step_controller_aim;
 
-use crate::gamepad::AxisDirection;
-use crate::input_mapping::GameAction;
-use crate::player::PlayerId;
+use crate::gamepad::{step_menu_direction, AxisDirection, MenuStickDirection};
+use crate::input_mapping::{GameAction, AXIS_ACTIVATION_THRESHOLD};
 
 /// Bit position for [`GameAction::MoveUp`] in a remote action bitmask.
 ///
@@ -43,8 +45,13 @@ pub const REMOTE_ACTION_SELECT: u32 = 1 << 10;
 /// [`InputSettings::aim`](crate::InputSettings::aim) takes.
 pub const REMOTE_ACTION_CUSTOM: [u32; 4] = [1 << 11, 1 << 12, 1 << 13, 1 << 14];
 
+/// Held while a touch or remote right aim stick is engaged past its dead zone.
+/// Separate from [`REMOTE_ACTION_1`] so stick aiming never confirms menus and
+/// always releases to throw even when a game offers Toggle jaws.
+pub const REMOTE_ACTION_AIM_HOLD: u32 = 1 << 15;
+
 /// Mask of every defined bit in the remote action wire vocabulary.
-pub const REMOTE_ACTION_KNOWN_MASK: u32 = (1 << 15) - 1;
+pub const REMOTE_ACTION_KNOWN_MASK: u32 = (1 << 16) - 1;
 
 /// Default silence window before a remote player's held inputs are auto-released.
 pub const DEFAULT_REMOTE_INPUT_TIMEOUT_SECONDS: f32 = 0.5;
@@ -78,23 +85,38 @@ fn sanitize_axis(value: f32) -> f32 {
     }
 }
 
-fn axis_past_threshold(value: f32, direction: AxisDirection, threshold: f32) -> bool {
-    match direction {
-        AxisDirection::Positive => value > threshold,
-        AxisDirection::Negative => value < -threshold,
-    }
-}
-
 /// Per-seat remote controller state tracked across frames.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RemotePlayerState {
     current_mask: u32,
     previous_mask: u32,
     just_activated_mask: u32,
+    just_released_mask: u32,
     move_x: f32,
     move_y: f32,
+    menu_direction: MenuStickDirection,
+    previous_menu_direction: MenuStickDirection,
+    menu_released_this_frame: bool,
+    menu_activated_mask: u8,
     previous_move_x: f32,
     previous_move_y: f32,
+    move_transitions: Vec<(f32, f32)>,
+    held_aim_x: f32,
+    held_aim_y: f32,
+    frame_aim_x: f32,
+    frame_aim_y: f32,
+    previous_active_aim: Option<(f32, f32)>,
+    previous_aim: Option<(f32, f32)>,
+    gesture_aim: Option<(f32, f32)>,
+    release_aim: Option<(f32, f32)>,
+    release_serial: u32,
+    release_action_mask: u32,
+    release_bridge_active: bool,
+    released_since_aim_release_mask: u32,
+    activated_since_aim_release_mask: u32,
+    mask_transitions: Vec<(u32, u32, f32, f32)>,
+    next_fallback_serial: u32,
+    release_captured_this_frame: bool,
     elapsed_since_update_seconds: f32,
     updated_this_frame: bool,
 }
@@ -105,10 +127,32 @@ impl Default for RemotePlayerState {
             current_mask: 0,
             previous_mask: 0,
             just_activated_mask: 0,
+            just_released_mask: 0,
             move_x: 0.0,
             move_y: 0.0,
+            menu_direction: MenuStickDirection::Neutral,
+            previous_menu_direction: MenuStickDirection::Neutral,
+            menu_released_this_frame: false,
+            menu_activated_mask: 0,
             previous_move_x: 0.0,
             previous_move_y: 0.0,
+            move_transitions: Vec::new(),
+            held_aim_x: 0.0,
+            held_aim_y: 0.0,
+            frame_aim_x: 0.0,
+            frame_aim_y: 0.0,
+            previous_active_aim: None,
+            previous_aim: None,
+            gesture_aim: None,
+            release_aim: None,
+            release_serial: 0,
+            release_action_mask: 0,
+            release_bridge_active: false,
+            released_since_aim_release_mask: 0,
+            activated_since_aim_release_mask: 0,
+            mask_transitions: Vec::new(),
+            next_fallback_serial: 0,
+            release_captured_this_frame: false,
             elapsed_since_update_seconds: 0.0,
             updated_this_frame: false,
         }
@@ -121,11 +165,121 @@ impl RemotePlayerState {
     /// Unknown bits are masked out, non-finite axes become zero, and the
     /// staleness timer resets so heartbeats keep the seat alive.
     pub fn apply_update(&mut self, action_mask: u32, move_x: f32, move_y: f32) {
+        self.apply_axes_update(action_mask, move_x, move_y, 0.0, 0.0);
+    }
+
+    /// Apply a fresh state packet including continuous analog aim axes (`+1.0` = right / up).
+    ///
+    /// Non-zero aim observed during a frame is latched in `frame_aim_*` so a release packet
+    /// arriving before gameplay runs cannot overwrite a fast flick before it is read.
+    pub fn apply_axes_update(
+        &mut self,
+        action_mask: u32,
+        move_x: f32,
+        move_y: f32,
+        aim_x: f32,
+        aim_y: f32,
+    ) {
+        self.next_fallback_serial = self.next_fallback_serial.saturating_add(1);
+        let serial = self.next_fallback_serial;
+        self.apply_axes_update_at(serial, action_mask, move_x, move_y, aim_x, aim_y);
+    }
+
+    pub(crate) fn apply_axes_update_at(
+        &mut self,
+        serial: u32,
+        action_mask: u32,
+        move_x: f32,
+        move_y: f32,
+        aim_x: f32,
+        aim_y: f32,
+    ) {
         let masked = action_mask & REMOTE_ACTION_KNOWN_MASK;
-        self.just_activated_mask |= masked & !self.current_mask;
+        let newly_activated = masked & !self.current_mask;
+        let newly_released = self.current_mask & !masked;
+        if self.release_captured_this_frame {
+            self.released_since_aim_release_mask |= newly_released;
+            self.activated_since_aim_release_mask |= newly_activated;
+        }
+        self.just_activated_mask |= newly_activated;
+        self.just_released_mask |= newly_released;
         self.current_mask = masked;
+
         self.move_x = sanitize_axis(move_x);
         self.move_y = sanitize_axis(move_y);
+        self.move_transitions.push((self.move_x, self.move_y));
+
+        let next_menu_dir = step_menu_direction(
+            self.menu_direction,
+            self.move_x,
+            self.move_y,
+            |magnitude| magnitude > AXIS_ACTIVATION_THRESHOLD,
+        );
+        if next_menu_dir != self.menu_direction {
+            self.menu_direction = next_menu_dir;
+            if next_menu_dir == MenuStickDirection::Neutral {
+                self.menu_released_this_frame = true;
+            } else if next_menu_dir == self.previous_menu_direction
+                && !self.menu_released_this_frame
+            {
+                self.menu_activated_mask = 0;
+            } else {
+                self.menu_activated_mask = next_menu_dir.bit();
+            }
+        }
+
+        let next_aim_x = sanitize_axis(aim_x);
+        let next_aim_y = sanitize_axis(aim_y);
+        self.mask_transitions
+            .push((serial, masked, next_aim_x, next_aim_y));
+        if (newly_activated & REMOTE_ACTION_AIM_HOLD) != 0 {
+            self.gesture_aim = None;
+        }
+        if next_aim_x != 0.0 || next_aim_y != 0.0 {
+            self.frame_aim_x = next_aim_x;
+            self.frame_aim_y = next_aim_y;
+            if (masked & REMOTE_ACTION_AIM_HOLD) != 0 {
+                self.gesture_aim = Some((next_aim_x, next_aim_y));
+            }
+        } else if (masked & REMOTE_ACTION_AIM_HOLD) != 0 {
+            // Centering while still holding clears live aim so held digital aim matches release aim.
+            self.frame_aim_x = 0.0;
+            self.frame_aim_y = 0.0;
+        }
+        if (newly_released & REMOTE_ACTION_AIM_HOLD) != 0 {
+            let released_direction = if next_aim_x != 0.0 || next_aim_y != 0.0 {
+                Some((next_aim_x, next_aim_y))
+            } else {
+                self.gesture_aim.or_else(|| {
+                    (self.frame_aim_x != 0.0 || self.frame_aim_y != 0.0)
+                        .then_some((self.frame_aim_x, self.frame_aim_y))
+                })
+            };
+            let unbridged_override = self.release_captured_this_frame
+                && self.release_bridge_active
+                && (masked & REMOTE_ACTION_1) == 0;
+            if !self.release_captured_this_frame || unbridged_override {
+                self.release_aim = released_direction;
+                self.release_action_mask = masked;
+                self.release_serial = serial;
+                self.release_captured_this_frame = true;
+                self.release_bridge_active = (masked & REMOTE_ACTION_1) != 0;
+                if unbridged_override {
+                    self.released_since_aim_release_mask = 0;
+                    self.activated_since_aim_release_mask = 0;
+                }
+            }
+            self.gesture_aim = None;
+            // Clear persistent aim on hold release so a final release vector lives only for this frame.
+            self.held_aim_x = 0.0;
+            self.held_aim_y = 0.0;
+        } else {
+            self.held_aim_x = next_aim_x;
+            self.held_aim_y = next_aim_y;
+        }
+        if self.release_bridge_active && (masked & (REMOTE_ACTION_1 | REMOTE_ACTION_AIM_HOLD)) == 0 {
+            self.release_bridge_active = false;
+        }
         self.elapsed_since_update_seconds = 0.0;
         self.updated_this_frame = true;
     }
@@ -145,9 +299,37 @@ impl RemotePlayerState {
         remote_action_bit(action).is_some_and(|bit| (self.previous_mask & bit) != 0)
     }
 
-    /// Whether any defined action became active during this frame.
+    /// Whether any defined button action became active, or the move stick entered a
+    /// cardinal menu direction, during this frame. Excludes [`REMOTE_ACTION_AIM_HOLD`]
+    /// so touching an aim stick never dismisses splash cards.
     pub fn any_just_activated(&self) -> bool {
-        self.just_activated_mask != 0
+        (self.just_activated_mask & !REMOTE_ACTION_AIM_HOLD) != 0 || self.menu_activated_mask != 0
+    }
+
+    /// Whether the move stick entered `direction` via the Schmitt-trigger menu filter this frame.
+    pub fn menu_direction_just_activated(&self, direction: MenuStickDirection) -> bool {
+        (self.menu_activated_mask & direction.bit()) != 0
+    }
+
+    /// Whether the right aim stick's hold flag is currently active.
+    pub fn is_aim_hold_active(&self) -> bool {
+        (self.current_mask & REMOTE_ACTION_AIM_HOLD) != 0
+    }
+
+    /// Whether the right aim stick's hold flag was active at the end of the previous frame.
+    pub fn was_aim_hold_active(&self) -> bool {
+        (self.previous_mask & REMOTE_ACTION_AIM_HOLD) != 0
+    }
+
+    /// Whether the right aim stick's hold flag transitioned on during this frame.
+    pub fn is_aim_hold_just_activated(&self) -> bool {
+        (self.just_activated_mask & REMOTE_ACTION_AIM_HOLD) != 0
+    }
+
+    /// Whether the right aim stick's hold flag transitioned off during this frame, even if a
+    /// fresh gesture re-engaged before gameplay ran.
+    pub fn is_aim_hold_just_released(&self) -> bool {
+        (self.just_released_mask & REMOTE_ACTION_AIM_HOLD) != 0
     }
 
     /// Sanitized horizontal analog axis in `-1.0..=1.0`.
@@ -158,6 +340,32 @@ impl RemotePlayerState {
     /// Sanitized vertical analog axis in `-1.0..=1.0` (`+1.0` = up).
     pub fn move_y(&self) -> f32 {
         self.move_y
+    }
+
+    /// Sanitized horizontal analog aim axis latched for this frame (`-1.0..=1.0`).
+    pub fn aim_x(&self) -> f32 {
+        self.frame_aim_x
+    }
+
+    /// Sanitized vertical analog aim axis latched for this frame (`-1.0..=1.0`, `+1.0` = up).
+    pub fn aim_y(&self) -> f32 {
+        self.frame_aim_y
+    }
+
+    /// Final non-zero aim snapshot captured when [`REMOTE_ACTION_AIM_HOLD`] released this frame.
+    pub fn release_aim(&self) -> Option<(f32, f32)> {
+        self.release_aim
+    }
+
+    /// Analog aim when non-zero, otherwise digital direction from `[left, right, down, up]`.
+    pub fn aim(&self, actions: [GameAction; 4]) -> (f32, f32) {
+        if self.frame_aim_x != 0.0 || self.frame_aim_y != 0.0 {
+            return (self.frame_aim_x, self.frame_aim_y);
+        }
+        (
+            self.digital_direction(actions[0], actions[1]),
+            self.digital_direction(actions[2], actions[3]),
+        )
     }
 
     /// `+1.0` while only `positive` is held, `-1.0` while only `negative` is, and otherwise zero.
@@ -176,16 +384,26 @@ impl RemotePlayerState {
         )
     }
 
-    /// Whether `move_y` crossed `threshold` in `direction` this frame.
+    /// Whether `move_y` crossed `threshold` in `direction` this frame, including single-frame swipes.
+    /// Opposite crossings collapse to the last direction reached from the previous frame's value.
     pub fn move_y_just_activated(&self, direction: AxisDirection, threshold: f32) -> bool {
-        axis_past_threshold(self.move_y, direction, threshold)
-            && !axis_past_threshold(self.previous_move_y, direction, threshold)
+        move_axis_just_activated(
+            self.previous_move_y,
+            direction,
+            threshold,
+            self.move_transitions.iter().map(|&(_, move_y)| move_y),
+        )
     }
 
-    /// Whether `move_x` crossed `threshold` in `direction` this frame.
+    /// Whether `move_x` crossed `threshold` in `direction` this frame, including single-frame swipes.
+    /// Opposite crossings collapse to the last direction reached from the previous frame's value.
     pub fn move_x_just_activated(&self, direction: AxisDirection, threshold: f32) -> bool {
-        axis_past_threshold(self.move_x, direction, threshold)
-            && !axis_past_threshold(self.previous_move_x, direction, threshold)
+        move_axis_just_activated(
+            self.previous_move_x,
+            direction,
+            threshold,
+            self.move_transitions.iter().map(|&(move_x, _)| move_x),
+        )
     }
 
     /// Current sanitized action bitmask.
@@ -202,167 +420,69 @@ impl RemotePlayerState {
     pub(crate) fn clear_frame_state(&mut self) {
         self.previous_mask = self.current_mask;
         self.just_activated_mask = 0;
+        self.just_released_mask = 0;
+        self.previous_menu_direction = self.menu_direction;
+        self.menu_released_this_frame = false;
+        self.menu_activated_mask = 0;
         self.previous_move_x = self.move_x;
         self.previous_move_y = self.move_y;
+        self.move_transitions.clear();
+        self.frame_aim_x = self.held_aim_x;
+        self.frame_aim_y = self.held_aim_y;
+        // Preserve held aim while AIM_HOLD or any action button is active so independent stick + button configs keep direction.
+        const AIM_RETENTION_MASK: u32 = REMOTE_ACTION_AIM_HOLD
+            | REMOTE_ACTION_1
+            | REMOTE_ACTION_2
+            | REMOTE_ACTION_3
+            | REMOTE_ACTION_4;
+        let active_hold = (self.current_mask & AIM_RETENTION_MASK) != 0;
+        let current_nonzero_aim = (self.held_aim_x != 0.0 || self.held_aim_y != 0.0)
+            .then_some((self.held_aim_x, self.held_aim_y));
+        self.previous_active_aim = if active_hold {
+            current_nonzero_aim
+        } else {
+            None
+        };
+        self.previous_aim = if active_hold {
+            current_nonzero_aim.or(self.gesture_aim)
+        } else {
+            None
+        };
+        if (self.current_mask & REMOTE_ACTION_AIM_HOLD) == 0 {
+            self.gesture_aim = None;
+        }
+        self.release_aim = None;
+        self.release_serial = 0;
+        self.release_action_mask = 0;
+        self.release_bridge_active = false;
+        self.released_since_aim_release_mask = 0;
+        self.activated_since_aim_release_mask = 0;
+        self.mask_transitions.clear();
+        self.next_fallback_serial = 0;
+        self.release_captured_this_frame = false;
         self.updated_this_frame = false;
     }
 }
 
-/// Most seats a room has, one bit each in the mask the hosting page reports.
-pub const MAX_REMOTE_SEATS: usize = 8;
-
-/// Whether a guest holds a seat, which its input cannot say: a guest whose thumbs are still
-/// sends nothing, and a silent one is not a departed one.
-#[derive(Debug, Clone, Copy, Default)]
-struct SeatOccupancy {
-    connected: bool,
-    just_connected: bool,
-    seconds_since_left: Option<f32>,
+fn move_axis_just_activated(
+    previous: f32,
+    direction: AxisDirection,
+    threshold: f32,
+    samples: impl Iterator<Item = f32>,
+) -> bool {
+    let mut prior = previous;
+    let mut last_crossing = None;
+    for value in samples {
+        if value > threshold && prior <= threshold {
+            last_crossing = Some(AxisDirection::Positive);
+        } else if value < -threshold && prior >= -threshold {
+            last_crossing = Some(AxisDirection::Negative);
+        }
+        prior = value;
+    }
+    last_crossing == Some(direction)
 }
 
-/// Manages active remote controller seats and stale-connection timeouts.
-#[derive(Debug, Clone)]
-pub struct RemotePlayerManager {
-    players: HashMap<PlayerId, RemotePlayerState>,
-    timeout_seconds: f32,
-    seats: [SeatOccupancy; MAX_REMOTE_SEATS],
-}
-
-impl Default for RemotePlayerManager {
-    fn default() -> Self {
-        Self {
-            players: HashMap::new(),
-            timeout_seconds: DEFAULT_REMOTE_INPUT_TIMEOUT_SECONDS,
-            seats: [SeatOccupancy::default(); MAX_REMOTE_SEATS],
-        }
-    }
-}
-
-impl RemotePlayerManager {
-    /// Create a manager with the default [`DEFAULT_REMOTE_INPUT_TIMEOUT_SECONDS`] timeout.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Apply a state update for `player`, registering the seat on first arrival.
-    pub fn update_player(
-        &mut self,
-        player: PlayerId,
-        action_mask: u32,
-        move_x: f32,
-        move_y: f32,
-    ) {
-        self.players
-            .entry(player)
-            .or_default()
-            .apply_update(action_mask, move_x, move_y);
-    }
-
-    /// Drop a seat's state immediately so all of its actions read released.
-    pub fn clear_player(&mut self, player: PlayerId) {
-        self.players.remove(&player);
-    }
-
-    /// Age silent seats by `delta_seconds` and drop any seat that reached the timeout.
-    ///
-    /// Seats that received an update during the current frame are skipped so a
-    /// heartbeat arriving on the boundary frame keeps the seat alive without
-    /// resetting `previous_mask` or re-firing edges.
-    pub fn advance_timeouts(&mut self, delta_seconds: f32) {
-        if !delta_seconds.is_finite() || delta_seconds <= 0.0 {
-            return;
-        }
-        for seat in &mut self.seats {
-            if let Some(seconds) = &mut seat.seconds_since_left {
-                *seconds += delta_seconds;
-            }
-        }
-        let timeout_seconds = self.timeout_seconds;
-        self.players.retain(|_, state| {
-            if state.updated_this_frame {
-                return true;
-            }
-            state.elapsed_since_update_seconds += delta_seconds;
-            state.elapsed_since_update_seconds < timeout_seconds
-        });
-    }
-
-    /// Take the room's word for who is in it: bit `n` is set while a guest holds seat `n`.
-    ///
-    /// Independent of input. Every off-to-on change counts as a connection, so a guest who
-    /// replaces another within one frame is still seen to arrive.
-    pub fn set_connected_seats(&mut self, seat_mask: u32) {
-        for (index, seat) in self.seats.iter_mut().enumerate() {
-            let connected = seat_mask & (1 << index) != 0;
-            if connected && !seat.connected {
-                seat.just_connected = true;
-                seat.seconds_since_left = None;
-            } else if !connected && seat.connected {
-                seat.seconds_since_left = Some(0.0);
-            }
-            seat.connected = connected;
-        }
-    }
-
-    fn seat(&self, player: PlayerId) -> SeatOccupancy {
-        self.seats.get(player.index()).copied().unwrap_or_default()
-    }
-
-    /// Whether a guest holds `player`'s seat, silent or not.
-    pub fn seat_connected(&self, player: PlayerId) -> bool {
-        self.seat(player).connected
-    }
-
-    /// Whether a guest took `player`'s seat during this frame.
-    pub fn seat_just_connected(&self, player: PlayerId) -> bool {
-        self.seat(player).just_connected
-    }
-
-    /// How long `player`'s seat has stood empty since a guest left it; `None` while one holds
-    /// it, and for a seat no guest ever had.
-    pub fn seconds_since_seat_left(&self, player: PlayerId) -> Option<f32> {
-        self.seat(player).seconds_since_left
-    }
-
-    /// Reset per-frame edge flags for every active remote seat.
-    pub fn clear_frame_state(&mut self) {
-        for seat in &mut self.seats {
-            seat.just_connected = false;
-        }
-        for state in self.players.values_mut() {
-            state.clear_frame_state();
-        }
-    }
-
-    /// Inspect a remote seat's state, if active.
-    pub fn player(&self, player: PlayerId) -> Option<&RemotePlayerState> {
-        self.players.get(&player)
-    }
-
-    /// Iterate over every currently active remote `(PlayerId, &RemotePlayerState)`.
-    pub fn iter(&self) -> impl Iterator<Item = (PlayerId, &RemotePlayerState)> {
-        self.players.iter().map(|(&player_id, state)| (player_id, state))
-    }
-
-    /// Number of currently active remote seats.
-    pub fn active_player_count(&self) -> usize {
-        self.players.len()
-    }
-
-    /// Whether any remote seat activated an action during this frame.
-    pub fn any_just_activated(&self) -> bool {
-        self.players.values().any(RemotePlayerState::any_just_activated)
-    }
-
-    /// Current silence timeout in seconds.
-    pub fn timeout_seconds(&self) -> f32 {
-        self.timeout_seconds
-    }
-
-    /// Configure the silence timeout in seconds; ignores non-positive or non-finite values.
-    pub fn set_timeout_seconds(&mut self, timeout_seconds: f32) {
-        if timeout_seconds.is_finite() && timeout_seconds > 0.0 {
-            self.timeout_seconds = timeout_seconds;
-        }
-    }
-}
+#[cfg(test)]
+#[path = "remote_timeline_tests.rs"]
+mod timeline_tests;

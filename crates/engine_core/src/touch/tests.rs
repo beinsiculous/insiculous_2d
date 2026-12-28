@@ -436,3 +436,156 @@ fn hud_font_size_holds_a_css_point_floor_on_a_phone_and_leaves_desktop_unchanged
         assert_eq!(ctx.touch.hud_font_size(11.0, 12.0), 11.0);
     });
 }
+
+#[test]
+#[should_panic(expected = "gesture_for")]
+fn control_for_rejects_floating_sticks_while_gesture_for_and_buttons_work() {
+    let config = GameConfig::new("Sticks")
+        .with_size(800, 600)
+        .with_touch_controls(
+            TouchControls::new(TouchLayout::MoveAimAction)
+                .with_style(crate::touch::TouchStyle::Sticks)
+                .with_button(GameAction::Action1, "Grip"),
+        );
+    let mut harness = GameHarness::new(TouchGame::default(), config);
+    harness.use_phone(PhoneScreen::Landscape);
+    harness.step(FRAME, &[]);
+    let _grip = harness.control_for(GameAction::Action1);
+    let (start, active) = harness.gesture_for(GameAction::MoveUp);
+    assert_ne!(start, active);
+    let _ = harness.control_for(GameAction::MoveUp);
+}
+
+#[test]
+fn move_stick_dims_when_returned_to_origin_while_aim_stick_stays_lit() {
+    let controls = TouchControls::new(TouchLayout::MoveAimAction)
+        .with_style(crate::touch::TouchStyle::Sticks)
+        .with_button(GameAction::Action1, "Grip");
+    let design = Vec2::new(800.0, 600.0);
+    let mut screen = super::screen::TouchScreen::new(Some(controls), true, true);
+    screen.arrange(&PhoneScreen::Landscape.surface(), design);
+    let players = input::InputSettings::default_two_player();
+    let mut input = input::InputHandler::new();
+
+    let is_lit = |screen: &super::screen::TouchScreen, is_aim: bool| {
+        screen
+            .controls_with_holds()
+            .find_map(|(control, _, visual)| {
+                let matches_role = matches!(
+                    (is_aim, &control.kind),
+                    (false, super::placement::ControlKind::Stick { role: super::placement::StickRole::Move })
+                        | (true, super::placement::ControlKind::Stick { role: super::placement::StickRole::Aim { .. } })
+                );
+                matches_role.then(|| visual.is_some_and(|stick| stick.lit))
+            })
+            .unwrap_or(false)
+    };
+    let send = |screen: &mut super::screen::TouchScreen, input: &mut input::InputHandler, id, phase, position| {
+        input.queue_event(InputEvent::Touch(input::TouchEvent { id, phase, position }));
+        input.process_queued_events();
+        screen.update(input, &players, design);
+        input.end_frame();
+    };
+
+    let stick_rect = |screen: &super::screen::TouchScreen, is_aim: bool| {
+        screen
+            .controls_with_holds()
+            .find_map(|(control, _, _)| {
+                let matches_role = matches!(
+                    (is_aim, &control.kind),
+                    (false, super::placement::ControlKind::Stick { role: super::placement::StickRole::Move })
+                        | (true, super::placement::ControlKind::Stick { role: super::placement::StickRole::Aim { .. } })
+                );
+                matches_role.then_some(control.bounds)
+            })
+            .expect("stick bounds")
+    };
+    let move_bounds = stick_rect(&screen, false);
+    let aim_bounds = stick_rect(&screen, true);
+    let move_step = move_bounds.width.min(move_bounds.height) * (0.35 - 0.145) * 0.7;
+    let aim_step = aim_bounds.width.min(aim_bounds.height) * (0.35 - 0.145) * 0.7;
+
+    send(&mut screen, &mut input, 1, TouchPhase::Started, move_bounds.center());
+    send(&mut screen, &mut input, 1, TouchPhase::Moved, move_bounds.center() + Vec2::X * move_step);
+    assert!(is_lit(&screen, false), "deflected move stick lights up");
+    send(&mut screen, &mut input, 1, TouchPhase::Moved, move_bounds.center());
+    assert!(!is_lit(&screen, false), "move stick dims when returned to origin");
+
+    send(&mut screen, &mut input, 2, TouchPhase::Started, aim_bounds.center());
+    send(&mut screen, &mut input, 2, TouchPhase::Moved, aim_bounds.center() + Vec2::X * aim_step);
+    assert!(is_lit(&screen, true), "deflected aim stick lights up");
+    send(&mut screen, &mut input, 2, TouchPhase::Moved, aim_bounds.center());
+    assert!(is_lit(&screen, true), "aim stick stays lit while grip remains latched");
+}
+
+#[test]
+fn focus_loss_followed_by_same_frame_touch_start_does_not_resurrect_old_stick() {
+    let controls = TouchControls::new(TouchLayout::MoveAimAction)
+        .with_style(crate::touch::TouchStyle::Sticks)
+        .with_aim_stick_hold(true)
+        .with_button(GameAction::Action1, "Grip");
+    let design = Vec2::new(800.0, 600.0);
+    let mut screen = super::screen::TouchScreen::new(Some(controls), true, true);
+    screen.arrange(&PhoneScreen::Landscape.surface(), design);
+    let players = input::InputSettings::default_two_player();
+    let mut input = input::InputHandler::new();
+    let aim_bounds = screen
+        .controls_with_holds()
+        .find_map(|(control, _, _)| {
+            matches!(
+                control.kind,
+                super::placement::ControlKind::Stick {
+                    role: super::placement::StickRole::Aim { .. }
+                }
+            )
+            .then_some(control.bounds)
+        })
+        .expect("aim stick bounds");
+    let center = aim_bounds.center();
+    let step = aim_bounds.width.min(aim_bounds.height) * (0.35 - 0.145) * 0.7;
+
+    input.queue_event(InputEvent::Touch(input::TouchEvent {
+        id: 1,
+        phase: TouchPhase::Started,
+        position: center,
+    }));
+    input.queue_event(InputEvent::Touch(input::TouchEvent {
+        id: 1,
+        phase: TouchPhase::Moved,
+        position: center + Vec2::X * step,
+    }));
+    input.process_queued_events();
+    screen.update(&mut input, &players, design);
+    input.end_frame();
+    assert!(players.is_aim_hold_active(PlayerId::P1, &input));
+
+    // Focus loss and a new finger touchdown arrive together in one event batch.
+    input.queue_event(InputEvent::FocusLost);
+    input.queue_event(InputEvent::Touch(input::TouchEvent {
+        id: 2,
+        phase: TouchPhase::Started,
+        position: center,
+    }));
+    input.process_queued_events();
+    screen.update(&mut input, &players, design);
+    input.end_frame();
+    assert!(!players.is_aim_hold_active(PlayerId::P1, &input));
+    assert_eq!(players.aim(PlayerId::P1, [GameAction::Custom(0), GameAction::Custom(1), GameAction::Custom(2), GameAction::Custom(3)], 0.18, &input), (0.0, 0.0));
+
+    // Dragging the new finger engages the aim stick cleanly.
+    input.queue_event(InputEvent::Touch(input::TouchEvent {
+        id: 2,
+        phase: TouchPhase::Moved,
+        position: center - Vec2::Y * step,
+    }));
+    input.process_queued_events();
+    screen.update(&mut input, &players, design);
+    assert!(players.is_aim_hold_active(PlayerId::P1, &input));
+    let aim = players.aim(
+        PlayerId::P1,
+        [GameAction::Custom(0), GameAction::Custom(1), GameAction::Custom(2), GameAction::Custom(3)],
+        0.18,
+        &input,
+    );
+    assert!(aim.1 > 0.5 && aim.0.abs() < 0.01, "expected upward aim from new finger, got {aim:?}");
+}

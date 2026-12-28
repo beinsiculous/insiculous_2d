@@ -64,12 +64,15 @@ impl<G: Game> GameHarness<G> {
             assert!((walk.in_a_match)(harness.game()), "{screen:?}: the menus lead to a match");
 
             let (direction, place) = walk.steers;
-            let (from, control) = (place(&harness), harness.control_for(direction));
-            harness.finger(0, TouchPhase::Started, control);
+            let (from, (start, active)) = (place(&harness), harness.gesture_for(direction));
+            harness.finger(0, TouchPhase::Started, start);
+            if active != start {
+                harness.finger(0, TouchPhase::Moved, active);
+            }
             for _ in 0..30 {
                 harness.step(harness.delta_time, &[]);
             }
-            harness.finger(0, TouchPhase::Ended, control);
+            harness.finger(0, TouchPhase::Ended, active);
             assert_ne!(place(&harness), from, "{screen:?}: {direction:?} moves the player");
 
             let paused = |harness: &Self| (walk.pause)(harness.game()).is_active();
@@ -132,6 +135,36 @@ impl<G: Game> GameHarness<G> {
         self.runner.touch().view().is_shown()
     }
 
+    /// Whether the placed on-screen controls currently use floating thumbsticks.
+    pub fn has_touch_sticks(&self) -> bool {
+        self.runner.touch().has_sticks()
+    }
+
+    /// The active touch control style reported through `ctx.touch`.
+    pub fn touch_style(&self) -> Option<crate::touch::TouchStyle> {
+        self.runner.touch().view().style()
+    }
+
+    /// Bounds of the placed move (`aim = false`) or aim (`aim = true`) stick in phone pixels.
+    pub fn stick_bounds(&self, aim: bool) -> Option<common::Rect> {
+        self.runner.touch().stick_bounds(aim)
+    }
+
+    /// Step pending touch layout/style changes on the active phone surface.
+    pub fn settle_touch(&mut self) {
+        if let Some(screen) = self.phone {
+            self.runner.settle_touch_on(&screen.surface());
+        }
+    }
+
+    /// Start and active surface coordinates for `action` (sticks drag from start to active).
+    pub fn gesture_for(&self, action: GameAction) -> (Vec2, Vec2) {
+        self.runner
+            .touch()
+            .control_gesture(action)
+            .unwrap_or_else(|| panic!("no on-screen control holds {action:?}"))
+    }
+
     /// Queue one change to finger `id` at `position` in the phone's pixels.
     pub fn finger(&mut self, id: u64, phase: TouchPhase, position: Vec2) {
         self.handle_window_event(&WindowEvent::Touch(Touch {
@@ -153,7 +186,12 @@ impl<G: Game> GameHarness<G> {
         self.runner
             .touch()
             .control_position(action)
-            .unwrap_or_else(|| panic!("no on-screen control holds {action:?}"))
+            .unwrap_or_else(|| {
+                if self.runner.touch().control_gesture(action).is_some() {
+                    panic!("{action:?} requires a drag on a floating stick; use gesture_for instead");
+                }
+                panic!("no on-screen control holds {action:?}");
+            })
     }
 
     /// Tap `position` in the game's window: down for a frame, then lifted.
@@ -162,10 +200,16 @@ impl<G: Game> GameHarness<G> {
         self.tap_phone(position);
     }
 
-    /// Tap the control for `action`.
+    /// Tap the control for `action` (dragging when `action` maps to a floating stick).
     pub fn tap_control(&mut self, action: GameAction) {
-        let position = self.control_for(action);
-        self.tap_phone(position);
+        let (start, active) = self.gesture_for(action);
+        self.finger(0, TouchPhase::Started, start);
+        if active != start {
+            self.finger(0, TouchPhase::Moved, active);
+        }
+        self.step(self.delta_time, &[]);
+        self.finger(0, TouchPhase::Ended, active);
+        self.step(self.delta_time, &[]);
     }
 
     fn tap_phone(&mut self, position: Vec2) {

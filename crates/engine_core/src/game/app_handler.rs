@@ -360,8 +360,12 @@ impl<G: Game> ApplicationHandler<WakeUp> for GameRunner<G> {
             self.player_access.event(window, &event);
         }
 
-        // Forward to input handler
-        self.input.handle_window_event(&event);
+        // Forward to input handler, pumping gamepads and browser remote input before
+        // serial-ordered window events so cross-device handoffs preserve arrival order.
+        forward_window_event(&mut self.input, &event, |input| {
+            self.gamepad_backend.pump(input);
+            drain_browser_remote_input(input);
+        });
 
         // Input is what the idle throttle is idle *of*.
         #[cfg(target_arch = "wasm32")]
@@ -455,3 +459,42 @@ impl<G: Game> ApplicationHandler<WakeUp> for GameRunner<G> {
         let _ = event_loop;
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[allow(dead_code)]
+#[path = "../web/remote_input.rs"]
+pub(super) mod remote_input_bridge;
+
+pub(super) fn drain_browser_remote_input(input: &mut input::InputHandler) {
+    #[cfg(target_arch = "wasm32")]
+    crate::web::remote_input::drain_remote_input(input);
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    remote_input_bridge::drain_remote_input(input);
+    #[cfg(all(not(test), not(target_arch = "wasm32")))]
+    let _ = input;
+}
+
+fn is_serial_ordered_window_event(event: &WindowEvent) -> bool {
+    matches!(
+        event,
+        WindowEvent::KeyboardInput { .. }
+            | WindowEvent::MouseInput { .. }
+            | WindowEvent::Touch(_)
+            | WindowEvent::Focused(false)
+    )
+}
+
+fn forward_window_event(
+    input: &mut input::InputHandler,
+    event: &WindowEvent,
+    pump_gamepads: impl FnOnce(&mut input::InputHandler),
+) {
+    if is_serial_ordered_window_event(event) {
+        pump_gamepads(input);
+    }
+    input.handle_window_event(event);
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "serial_order_tests.rs"]
+mod serial_order_tests;

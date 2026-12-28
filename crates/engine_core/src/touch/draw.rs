@@ -7,6 +7,7 @@ use glam::Vec2;
 use ui::{Color, UIContext};
 
 use super::placement::{Control, ControlKind, PadReach};
+use super::stick::{self, StickVisual};
 use super::TouchScreen;
 
 const FILL: Color = Color::new(0.10, 0.12, 0.14, 1.0);
@@ -24,10 +25,11 @@ impl TouchScreen {
     /// Draw every control, the held ones lit.
     pub(crate) fn draw(&self, ui: &mut UIContext) {
         let point = self.units_per_point();
-        for (control, held) in self.controls_with_holds() {
+        for (control, held, stick_visual) in self.controls_with_holds() {
             match &control.kind {
                 ControlKind::Button { label, .. } => draw_button(ui, control.bounds, label, held != 0, point),
                 ControlKind::Pad { bits, reach } => draw_pad(ui, control, bits.map(|bit| held & bit != 0), *reach, point),
+                ControlKind::Stick { .. } => draw_stick(ui, control.bounds, stick_visual, point),
             }
         }
     }
@@ -36,6 +38,28 @@ impl TouchScreen {
 fn draw_plate(ui: &mut UIContext, bounds: Rect, held: bool, point: f32) {
     ui.rect_rounded(bounds, if held { FILL_HELD } else { FILL }, CORNER_POINTS * point);
     ui.rect_border(bounds, INK, BORDER_POINTS * point, CORNER_POINTS * point);
+}
+
+fn draw_circle_plate(ui: &mut UIContext, center: Vec2, radius: f32, held: bool, point: f32) {
+    let bounds = Rect::new(center.x - radius, center.y - radius, radius * 2.0, radius * 2.0);
+    ui.rect_rounded(bounds, if held { FILL_HELD } else { FILL }, radius);
+    ui.rect_border(bounds, INK, BORDER_POINTS * point, radius);
+}
+
+fn draw_stick(ui: &mut UIContext, bounds: Rect, visual: Option<StickVisual>, point: f32) {
+    let radii = stick::radii(bounds);
+    let (anchor, puck, lit) = match visual {
+        Some(visual) => (visual.anchor, visual.puck, visual.lit),
+        None => {
+            let center = bounds.center();
+            (center, center, false)
+        }
+    };
+    draw_circle_plate(ui, anchor, radii.ring, false, point);
+    if puck.distance(anchor) > 0.5 * point {
+        ui.line(anchor, puck, INK, 2.0 * point);
+    }
+    draw_circle_plate(ui, puck, radii.puck, lit, point);
 }
 
 fn draw_button(ui: &mut UIContext, bounds: Rect, label: &str, held: bool, point: f32) {

@@ -331,7 +331,10 @@ impl PlayersMenu {
             } else if nav.down {
                 movement = 1;
             }
-            change = MenuInput::read_local_horizontal(input);
+            // Vertical navigation wins on co-edge frames so moving focus never steps the new row.
+            if movement == 0 {
+                change = MenuInput::read_local_horizontal(input);
+            }
             activate = self.armed && nav.confirm;
         }
         self.focus = cycle(self.focus, movement, rows.len());

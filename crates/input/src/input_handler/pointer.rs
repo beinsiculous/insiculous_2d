@@ -55,7 +55,35 @@ impl InputHandler {
     /// Called once per finger change, so a press and a lift within one frame still
     /// leave the press's edge.
     pub fn hold_touch_controls(&mut self, action_mask: u32) {
-        self.touches.hold_controls(action_mask);
+        self.hold_touch_axes(action_mask, 0.0, 0.0, 0.0, 0.0);
+    }
+
+    /// Set the actions and analog move/aim axes held by the on-screen touch controls.
+    pub fn hold_touch_axes(
+        &mut self,
+        action_mask: u32,
+        move_x: f32,
+        move_y: f32,
+        aim_x: f32,
+        aim_y: f32,
+    ) {
+        let serial = self.allocate_serial();
+        self.hold_touch_axes_at(serial, action_mask, move_x, move_y, aim_x, aim_y);
+    }
+
+    /// Set the actions and analog move/aim axes held by the on-screen touch controls,
+    /// stamped with the chronological `serial` of the touch event that caused them.
+    pub fn hold_touch_axes_at(
+        &mut self,
+        serial: u32,
+        action_mask: u32,
+        move_x: f32,
+        move_y: f32,
+        aim_x: f32,
+        aim_y: f32,
+    ) {
+        self.touches
+            .hold_control_axes_at(serial, action_mask, move_x, move_y, aim_x, aim_y);
     }
 
     /// Lift every finger and release every on-screen control, for a host whose
@@ -81,12 +109,27 @@ impl InputHandler {
     /// Click the left button at `position`: down and up again within this frame.
     /// A left button already held by a mouse is that mouse's, so the click is dropped.
     pub fn click_at(&mut self, position: Vec2) {
-        if self.mouse.is_button_pressed(MouseButton::Left) {
+        self.next_event_serial = self.next_event_serial.saturating_add(1);
+        let serial = self.next_event_serial;
+        self.click_at_serial(serial, position);
+    }
+
+    /// Click the left button at `position` stamped at `serial` so cross-device
+    /// ordering queries see synthetic touch taps in chronological order.
+    pub fn click_at_serial(&mut self, serial: u32, position: Vec2) {
+        let source = crate::input_mapping::InputSource::Mouse(MouseButton::Left);
+        if self.mouse.is_button_pressed(MouseButton::Left)
+            || self.is_source_active_at_serial(&source, serial)
+        {
             return;
         }
         self.place_cursor(position);
+        let before_press = self.is_source_pressed(&source);
         self.mouse.handle_button_press(MouseButton::Left);
+        self.record_source_transition(serial, source, before_press);
+        let before_release = self.is_source_pressed(&source);
         self.mouse.handle_button_release(MouseButton::Left);
+        self.record_source_transition(serial, source, before_release);
     }
 
     /// The controls drawn on this machine's own touch screen.

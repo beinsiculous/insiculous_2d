@@ -19,10 +19,7 @@
 //! # }
 //! ```
 
-use input::{
-    AxisDirection, GameAction, GamepadAxis, GamepadButton, GamepadState, InputHandler,
-    AXIS_ACTIVATION_THRESHOLD,
-};
+use input::{GameAction, GamepadButton, GamepadState, InputHandler, MenuStickDirection};
 use winit::keyboard::KeyCode;
 
 /// One frame's worth of menu signals, read once per screen update.
@@ -68,11 +65,9 @@ impl MenuInput {
         }
         for (_, remote_state) in input.remote_players().iter().filter(|(player, _)| player.index() < seats) {
             menu.up |= remote_state.is_action_just_activated(GameAction::MoveUp)
-                || remote_state
-                    .move_y_just_activated(AxisDirection::Positive, AXIS_ACTIVATION_THRESHOLD);
+                || remote_state.menu_direction_just_activated(MenuStickDirection::Up);
             menu.down |= remote_state.is_action_just_activated(GameAction::MoveDown)
-                || remote_state
-                    .move_y_just_activated(AxisDirection::Negative, AXIS_ACTIVATION_THRESHOLD);
+                || remote_state.menu_direction_just_activated(MenuStickDirection::Down);
             menu.confirm |= remote_state.is_action_just_activated(GameAction::Action1)
                 || remote_state.is_action_just_activated(GameAction::Menu);
             menu.back |= remote_state.is_action_just_activated(GameAction::Action2)
@@ -109,11 +104,13 @@ impl MenuInput {
     /// Add the on-screen controls, which are this machine's own. Their Menu button is Back
     /// here and Pause in play; a phone controller's confirms, but it has a Back of its own.
     fn with_on_screen_controls(mut self, input: &InputHandler) -> Self {
-        let pressed = |action| input.touches().controls().is_action_just_activated(action);
-        self.up |= pressed(GameAction::MoveUp);
-        self.down |= pressed(GameAction::MoveDown);
-        self.confirm |= pressed(GameAction::Action1);
-        self.back |= pressed(GameAction::Menu);
+        let controls = input.touches().controls();
+        self.up |= controls.is_action_just_activated(GameAction::MoveUp)
+            || controls.menu_direction_just_activated(MenuStickDirection::Up);
+        self.down |= controls.is_action_just_activated(GameAction::MoveDown)
+            || controls.menu_direction_just_activated(MenuStickDirection::Down);
+        self.confirm |= controls.is_action_just_activated(GameAction::Action1);
+        self.back |= controls.is_action_just_activated(GameAction::Menu);
         self
     }
 
@@ -138,8 +135,10 @@ impl MenuInput {
             right |= pad_right(pad);
         }
         let controls = input.touches().controls();
-        left |= controls.is_action_just_activated(GameAction::MoveLeft);
-        right |= controls.is_action_just_activated(GameAction::MoveRight);
+        left |= controls.is_action_just_activated(GameAction::MoveLeft)
+            || controls.menu_direction_just_activated(MenuStickDirection::Left);
+        right |= controls.is_action_just_activated(GameAction::MoveRight)
+            || controls.menu_direction_just_activated(MenuStickDirection::Right);
         (right as i8) - (left as i8)
     }
 
@@ -213,52 +212,35 @@ impl MenuInput {
     }
 }
 
-/// Pad "up" edge: DPadUp just pressed, or the left stick just crossed the
-/// activation threshold upward (stick Y positive = up). Edge detection (not
-/// level) so a held stick doesn't repeat-scroll every frame.
+/// Pad "up" edge: DPadUp just pressed, or the left stick's Schmitt-trigger menu
+/// direction just entered Up (stick Y positive = up).
 fn pad_up(pad: &GamepadState) -> bool {
     pad.is_button_just_pressed(GamepadButton::DPadUp)
-        || pad.axis_just_activated(
-            GamepadAxis::LeftStickY,
-            AxisDirection::Positive,
-            AXIS_ACTIVATION_THRESHOLD,
-        )
+        || pad.left_stick_menu_just_activated(MenuStickDirection::Up)
 }
 
-/// Pad "down" edge: DPadDown just pressed, or the left stick just crossed
-/// the activation threshold downward.
+/// Pad "down" edge: DPadDown just pressed, or the left stick's Schmitt-trigger menu
+/// direction just entered Down.
 fn pad_down(pad: &GamepadState) -> bool {
     pad.is_button_just_pressed(GamepadButton::DPadDown)
-        || pad.axis_just_activated(
-            GamepadAxis::LeftStickY,
-            AxisDirection::Negative,
-            AXIS_ACTIVATION_THRESHOLD,
-        )
+        || pad.left_stick_menu_just_activated(MenuStickDirection::Down)
 }
 
 fn pad_left(pad: &GamepadState) -> bool {
     pad.is_button_just_pressed(GamepadButton::DPadLeft)
-        || pad.axis_just_activated(
-            GamepadAxis::LeftStickX,
-            AxisDirection::Negative,
-            AXIS_ACTIVATION_THRESHOLD,
-        )
+        || pad.left_stick_menu_just_activated(MenuStickDirection::Left)
 }
 
 fn pad_right(pad: &GamepadState) -> bool {
     pad.is_button_just_pressed(GamepadButton::DPadRight)
-        || pad.axis_just_activated(
-            GamepadAxis::LeftStickX,
-            AxisDirection::Positive,
-            AXIS_ACTIVATION_THRESHOLD,
-        )
+        || pad.left_stick_menu_just_activated(MenuStickDirection::Right)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::frame;
-    use input::InputEvent;
+    use input::{GamepadAxis, InputEvent};
 
     fn keys(up: bool, down: bool) -> MenuInput {
         MenuInput { up, down, confirm: false, back: false }
@@ -373,5 +355,142 @@ mod tests {
             ],
         );
         assert_eq!(MenuInput::read_local_tab_delta(&handler), -1);
+    }
+
+    #[test]
+    fn diagonal_stick_push_picks_one_dominant_menu_direction() {
+        let mut handler = InputHandler::new();
+
+        // Exact 45-degree diagonal breaks ties toward vertical navigation.
+        frame(&mut handler, &[
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickX, -0.75),
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickY, -0.75),
+        ]);
+        let local = MenuInput::read_local(&handler);
+        assert!(local.down && !local.up);
+        assert_eq!(MenuInput::read_local_horizontal(&handler), 0);
+
+        frame(&mut handler, &[
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickX, 0.0),
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickY, 0.0),
+        ]);
+
+        // Predominantly vertical push scrolls down without stepping horizontally.
+        frame(&mut handler, &[
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickX, -0.6),
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickY, -0.8),
+        ]);
+        assert!(MenuInput::read_local(&handler).down);
+        assert_eq!(MenuInput::read_local_horizontal(&handler), 0);
+
+        frame(&mut handler, &[
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickX, 0.0),
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickY, 0.0),
+        ]);
+
+        // Predominantly horizontal push steps left without scrolling vertically.
+        frame(&mut handler, &[
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickX, -0.85),
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickY, -0.55),
+        ]);
+        assert!(!MenuInput::read_local(&handler).down);
+        assert_eq!(MenuInput::read_local_horizontal(&handler), -1);
+
+        // Consecutive horizontal -> vertical without neutral fires Up cleanly on frame 2.
+        frame(&mut handler, &[
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickX, 1.0),
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickY, 0.0),
+        ]);
+        assert_eq!(MenuInput::read_local_horizontal(&handler), 1);
+        frame(&mut handler, &[
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickX, 0.0),
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickY, 0.9),
+        ]);
+        assert!(MenuInput::read_local(&handler).up);
+
+        // Rolling along the rim without dropping below 0.5 fires Right then Up.
+        frame(&mut handler, &[
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickX, 0.0),
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickY, 0.0),
+        ]);
+        frame(&mut handler, &[
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickX, 0.9),
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickY, 0.6),
+        ]);
+        assert_eq!(MenuInput::read_local_horizontal(&handler), 1);
+        assert!(!MenuInput::read_local(&handler).up);
+        frame(&mut handler, &[
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickX, 0.2),
+            InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickY, 0.9),
+        ]);
+        assert!(MenuInput::read_local(&handler).up);
+
+        // Remote stick transitions directly from right to up without neutral.
+        frame(&mut handler, &[InputEvent::RemotePlayerUpdated {
+            player: input::PlayerId::P2,
+            action_mask: 0,
+            move_x: 1.0,
+            move_y: 0.0,
+        }]);
+        assert!(!MenuInput::read(&handler).up);
+        frame(&mut handler, &[InputEvent::RemotePlayerUpdated {
+            player: input::PlayerId::P2,
+            action_mask: 0,
+            move_x: 0.0,
+            move_y: 0.9,
+        }]);
+        assert!(MenuInput::read(&handler).up);
+    }
+
+    #[test]
+    fn diagonal_stick_jitter_does_not_repeat_menu_edges() {
+        for (label, samples) in [
+            ("above-threshold", [(0.71, 0.70), (0.70, 0.71), (0.71, 0.70), (0.68, 0.72), (0.72, 0.68)]),
+            ("threshold-straddling", [(0.51, 0.49), (0.49, 0.51), (0.51, 0.49), (0.48, 0.52), (0.52, 0.48)]),
+        ] {
+            let mut pad_handler = InputHandler::new();
+            for (index, &(move_x, move_y)) in samples.iter().enumerate() {
+                frame(&mut pad_handler, &[
+                    InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickX, move_x),
+                    InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickY, move_y),
+                ]);
+                let local = MenuInput::read_local(&pad_handler);
+                let horizontal = MenuInput::read_local_horizontal(&pad_handler);
+                if index == 0 {
+                    assert_eq!(horizontal, 1, "{label}: initial push should fire Right once");
+                    assert!(!local.up && !local.down);
+                } else {
+                    assert_eq!(horizontal, 0, "{label}: jitter sample {index} must not re-fire horizontal");
+                    assert!(!local.up && !local.down, "{label}: jitter sample {index} must not fire vertical");
+                }
+            }
+
+            // Intentional rim roll past the hysteresis band still switches to Up.
+            frame(&mut pad_handler, &[
+                InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickX, 0.2),
+                InputEvent::GamepadAxisUpdated(0, GamepadAxis::LeftStickY, 0.9),
+            ]);
+            assert!(MenuInput::read_local(&pad_handler).up, "{label}: rim roll should fire Up");
+
+            let mut remote_handler = InputHandler::new();
+            for (index, &(move_x, move_y)) in samples.iter().enumerate() {
+                frame(&mut remote_handler, &[InputEvent::RemotePlayerUpdated {
+                    player: input::PlayerId::P2,
+                    action_mask: 0,
+                    move_x,
+                    move_y,
+                }]);
+                let menu = MenuInput::read(&remote_handler);
+                let remote = remote_handler.remote_players().player(input::PlayerId::P2).expect("remote P2");
+                let right_edge = remote.menu_direction_just_activated(MenuStickDirection::Right);
+                if index == 0 {
+                    assert!(right_edge, "{label}: initial remote push should fire Right once");
+                    assert!(!menu.up && !menu.down);
+                } else {
+                    assert!(!right_edge, "{label}: remote jitter sample {index} must not re-fire Right");
+                    assert!(!menu.up && !menu.down, "{label}: remote jitter sample {index} must not fire vertical");
+                }
+            }
+        }
     }
 }
