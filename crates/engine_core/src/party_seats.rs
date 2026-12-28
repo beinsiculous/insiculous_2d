@@ -5,9 +5,8 @@
 //! host's machine is here once they join. A guest who drops keeps the seat for
 //! [`PARTY_SEAT_GRACE_SECONDS`], so a phone that blinks is not a player who left.
 //!
-//! The eight seat colors are [`PlayerColor::ALL`], the same as `DEFAULT_SEAT_PALETTE` in the site's
-//! `src/lib/party-room/controller-layouts.js`, which paints them on the phones: change one, change
-//! the other. No color stands alone: every seat is also drawn with its number.
+//! What a player is called, and their color, come from [`SeatIdentities`]. No color stands alone:
+//! every seat is also drawn with its label.
 
 mod timeline;
 
@@ -16,7 +15,10 @@ use glam::Vec2;
 use input::{GameAction, InputHandler, InputSettings, PlayerId};
 use ui::{FontHandle, TextAlign, UIContext};
 
-use crate::{players::PlayerColor, room_cue::RoomCue};
+use crate::{
+    players::{PlayerColor, SeatIdentities},
+    room_cue::RoomCue,
+};
 
 /// Most players a party room holds, the host included.
 pub const MAX_PARTY_SEATS: usize = input::MAX_REMOTE_SEATS;
@@ -44,37 +46,42 @@ const LOBBY_LINES: usize = 2;
 /// would have no room for its rows.
 const LOBBY_LARGEST_SCALE: f32 = 1.5;
 
-/// The color `player` has on the host's screen and on their own phone.
-pub fn seat_color(player: PlayerId) -> Color {
-    PlayerColor::ALL[player.index() % MAX_PARTY_SEATS].color()
-}
-
-/// [`seat_color`] as an identity cue carries it, `"#RRGGBB"`.
-pub fn seat_color_hex(player: PlayerId) -> &'static str {
-    PlayerColor::ALL[player.index() % MAX_PARTY_SEATS].hex()
-}
-
-/// The short name on a seat's badge: `P3`.
-pub fn seat_label(player: PlayerId) -> String {
+/// The short name of a seat whose player has no code: `P3`.
+pub(crate) fn seat_label(player: PlayerId) -> String {
     format!("P{}", player.index() + 1)
 }
 
-/// Draw `player`'s badge centered on `center`, in window pixels: the seat's number, dark on its
-/// color. Returns the box it covers. A game whose language can change its font passes one whose
-/// digits are plain.
-pub fn draw_seat_badge(ui: &mut UIContext, center: Vec2, player: PlayerId, text_size: f32, font: Option<FontHandle>) -> Rect {
-    let label = seat_label(player);
-    let size = Vec2::new(ui.measure_text_styled(&label, text_size).x, text_size) + 2.0 * BADGE_PADDING;
-    let badge = Rect::new(center.x - size.x / 2.0, center.y - size.y / 2.0, size.x, size.y);
+/// How one player is told apart on the big screen: their label on their color, from
+/// [`SeatIdentities::badge`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeatBadge {
+    pub label: String,
+    pub color: PlayerColor,
+}
+
+/// Draw `badge` centered on `center`, in window pixels: its label, dark on its color. Returns the
+/// box it covers. A game whose language can change its font passes one whose letters are plain.
+pub fn draw_seat_badge(ui: &mut UIContext, center: Vec2, badge: &SeatBadge, text_size: f32, font: Option<FontHandle>) -> Rect {
+    let size = badge_size(ui, &badge.label, text_size, font);
+    let area = Rect::new(center.x - size.x / 2.0, center.y - size.y / 2.0, size.x, size.y);
     let outline = Vec2::splat(BADGE_OUTLINE);
-    let behind = Rect::new(badge.x - outline.x, badge.y - outline.y, size.x + 2.0 * outline.x, size.y + 2.0 * outline.y);
+    let behind = Rect::new(area.x - outline.x, area.y - outline.y, size.x + 2.0 * outline.x, size.y + 2.0 * outline.y);
     ui.rect_rounded(behind, BADGE_INK, 5.0);
-    ui.rect_rounded(badge, seat_color(player), 4.0);
+    ui.rect_rounded(area, badge.color.color(), 4.0);
     match font {
-        Some(font) => ui.label_in_bounds_with_font(&label, badge, TextAlign::Center, BADGE_INK, font, text_size),
-        None => ui.label_in_bounds_styled(&label, badge, TextAlign::Center, BADGE_INK, text_size, 0.0),
+        Some(font) => ui.label_in_bounds_with_font(&badge.label, area, TextAlign::Center, BADGE_INK, font, text_size),
+        None => ui.label_in_bounds_styled(&badge.label, area, TextAlign::Center, BADGE_INK, text_size, 0.0),
     }
-    badge
+    area
+}
+
+/// How much room `label` takes as a badge drawn in this font.
+pub fn badge_size(ui: &UIContext, label: &str, text_size: f32, font: Option<FontHandle>) -> Vec2 {
+    let width = match font {
+        Some(_) => ui.measure_text_with_font(label, text_size, font).x,
+        None => ui.measure_text_styled(label, text_size).x,
+    };
+    Vec2::new(width, text_size) + 2.0 * BADGE_PADDING
 }
 
 fn party_lobby_area(window_size: Vec2, menu_scale: f32) -> (Rect, f32) {
@@ -98,6 +105,7 @@ pub fn draw_party_lobby(
     window_size: Vec2,
     menu_scale: f32,
     seats: &PartySeats,
+    identities: &SeatIdentities,
     lines: [&str; LOBBY_LINES],
     font: Option<FontHandle>,
 ) {
@@ -105,11 +113,18 @@ pub fn draw_party_lobby(
     let (badge_text, line_height) = (LOBBY_BADGE_TEXT * scale, LOBBY_LINE_HEIGHT * scale);
     ui.rect_rounded(area, LOBBY_PANEL, 10.0);
 
-    let step = badge_text * 2.8;
-    let first = area.x + (area.width - step * (seats.count() as f32 - 1.0)) / 2.0;
-    for (index, player) in seats.present().enumerate() {
+    let badges: Vec<SeatBadge> = seats.present().map(|player| identities.badge(player)).collect();
+    let widest = badges.iter().map(|badge| badge_size(ui, &badge.label, badge_text, font).x).fold(badge_text * 2.3, f32::max);
+    // Eight wide codes on a narrow picture: all shrink alike, so none covers its neighbor. Only the
+    // text shrinks; the padding round it does not.
+    let padding = 2.0 * BADGE_PADDING.x;
+    let text_step = widest - padding + badge_text * 0.5;
+    let fit = ((area.width / badges.len() as f32 - padding) / text_step).min(1.0);
+    let step = text_step * fit + padding;
+    let first = area.center().x - step * (badges.len() as f32 - 1.0) / 2.0;
+    for (index, badge) in badges.iter().enumerate() {
         let center = Vec2::new(first + step * index as f32, area.y + badge_text * 1.2);
-        draw_seat_badge(ui, center, player, badge_text, font);
+        draw_seat_badge(ui, center, badge, badge_text * fit, font);
     }
     for (index, line) in lines.iter().enumerate() {
         let row = Rect::new(area.x, area.y + badge_text * 2.0 + line_height * index as f32, area.width, line_height);
@@ -119,32 +134,58 @@ pub fn draw_party_lobby(
     }
 }
 
-/// The cue that tells `player`'s phone who it is in this mode: "Player 3 — Top Tong".
-pub fn seat_cue(player: PlayerId, role: &str) -> RoomCue {
-    RoomCue::identity(player, format!("Player {} — {role}", player.index() + 1), seat_color_hex(player))
-}
-
 /// The cues that tell the seats from `first` on that this match has no part for them.
-pub fn watching_cues(first: usize) -> Vec<RoomCue> {
-    (first..MAX_PARTY_SEATS).map(|seat| seat_cue(PlayerId(seat as u8), "Watching")).collect()
+pub fn watching_cues(identities: &SeatIdentities, first: usize) -> Vec<RoomCue> {
+    (first..MAX_PARTY_SEATS).map(|seat| identities.room_cue(PlayerId(seat as u8), "Watching")).collect()
 }
 
-/// The cue that tells `player`'s phone how the match ended. Nobody in `winners` is a draw.
-pub fn result_cue(player: PlayerId, winners: &[PlayerId]) -> RoomCue {
-    let names: Vec<String> = winners.iter().map(|winner| (winner.index() + 1).to_string()).collect();
-    let role = match (winners.contains(&player), winners.len()) {
-        (_, 0) => "Draw".to_string(),
-        (true, 1) => "You win!".to_string(),
-        (true, _) => format!("Shared win: {}", names.join(" & ")),
-        (false, 1) => format!("Player {} wins", names[0]),
-        (false, _) => format!("Players {} win", names.join(" & ")),
-    };
-    seat_cue(player, &role)
+/// How a party match ended. Everyone is named as they were at that moment: a winner who then
+/// leaves is still the one who won, and whoever takes their seat did not.
+#[derive(Debug, Clone)]
+pub struct PartyResult {
+    /// Nobody here is a draw.
+    winners: Vec<PlayerId>,
+    identities: SeatIdentities,
 }
 
-/// [`result_cue`] for every seat but the host's, whose screen says it.
-pub fn result_cues(seats: &PartySeats, winners: &[PlayerId]) -> Vec<RoomCue> {
-    seats.present().filter(|&player| player != PlayerId::P1).map(|player| result_cue(player, winners)).collect()
+impl PartyResult {
+    pub fn new(identities: &SeatIdentities, winners: impl IntoIterator<Item = PlayerId>) -> Self {
+        Self {
+            winners: winners.into_iter().collect(),
+            identities: identities.clone(),
+        }
+    }
+
+    /// What `player` was called when the match ended.
+    pub fn label(&self, player: PlayerId) -> String {
+        self.identities.label(player)
+    }
+
+    /// Who a match is drawn with: everyone in the room, or once it has a result, everyone as they
+    /// were at its end. The board behind the result then agrees with it.
+    pub fn shown<'a>(result: &'a Option<Self>, live: &'a SeatIdentities) -> &'a SeatIdentities {
+        result.as_ref().map_or(live, |result| &result.identities)
+    }
+
+    /// The cue that tells `player`'s phone how the match ended.
+    pub fn cue(&self, identities: &SeatIdentities, player: PlayerId) -> RoomCue {
+        let names = self.winners.iter().map(|&winner| self.label(winner)).collect::<Vec<_>>().join(" & ");
+        // Someone else may have the winner's seat by now. They go by other letters.
+        let is_winner = self.winners.contains(&player) && identities.label(player) == self.label(player);
+        let part = match (is_winner, self.winners.len()) {
+            (_, 0) => "Draw".to_string(),
+            (true, 1) => "You win!".to_string(),
+            (true, _) => format!("Shared win: {names}"),
+            (false, 1) => format!("{names} wins"),
+            (false, _) => format!("{names} win"),
+        };
+        identities.room_cue(player, &part)
+    }
+
+    /// [`cue`](Self::cue) for every seat but the host's, whose screen says it.
+    pub fn cues(&self, identities: &SeatIdentities, seats: &PartySeats) -> Vec<RoomCue> {
+        seats.present().filter(|&player| player != PlayerId::P1).map(|player| self.cue(identities, player)).collect()
+    }
 }
 
 /// Who holds each seat of a party mode, up to its capacity.
@@ -155,6 +196,8 @@ pub struct PartySeats {
     just_connected: [bool; MAX_PARTY_SEATS],
     /// Seats that stood empty at some moment since [`clear_lapses`](Self::clear_lapses).
     lapsed: [bool; MAX_PARTY_SEATS],
+    /// What each player's phone last heard they are called.
+    told: [Option<SeatBadge>; MAX_PARTY_SEATS],
     /// Someone at the host's own machine plays as player 2.
     local_partner: bool,
     /// Player 2's own Left or Right takes the seat, as of the last [`update`](Self::update).
@@ -163,6 +206,17 @@ pub struct PartySeats {
 
 /// Player 2's own actions that take the seat in the lobby.
 const JOIN_ACTIONS: [GameAction; 2] = [GameAction::MoveLeft, GameAction::MoveRight];
+
+fn guest_holds_seat(input: &InputHandler, player: PlayerId) -> bool {
+    let room = input.remote_players();
+    room.seat_connected(player)
+        || room.seconds_since_seat_left(player).is_some_and(|seconds| seconds < PARTY_SEAT_GRACE_SECONDS)
+}
+
+/// Watchers outside the match cannot keep a local game running through a rotation.
+pub(crate) fn has_playing_guest(input: &InputHandler, capacity: usize) -> bool {
+    (0..capacity.min(input::MAX_REMOTE_SEATS)).any(|index| guest_holds_seat(input, PlayerId(index as u8)))
+}
 
 impl PartySeats {
     /// Seats for up to `capacity` players, the host's taken and the rest empty.
@@ -174,6 +228,7 @@ impl PartySeats {
             present,
             just_connected: [false; MAX_PARTY_SEATS],
             lapsed: [false; MAX_PARTY_SEATS],
+            told: Default::default(),
             local_partner: false,
             open_to_local_partner: false,
         }
@@ -197,15 +252,12 @@ impl PartySeats {
         }
         for index in 0..self.capacity {
             let player = PlayerId(index as u8);
-            let in_grace = room
-                .seconds_since_seat_left(player)
-                .is_some_and(|seconds| seconds < PARTY_SEAT_GRACE_SECONDS);
             self.present[index] = player == PlayerId::P1
                 || (player == PlayerId::P2 && self.local_partner)
-                || room.seat_connected(player)
-                || in_grace;
+                || guest_holds_seat(input, player);
             self.lapsed[index] |= !self.present[index];
-            self.just_connected[index] = player != PlayerId::P1 && room.seat_just_connected(player);
+            self.just_connected[index] |= player != PlayerId::P1 && room.seat_just_connected(player);
+            self.just_connected[index] &= self.present[index];
         }
     }
 
@@ -234,6 +286,12 @@ impl PartySeats {
     /// Whether `player` plays at the host's machine, and so sees the picture without delay.
     pub fn is_local(&self, player: PlayerId) -> bool {
         player == PlayerId::P1 || (player == PlayerId::P2 && self.local_partner)
+    }
+
+    /// Which of the two seats at the host's machine have a player there, as a
+    /// [`Wardrobe`](crate::players_menu::Wardrobe) asks.
+    pub fn local_humans(&self) -> [bool; 2] {
+        [true, self.local_partner]
     }
 
     /// The players at the host's machine, for the keys a page must leave to the game.
@@ -303,10 +361,26 @@ impl PartySeats {
         self.present().count()
     }
 
-    /// Guests who connected this frame. A cue reaches only whoever is there when it is sent, so
-    /// these are the ones to tell who they are.
-    pub fn just_connected(&self) -> impl Iterator<Item = PlayerId> + '_ {
-        (0..self.capacity).filter(|&index| self.just_connected[index]).map(|index| PlayerId(index as u8))
+    /// Everyone here, to be told who they are as a match starts.
+    pub fn tell_everyone(&mut self, identities: &SeatIdentities) -> Vec<PlayerId> {
+        self.told = Default::default();
+        self.to_tell(identities)
+    }
+
+    /// Whoever has to be told who they are: a guest who has connected since the last call, since a cue
+    /// reaches only a phone that is there when it is sent, and anyone whose label or color has changed.
+    /// Another player's choice can do that, by taking a color this one had only been lent.
+    pub fn to_tell(&mut self, identities: &SeatIdentities) -> Vec<PlayerId> {
+        let here: Vec<PlayerId> = self.present().collect();
+        here.into_iter()
+            .filter(|player| {
+                let badge = Some(identities.badge(*player));
+                let is_news = self.told[player.index()] != badge;
+                self.told[player.index()] = badge;
+                let has_arrived = std::mem::take(&mut self.just_connected[player.index()]);
+                is_news || has_arrived
+            })
+            .collect()
     }
 }
 

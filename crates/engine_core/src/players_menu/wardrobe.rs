@@ -2,8 +2,9 @@
 use super::{Base, Catalog, Choice, Entry, GearRules, Outcome, PlayersMenu, Preview};
 use crate::{
     contexts::GameContext,
-    players::{Outfit, Roster, Seat},
+    players::{Outfit, Roster, Seat, SeatIdentities},
 };
+use input::PlayerId;
 use ui::UIContext;
 
 mod identity;
@@ -148,6 +149,17 @@ impl<Art> Wardrobe<Art> {
     /// before the first update and for non-local actors.
     pub fn equipped(&self, index: usize) -> &Art {
         self.art(self.menu.look(self.local_seat(index)))
+    }
+
+    /// What `player` wears in a party: their own outfit at this machine, or the one a guest's phone
+    /// asked for. None for a seat nobody dressed, or an outfit this build does not have, where the
+    /// game shows a plain look.
+    pub fn worn_by(&self, player: PlayerId, identities: &SeatIdentities) -> Option<&Art> {
+        if let Some(seat) = self.local_seat(player.index()) {
+            return Some(self.art(self.menu.look(Some(seat))));
+        }
+        let asked = identities.identity(player)?.outfit.as_ref()?;
+        self.menu.catalog.find(asked).map(|outfit| self.art(outfit))
     }
 
     /// The disambiguated HUD label for a local, named player on a private screen.

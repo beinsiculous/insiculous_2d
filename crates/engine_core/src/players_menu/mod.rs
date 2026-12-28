@@ -71,6 +71,8 @@ pub struct PlayersMenu {
     draft: Option<Players>,
     entry: Entry,
     local: [bool; 2],
+    /// Letters already spoken for by guests, as of this frame.
+    guest_codes: Vec<crate::players::PlayerCode>,
     seat: Seat,
     screen: Screen,
     focus: usize,
@@ -99,6 +101,7 @@ impl PlayersMenu {
             draft: None,
             entry: Entry::Title,
             local: [true; 2],
+            guest_codes: Vec::new(),
             seat: Seat::One,
             screen: Screen::Main,
             focus: 0,

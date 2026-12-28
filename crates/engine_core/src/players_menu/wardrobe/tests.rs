@@ -59,6 +59,26 @@ fn a_guest_base_only_changes_the_unconfigured_local_seat() {
 }
 
 #[test]
+fn a_party_dresses_a_guest_as_their_phone_asks_and_nobody_else_from_it() {
+    let mut wardrobe = Wardrobe::load(Roster::default(), [with_cap(EGG), with_cap(PEAR)], &[IDLE], |look| Some(look.clone())).unwrap();
+    wardrobe.local = [true, false];
+    let capped = Outfit::new(PEAR.id, Some(CAP.id));
+    let wearing = |base: &str, gear| crate::players::PlayerIdentity { outfit: Some(Outfit::new(base, gear)), ..Default::default() };
+    let mut identities = SeatIdentities::default();
+    assert_eq!(wardrobe.worn_by(PlayerId::P1, &identities), Some(&Outfit::new(EGG.id, None)));
+    assert_eq!(wardrobe.worn_by(PlayerId(4), &identities), None, "a seat that asked for nothing");
+    for seat in [0, 1, 4] {
+        identities.set_guest(PlayerId(seat), wearing(PEAR.id, Some(CAP.id)));
+    }
+    assert_eq!(wardrobe.worn_by(PlayerId(4), &identities), Some(&capped));
+    assert_eq!(wardrobe.worn_by(PlayerId::P2, &identities), Some(&capped));
+    assert_eq!(wardrobe.worn_by(PlayerId::P1, &identities), Some(&Outfit::new(EGG.id, None)), "their own menu says");
+    identities.set_guest(PlayerId(4), wearing("kiwi", None));
+    assert_eq!(wardrobe.worn_by(PlayerId(4), &identities), None, "a look this build does not have");
+    assert_eq!(wardrobe.worn_by(PlayerId(200), &identities), None);
+}
+
+#[test]
 fn an_explicit_unavailable_guest_outfit_uses_the_ordinary_base_until_art_returns() {
     let mut roster = Roster::default();
     let mut draft = roster.players().clone();

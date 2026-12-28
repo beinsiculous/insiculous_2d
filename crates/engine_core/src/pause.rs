@@ -31,8 +31,7 @@
 //!
 //! The example uses the fixed four-row API. To add Players, use the
 //! context-aware pair `update_with_settings` and `draw_with_settings`
-//! and consume `take_players_request` before resuming play. A mode whose
-//! actors wear no outfits turns the row off with `offer_players`.
+//! and consume `take_players_request` before resuming play.
 
 use glam::Vec2;
 use input::{GameAction, InputHandler, InputSettings};
@@ -195,20 +194,10 @@ impl PauseMenu {
     #[cfg(feature = "player-menu")]
     #[must_use]
     pub fn with_players(mut self) -> Self {
-        self.offer_players(true);
-        self
-    }
-
-    /// Show the Players entry or leave it out, for a mode whose actors wear no outfits.
-    #[cfg(feature = "player-menu")]
-    pub fn offer_players(&mut self, offered: bool) {
-        match self.items.iter().position(|&item| item == PauseItem::Players) {
-            None if offered => self.items.insert(1, PauseItem::Players),
-            Some(index) if !offered => {
-                self.items.remove(index);
-            }
-            _ => {}
+        if !self.items.contains(&PauseItem::Players) {
+            self.items.insert(1, PauseItem::Players);
         }
+        self
     }
 
     /// Consume this frame's request without changing the paused state.
@@ -270,13 +259,19 @@ impl PauseMenu {
     /// input capture, UI-point hit-testing inside `ctx.game_ui_bounds()`, and
     /// embedded [`SettingsMenu`].
     pub fn update_with_settings(&mut self, ctx: &mut GameContext) -> PauseAction {
-        ctx.at_menu_scale(|ctx| self.advance_with_settings(ctx))
+        self.update_for_match(ctx, crate::party_seats::CLASSIC_SEATS)
     }
 
-    fn advance_with_settings(&mut self, ctx: &mut GameContext) -> PauseAction {
+    /// Like [Self::update_with_settings], with only the current mode’s playable seats
+    /// counting as guests when a phone turns.
+    pub fn update_for_match(&mut self, ctx: &mut GameContext, capacity: usize) -> PauseAction {
+        ctx.at_menu_scale(|ctx| self.advance_with_settings(ctx, capacity))
+    }
+
+    fn advance_with_settings(&mut self, ctx: &mut GameContext, capacity: usize) -> PauseAction {
         // Someone playing on a phone who switches away cannot hold the game with a key.
         let turned_locally = ctx.input.touches().turned()
-            && !(0..input::MAX_REMOTE_SEATS).any(|seat| ctx.input.remote_players().seat_connected(input::PlayerId(seat as u8)));
+            && !crate::party_seats::has_playing_guest(ctx.input, capacity);
         let left_the_screen = ctx.touch.is_shown() && (ctx.input.focus_lost() || turned_locally);
         let local_menu_pressed =
             local_menu_just_pressed(ctx.players, ctx.input) || (left_the_screen && !self.active);
