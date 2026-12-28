@@ -10,6 +10,21 @@ use crate::input_mapping::GameAction;
 impl InputSettings {
     // ================== Action Queries ==================
 
+    /// Whether a hold was interrupted by losing its device or contact this frame.
+    /// A surviving source still owns the action when the combined hold is continuous.
+    pub fn hold_interrupted(&self, player: PlayerId, action: GameAction, input: &InputHandler) -> bool {
+        let mut lost = input.remote_players().interrupted_actions(player);
+        if player == crate::touch::TOUCH_PLAYER {
+            lost |= input.touches().interrupted;
+        }
+        let bits = crate::remote::REMOTE_ACTION_AIM_HOLD | crate::remote::remote_action_bit(action).unwrap_or(0);
+        let device_lost = !input.disconnected_sources.is_empty() && self.player(player).is_some_and(|bindings| {
+            bindings.resolved_action_sources(action).iter().any(|source| input.disconnected_sources.contains(source))
+        });
+        (lost & bits != 0 || device_lost)
+            && !self.is_combined_hold_continuous(player, action, input)
+    }
+
     /// Check if a player's action is currently active
     pub fn is_active(&self, player: PlayerId, action: GameAction, input: &InputHandler) -> bool {
         let local_active = self
@@ -164,6 +179,24 @@ impl InputSettings {
         input
             .controllers_of(player)
             .any(crate::remote::RemotePlayerState::is_aim_hold_just_released)
+    }
+
+    /// Aim newly supplied at release, leaving the last displayed direction intact on a centered lift.
+    pub fn fresh_release_aim(
+        &self,
+        player: PlayerId,
+        actions: [GameAction; 4],
+        dead_zone: f32,
+        input: &InputHandler,
+    ) -> Option<(f32, f32)> {
+        let (serial, controller) = input.controllers_of(player)
+            .filter_map(|state| Some((state.aim_release_serial()?, state)))
+            .min_by_key(|(serial, _)| *serial)?;
+        let current = self.aim_at_serial(player, serial, actions, dead_zone, input);
+        if current != (0.0, 0.0) {
+            return Some(current);
+        }
+        controller.release_deflection()
     }
 
     /// Final non-zero aim direction captured when `player`'s aim stick released this frame.

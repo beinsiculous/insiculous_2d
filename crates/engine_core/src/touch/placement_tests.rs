@@ -131,3 +131,29 @@ fn what_covers_the_edges_is_measured_from_the_clear_part() {
     assert_eq!(SafeInsets::around((2400, 1080), (90, 0, 2400, 1032)), notch_left_and_bar_below);
     assert_eq!(SafeInsets::around((2400, 1080), (0, 0, 0, 0)), SafeInsets::default(), "not measured yet");
 }
+
+#[test]
+fn a_turn_slide_can_thrust_straight_without_sending_menu_up() {
+    #[derive(serde::Deserialize)]
+    struct Sample {
+        across: f32,
+        climb: f32,
+        ordinary: u32,
+        expected: u32,
+    }
+    let pad = Control {
+        kind: ControlKind::Pad {
+            bits: [REMOTE_ACTION_MOVE_LEFT, REMOTE_ACTION_MOVE_RIGHT, REMOTE_ACTION_MOVE_DOWN, REMOTE_ACTION_MOVE_UP],
+            reach: PadReach::Turn,
+        },
+        bounds: Rect::new(0.0, 0.0, 132.0, 132.0),
+    };
+    let samples: Vec<Sample> = serde_json::from_str(include_str!("../../fixtures/touch-stick-v1/turn-slide.json")).unwrap();
+    let mut held = 0;
+    for sample in samples {
+        let point = pad.bounds.center() + Vec2::new(sample.across * pad.bounds.width, -sample.climb);
+        assert_eq!(pad.held_by(point), sample.ordinary);
+        held = pad.slide(point, sample.climb, held);
+        assert_eq!(held, sample.expected);
+    }
+}

@@ -116,6 +116,8 @@ pub enum InputEvent {
     },
     /// Remote controller disconnected or left its seat; drops held state immediately.
     RemotePlayerCleared(PlayerId),
+    /// Cancel only after the guest loses both grip sources. Other actions stay held.
+    RemoteGripCancelled(PlayerId),
     /// The room's guests, one bit per seat: who is connected, whether or not they press anything.
     RemoteSeatsChanged { seat_mask: u32 },
     /// A finger on the window changed, in the cursor's coordinates.
@@ -124,6 +126,13 @@ pub enum InputEvent {
     /// hold without emitting `just_released` edges, and sets [`InputHandler::focus_lost`]
     /// for the current frame.
     FocusLost,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum InterruptedDevice {
+    LocalFocus,
+    Pad(u32),
+    Seat(PlayerId),
 }
 
 /// A unified handler for all input device state
@@ -157,6 +166,8 @@ pub struct InputHandler {
     /// Local input-source press/release transitions observed this frame as
     /// `(serial, source, active_after)`.
     local_transitions: Vec<(u32, InputSource, bool)>,
+    pub(crate) disconnected_sources: Vec<InputSource>,
+    pub(crate) interruption_serials: Vec<(InterruptedDevice, u32)>,
     /// Whether the window lost focus during this frame's event batch.
     focus_lost: bool,
 }
@@ -174,6 +185,8 @@ impl Default for InputHandler {
             pointer_offset: (0.0, 0.0),
             next_event_serial: 0,
             local_transitions: Vec::new(),
+            disconnected_sources: Vec::new(),
+            interruption_serials: Vec::new(),
             focus_lost: false,
         }
     }
@@ -335,7 +348,9 @@ impl InputHandler {
                 self.gamepads.register_gamepad(id);
             }
             InputEvent::GamepadDisconnected(id) => {
+                self.interruption_serials.push((InterruptedDevice::Pad(id), serial));
                 for released_source in self.gamepads.unregister_gamepad_at(id, serial) {
+                    self.disconnected_sources.push(released_source);
                     self.push_local_transition(serial, released_source, false);
                 }
             }
@@ -362,14 +377,25 @@ impl InputHandler {
             InputEvent::RemoteSeatsChanged { seat_mask } => {
                 self.remote_players.set_connected_seats(seat_mask);
             }
+            InputEvent::RemoteGripCancelled(player) => {
+                self.interruption_serials.push((InterruptedDevice::Seat(player), serial));
+                self.remote_players.cancel_grip(player, serial);
+            }
             InputEvent::RemotePlayerCleared(player) => {
+                self.interruption_serials.push((InterruptedDevice::Seat(player), serial));
                 self.remote_players.clear_player(player);
             }
             InputEvent::Touch(event) => {
                 self.touches.apply_at(serial, event);
             }
             InputEvent::FocusLost => {
+                self.interruption_serials.push((InterruptedDevice::LocalFocus, serial));
                 self.touches.release_all();
+                self.disconnected_sources.extend(self.keyboard.held_sources());
+                self.disconnected_sources.extend(self.mouse.held_sources());
+                for id in self.gamepads.connected_ids() {
+                    self.disconnected_sources.extend(self.gamepads.get_or_register(id).disconnect_at(id, serial));
+                }
                 self.keyboard.clear_held();
                 self.mouse.clear_held();
                 self.gamepads.clear_held();
@@ -493,7 +519,17 @@ impl InputHandler {
         self.touches.clear_frame_state();
         self.local_transitions.clear();
         self.next_event_serial = 0;
+        self.disconnected_sources.clear();
+        self.interruption_serials.clear();
         self.focus_lost = false;
+    }
+
+    /// Mark only actions lost with a cancelled finger. Other fingers keep their own controls.
+    pub fn interrupt_touch_actions(&mut self, serial: u32, lost_actions: u32) {
+        if lost_actions != 0 {
+            self.interruption_serials.push((InterruptedDevice::Seat(crate::touch::TOUCH_PLAYER), serial));
+        }
+        self.touches.interrupted |= lost_actions;
     }
 
     /// Age silent remote player seats and auto-release any that timed out.
@@ -540,6 +576,8 @@ impl InputHandler {
                 .filter(|(_, source, _)| !matches!(source, InputSource::Mouse(_)))
                 .cloned()
                 .collect(),
+            disconnected_sources: self.disconnected_sources.clone(),
+            interruption_serials: self.interruption_serials.clone(),
             focus_lost: self.focus_lost,
         }
     }

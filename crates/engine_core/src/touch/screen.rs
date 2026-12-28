@@ -24,7 +24,7 @@ const POINTS_PER_NOTCH: f32 = 37.0;
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Hold {
     /// A control by index, and the actions it holds under this finger now.
-    Control { index: usize, mask: u32 },
+    Control { index: usize, mask: u32, landing_y: f32 },
     /// A single-owner floating thumbstick.
     Stick {
         index: usize,
@@ -153,7 +153,7 @@ impl TouchScreen {
         if covered != self.covered {
             self.covered = covered;
             self.fingers.clear();
-            input.hold_touch_controls(0);
+            input.retire_touches_after_update();
         }
     }
 
@@ -203,8 +203,13 @@ impl TouchScreen {
         let events: Vec<(u32, TouchEvent)> = input.touches().timed_events().collect();
         for (serial, event) in events {
             self.wanted = true;
+            let previous = input.touches().controls().action_mask();
             self.apply(serial, event, input, design);
             self.push_held_at(input, serial);
+            if matches!(event.phase, TouchPhase::Cancelled | TouchPhase::Started) {
+                // A recycled identifier also displaces its previous owner without a lift.
+                input.interrupt_touch_actions(serial, previous & !input.touches().controls().action_mask());
+            }
         }
         // Focus loss lifts every finger without an event for each.
         let contacts = input.touches().contacts();
@@ -231,8 +236,9 @@ impl TouchScreen {
             (TouchPhase::Moved, Some(index)) => {
                 let controls = self.placement.as_ref().map_or(&[][..], |placement| &placement.controls);
                 match &mut self.fingers[index].hold {
-                    Hold::Control { index, mask } => {
-                        *mask = controls.get(*index).map_or(0, |control| control.held_by(event.position));
+                    Hold::Control { index, mask, landing_y } => {
+                        let climb = (*landing_y - event.position.y) / units_per_point;
+                        *mask = controls.get(*index).map_or(0, |control| control.slide(event.position, climb, *mask));
                     }
                     Hold::Stick {
                         index,
@@ -244,7 +250,9 @@ impl TouchScreen {
                         engaged,
                     } => {
                         if let Some(control) = controls.get(*index) {
-                            let sample = stick::evaluate(control.bounds, Some(*logical_origin), event.position);
+                            let sample = stick::evaluate(
+                                control.bounds, Some(*logical_origin), event.position, matches!(role, StickRole::Aim { .. }),
+                            );
                             *logical_origin = sample.logical_origin;
                             *visual_anchor = sample.visual_anchor;
                             *visual_puck = sample.visual_puck;
@@ -290,7 +298,9 @@ impl TouchScreen {
                     } = &mut self.fingers[index].hold
                     {
                         if let Some(control) = controls.get(*control_index) {
-                            let sample = stick::evaluate(control.bounds, Some(*logical_origin), event.position);
+                            let sample = stick::evaluate(
+                                control.bounds, Some(*logical_origin), event.position, matches!(role, StickRole::Aim { .. }),
+                            );
                             *logical_origin = sample.logical_origin;
                             *visual_anchor = sample.visual_anchor;
                             *visual_puck = sample.visual_puck;
@@ -336,7 +346,7 @@ impl TouchScreen {
                 if already_owned {
                     return Hold::Nothing;
                 }
-                let sample = stick::evaluate(controls[index].bounds, None, position);
+                let sample = stick::evaluate(controls[index].bounds, None, position, matches!(role, StickRole::Aim { .. }));
                 return Hold::Stick {
                     index,
                     role,
@@ -347,7 +357,7 @@ impl TouchScreen {
                     engaged: sample.deflected,
                 };
             }
-            return Hold::Control { index, mask: controls[index].held_by(position) };
+            return Hold::Control { index, landing_y: position.y, mask: controls[index].held_by(position) };
         }
         let pointer_down = self.fingers.iter().any(|finger| matches!(finger.hold, Hold::Pointer { .. }));
         let picture = Rect::from_pos_size(Vec2::ZERO, design);
@@ -396,7 +406,12 @@ impl TouchScreen {
         let controls = placement.map_or(&[][..], |placement| &placement.controls);
         controls.iter().enumerate().map(|(index, control)| {
             let held = self.fingers.iter().fold(0, |held, finger| match finger.hold {
-                Hold::Control { index: of, mask } if of == index => held | mask,
+                Hold::Control { index: of, mask, .. } if of == index => held | mask,
+                Hold::Control { index: of, mask, .. } if mask & input::REMOTE_ACTION_CUSTOM[3] != 0
+                    && matches!(controls[of].kind, ControlKind::Pad { reach: super::placement::PadReach::Turn, .. })
+                    && matches!(control.kind, ControlKind::Button { bit: input::REMOTE_ACTION_MOVE_UP, .. }) => {
+                        held | input::REMOTE_ACTION_MOVE_UP
+                    }
                 _ => held,
             });
             let stick_visual = self.fingers.iter().find_map(|finger| match finger.hold {

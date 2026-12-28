@@ -32,6 +32,7 @@ mod queries;
 mod release_aim;
 mod swap_marks;
 mod timeline;
+pub use timeline::PressOwner;
 mod toggle_timeline;
 
 pub use bindings::{

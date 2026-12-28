@@ -394,3 +394,66 @@ fn centered_release_replay_preserves_digital_aim_and_retains_gesture_without_it(
         Some((1.0, 0.0)),
     );
 }
+
+#[test]
+fn losing_focus_interrupts_only_local_controls_that_were_held() {
+    let players = InputSettings::default_two_player();
+    let mut input = InputHandler::new();
+    let remote = |action_mask| InputEvent::RemotePlayerUpdated {
+        player: PlayerId::P2, action_mask, move_x: 0.0, move_y: 0.0,
+    };
+    frame(&mut input, &[InputEvent::KeyPressed(KeyCode::Space), remote(crate::REMOTE_ACTION_1)]);
+    input.end_frame();
+    frame(&mut input, &[InputEvent::FocusLost, remote(0)]);
+    assert!(players.hold_interrupted(PlayerId::P1, GameAction::Action1, &input));
+    assert!(!players.hold_interrupted(PlayerId::P1, GameAction::Action2, &input));
+    assert!(!players.hold_interrupted(PlayerId::P2, GameAction::Action1, &input));
+}
+
+#[test]
+fn a_cancelled_grip_preserves_a_held_direction_without_a_second_edge() {
+    let players = InputSettings::default_two_player();
+    let mut input = InputHandler::new();
+    let remote = |grip| InputEvent::RemotePlayerUpdated {
+        player: PlayerId::P2, action_mask: crate::REMOTE_ACTION_MOVE_LEFT | grip, move_x: 0.0, move_y: 0.0,
+    };
+    frame(&mut input, &[remote(REMOTE_ACTION_AIM_HOLD)]);
+    input.end_frame();
+    frame(&mut input, &[InputEvent::RemoteGripCancelled(PlayerId::P2), remote(0)]);
+    assert!(players.hold_interrupted(PlayerId::P2, GameAction::Action1, &input));
+    assert!(players.is_active(PlayerId::P2, GameAction::MoveLeft, &input));
+    assert!(!players.just_activated(PlayerId::P2, GameAction::MoveLeft, &input));
+    input.end_frame();
+    assert!(!players.hold_interrupted(PlayerId::P2, GameAction::Action1, &input));
+}
+
+#[test]
+fn covering_after_update_delivers_one_interruption_next_frame() {
+    let players = InputSettings::default_two_player();
+    let mut input = InputHandler::new();
+    input.hold_touch_controls(REMOTE_ACTION_AIM_HOLD);
+    input.retire_touches_after_update();
+    input.end_frame();
+    assert!(players.hold_interrupted(PlayerId::P1, GameAction::Action1, &input));
+    input.end_frame();
+    assert!(!players.hold_interrupted(PlayerId::P1, GameAction::Action1, &input));
+}
+
+#[test]
+fn a_center_and_new_key_before_lift_in_one_batch_override_analog_history() {
+    let mut players = InputSettings::default_two_player();
+    let actions = [0, 1, 2, 3].map(GameAction::Custom);
+    let player = PlayerId::P1;
+    players.player_mut(player).unwrap().bind(actions[3], PlayerSource::Keyboard(KeyCode::ArrowUp));
+    let mut input = InputHandler::new();
+    let stick = |action_mask, aim_x| InputEvent::RemotePlayerAxesUpdated {
+        player, action_mask, move_x: 0.0, move_y: 0.0, aim_x, aim_y: 0.0,
+    };
+    frame(&mut input, &[stick(REMOTE_ACTION_AIM_HOLD, 1.0)]);
+    input.end_frame();
+    frame(&mut input, &[
+        stick(REMOTE_ACTION_AIM_HOLD, 0.0), InputEvent::KeyPressed(KeyCode::ArrowUp), stick(0, 0.0),
+    ]);
+    assert_eq!(players.release_aim(player, &input), Some((1.0, 0.0)));
+    assert_eq!(players.fresh_release_aim(player, actions, 0.2, &input), Some((0.0, 1.0)));
+}

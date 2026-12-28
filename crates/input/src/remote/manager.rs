@@ -16,6 +16,7 @@ pub const MAX_REMOTE_SEATS: usize = 8;
 #[derive(Debug, Clone, Copy, Default)]
 struct SeatOccupancy {
     connected: bool,
+    cleared: bool,
     just_connected: bool,
     seconds_since_left: Option<f32>,
 }
@@ -24,6 +25,7 @@ struct SeatOccupancy {
 #[derive(Debug, Clone)]
 pub struct RemotePlayerManager {
     players: HashMap<PlayerId, RemotePlayerState>,
+    interrupted: HashMap<PlayerId, u32>,
     timeout_seconds: f32,
     seats: [SeatOccupancy; MAX_REMOTE_SEATS],
 }
@@ -32,6 +34,7 @@ impl Default for RemotePlayerManager {
     fn default() -> Self {
         Self {
             players: HashMap::new(),
+            interrupted: HashMap::new(),
             timeout_seconds: DEFAULT_REMOTE_INPUT_TIMEOUT_SECONDS,
             seats: [SeatOccupancy::default(); MAX_REMOTE_SEATS],
         }
@@ -87,9 +90,33 @@ impl RemotePlayerManager {
             .apply_axes_update_at(serial, action_mask, movement.0, movement.1, aim.0, aim.1);
     }
 
+    pub(crate) fn cancel_grip(&mut self, player: PlayerId, serial: u32) {
+        if let Some(state) = self.players.get_mut(&player) {
+            let grip = super::REMOTE_ACTION_1 | super::REMOTE_ACTION_AIM_HOLD;
+            let mask = state.action_mask();
+            *self.interrupted.entry(player).or_default() |= mask & grip;
+            state.apply_axes_update_at(serial, mask & !grip, state.move_x(), state.move_y(), 0.0, 0.0);
+        }
+    }
+
     /// Drop a seat's state immediately so all of its actions read released.
     pub fn clear_player(&mut self, player: PlayerId) {
-        self.players.remove(&player);
+        if let Some(seat) = self.seats.get_mut(player.index()) {
+            seat.cleared = true;
+        }
+        if let Some(state) = self.players.remove(&player) {
+            *self.interrupted.entry(player).or_default() |= state.action_mask();
+        }
+    }
+
+    /// A guest left explicitly, even if the last input snapshot was neutral.
+    pub fn was_cleared(&self, player: PlayerId) -> bool {
+        self.seat(player).cleared
+    }
+
+    /// Actions lost through silence or disconnection instead of a deliberate release.
+    pub fn interrupted_actions(&self, player: PlayerId) -> u32 {
+        self.interrupted.get(&player).copied().unwrap_or_default()
     }
 
     /// Age silent seats by `delta_seconds` and drop any seat that reached the timeout.
@@ -107,12 +134,16 @@ impl RemotePlayerManager {
             }
         }
         let timeout_seconds = self.timeout_seconds;
-        self.players.retain(|_, state| {
+        self.players.retain(|&player, state| {
             if state.updated_this_frame {
                 return true;
             }
             state.elapsed_since_update_seconds += delta_seconds;
-            state.elapsed_since_update_seconds < timeout_seconds
+            let expired = state.elapsed_since_update_seconds >= timeout_seconds;
+            if expired {
+                *self.interrupted.entry(player).or_default() |= state.action_mask();
+            }
+            !expired
         });
     }
 
@@ -155,8 +186,10 @@ impl RemotePlayerManager {
 
     /// Reset per-frame edge flags for every active remote seat.
     pub fn clear_frame_state(&mut self) {
+        self.interrupted.clear();
         for seat in &mut self.seats {
             seat.just_connected = false;
+            seat.cleared = false;
         }
         for state in self.players.values_mut() {
             state.clear_frame_state();

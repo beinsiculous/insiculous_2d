@@ -62,6 +62,10 @@ impl<T: Copy + Eq + Hash> ButtonTracker<T> {
         }
     }
 
+    pub(crate) fn held(&self) -> impl Iterator<Item = T> + '_ {
+        self.pressed.iter().copied()
+    }
+
     /// Check if a button is currently held
     pub fn is_pressed(&self, button: T) -> bool {
         self.pressed.contains(&button)

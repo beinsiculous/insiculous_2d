@@ -10,8 +10,10 @@ use crate::input_mapping::GameAction;
 impl InputSettings {
     /// Aim direction active at the exact serial when the union of `action` (across bound local
     /// and remote sources) and `REMOTE_ACTION_AIM_HOLD` first became inactive this frame,
-    /// evaluating hardware axes, active controller analog aim, digital `actions`, and retained
-    /// centered-stick gesture aim in the same precedence order as [`Self::aim`].
+    /// evaluating hardware axes, active controller analog aim, digital `actions`, and the current
+    /// frame’s final deflection in the same precedence order as [`Self::aim`].
+    /// After a full frame at centre this can be None even on release. Keep the last
+    /// displayed direction in that case, including any digital turn since centring.
     pub fn combined_hold_release_aim(
         &self,
         player: PlayerId,
@@ -43,10 +45,9 @@ impl InputSettings {
             .iter()
             .map(|state| state.previous_active_aim())
             .collect();
-        let mut controller_gesture_aims: Vec<Option<(f32, f32)>> = controller_refs
-            .iter()
-            .map(|state| state.previous_aim())
-            .collect();
+        // Older centered gestures have already been displayed and may have been superseded
+        // by a key or another stick. Only replay samples from the release frame.
+        let mut controller_gesture_aims = controller_active_aims.clone();
         let any_held = |locals: &[(crate::input_mapping::InputSource, bool)], masks: &[u32]| {
             locals.iter().any(|(_, active)| *active)
                 || masks.iter().any(|&mask| (mask & hold_bits) != 0)
@@ -95,8 +96,6 @@ impl InputSettings {
             } else if let Some(digital) = read_digital_aim(0, &controller_masks) {
                 latched_aim = Some(digital);
                 latched_from_digital = true;
-            } else if let Some(retained) = controller_analog_aim(&controller_gesture_aims) {
-                latched_aim = Some(retained);
             }
         }
         enum ReleaseStep {

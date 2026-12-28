@@ -82,9 +82,16 @@ impl<G: Game> GameRunner<G> {
     /// on in `window` pixels.
     pub(super) fn place_on_surface(&mut self, surface: &Surface, window: Vec2) {
         let design = Vec2::new(self.config.width as f32, self.config.height as f32);
+        let turned = self.touch.presentation().is_some_and(|previous| {
+            changed_orientation(previous.surface(), surface.size)
+        });
         let presentation = self.touch.arrange(surface, design);
         // A finger still down landed on a picture that has moved.
-        self.input.release_touches();
+        if turned {
+            self.input.turn_touch_surface();
+        } else {
+            self.input.release_touches();
+        }
         let (scale, offset) = presentation.pointer_mapping(window);
         self.input.set_pointer_mapping(scale, offset);
         let drawn = presentation.surface();
@@ -124,4 +131,18 @@ impl<G: Game> GameRunner<G> {
             self.window_manager.window().map_or_else(SafeInsets::default, |window| crate::native::safe_insets(window))
         }
     }
+}
+
+/// The surface is also available on platforms without orientation events. A touch
+/// window resized like a phone turn will pause too. Ignore one-pixel rounding.
+fn changed_orientation(before: Vec2, after: Vec2) -> bool {
+    (before.x > before.y) != (after.x > after.y)
+        && (before - after).abs().max_element() > 1.0
+}
+
+#[test]
+fn rotation_includes_foldables_and_staged_resizes_but_ignores_rounding() {
+    assert!(changed_orientation(Vec2::new(2076., 2152.), Vec2::new(2152., 2076.)));
+    assert!(changed_orientation(Vec2::new(740., 740.), Vec2::new(740., 330.)));
+    assert!(!changed_orientation(Vec2::new(740., 741.), Vec2::new(741., 740.)));
 }

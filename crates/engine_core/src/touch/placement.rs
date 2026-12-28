@@ -64,6 +64,7 @@ impl SafeInsets {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PadReach {
     Horizontal,
+    Turn,
     Vertical,
     /// The stronger axis only.
     Four,
@@ -95,6 +96,23 @@ pub(super) struct Control {
 }
 
 impl Control {
+    /// A climb on a turn pad frees the other thumb to fire. The fourth custom
+    /// direction is flight-only so a slide never sends Up into a menu.
+    pub(super) fn slide(&self, position: Vec2, climb_points: f32, previous: u32) -> u32 {
+        if let ControlKind::Pad { reach: PadReach::Turn, bits: [left, right, ..] } = self.kind {
+            let thrust = input::REMOTE_ACTION_CUSTOM[3];
+            let threshold = if previous & thrust == 0 { 36.0 } else { 20.0 };
+            if climb_points >= threshold {
+                let across = (position.x - self.bounds.center().x) / self.bounds.width;
+                let keep_turn = previous & thrust != 0 &&
+                    ((across < 0.0 && previous & left != 0) || (across > 0.0 && previous & right != 0));
+                let lane = if keep_turn { 0.12 } else { 0.18 };
+                return thrust | if across.abs() < lane { 0 } else if across < 0.0 { left } else { right };
+            }
+        }
+        self.held_by(position)
+    }
+
     /// The actions a finger at `position` holds.
     pub(super) fn held_by(&self, position: Vec2) -> u32 {
         let (bits, reach) = match &self.kind {
@@ -112,7 +130,7 @@ impl Control {
         }
         let reached = from_centre.abs();
         match reach {
-            PadReach::Horizontal => across,
+            PadReach::Horizontal | PadReach::Turn => across,
             PadReach::Vertical => along,
             PadReach::Four => if reached.x > reached.y { across } else { along },
             PadReach::Eight => {
@@ -198,7 +216,8 @@ impl Clusters {
         } else {
             let reach = match controls.layout {
                 TouchLayout::DpadAction => PadReach::Four,
-                TouchLayout::HorizontalPaddle | TouchLayout::RotateThrustFire => PadReach::Horizontal,
+                TouchLayout::HorizontalPaddle => PadReach::Horizontal,
+                TouchLayout::RotateThrustFire => PadReach::Turn,
                 TouchLayout::VerticalPaddle => PadReach::Vertical,
                 TouchLayout::MoveAimAction => PadReach::Eight,
             };

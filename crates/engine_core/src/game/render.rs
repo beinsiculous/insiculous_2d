@@ -54,7 +54,7 @@ impl<G: Game> GameRunner<G> {
         self.draw_harness();
         // The startup cards swallow a tap anywhere, before the game loads its font.
         if !self.startup.holds_game() {
-            self.touch.draw(&mut self.ui);
+            self.touch.draw(&mut self.ui, &self.localization.strings);
         }
         self.ui.end_frame();
         #[cfg(all(feature = "player-menu", not(target_arch = "wasm32")))]

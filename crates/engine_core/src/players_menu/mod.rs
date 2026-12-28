@@ -230,6 +230,10 @@ impl PlayersMenu {
         self.gamepad_hint = MenuInput::gamepad_hint(ctx.input, self.gamepad_hint);
         let previous = self.screen;
         let outcome = self.update_open(ctx);
+        // Cover is applied after this update, before the next frame reads fresh contacts.
+        if self.is_creating() {
+            ctx.cover_screen();
+        }
         if self.screen != previous {
             // Drop commands for the old controls before presenting their replacements.
             ctx.player_access.clear_input();

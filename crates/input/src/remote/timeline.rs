@@ -76,6 +76,25 @@ impl RemotePlayerState {
         self.previous_active_aim
     }
 
+    /// A release that adds aim information to the direction already shown by the game.
+    /// An old, centered gesture can predate a newer key or hardware-stick direction.
+    pub fn fresh_release_aim(&self, actions: [GameAction; 4]) -> Option<(f32, f32)> {
+        let current = self.aim_at_serial(self.aim_release_serial()?, actions);
+        if current != (0.0, 0.0) {
+            return Some(current);
+        }
+        self.release_deflection()
+    }
+
+    pub(crate) fn release_deflection(&self) -> Option<(f32, f32)> {
+        let release = self.aim_release_serial()?;
+        let deflected = self.previous_active_aim.is_some()
+            || self.mask_transitions.iter().take_while(|step| step.0 <= release)
+                .any(|&(_, _, horizontal, vertical)| horizontal != 0.0 || vertical != 0.0);
+        self.release_aim.filter(|_| deflected)
+    }
+
+    #[cfg(test)]
     pub(crate) fn previous_aim(&self) -> Option<(f32, f32)> {
         self.previous_aim
     }
@@ -184,7 +203,7 @@ impl RemotePlayerState {
         };
         let mut previous_mask = self.previous_mask;
         let mut active_analog = self.previous_active_aim;
-        let mut gesture_aim = self.previous_aim;
+        let mut gesture_aim = active_analog;
         let mut last_active_aim: Option<(f32, f32)> = None;
         let mut last_from_digital = false;
         let mut was_held = (previous_mask & hold_bits) != 0;
@@ -194,8 +213,6 @@ impl RemotePlayerState {
             } else if let Some(digital) = digital_in(previous_mask) {
                 last_active_aim = Some(digital);
                 last_from_digital = true;
-            } else if let Some(retained) = gesture_aim {
-                last_active_aim = Some(retained);
             }
         }
         let all_aim_bits: u32 = actions

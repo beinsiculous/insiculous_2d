@@ -78,11 +78,13 @@ pub(super) fn radii(bounds: Rect) -> StickRadii {
 
 /// Evaluate one floating stick sample. Pass `current_origin: None` on touchdown and
 /// `Some(previous.logical_origin)` on subsequent moves and final lift.
-pub(super) fn evaluate(bounds: Rect, current_origin: Option<Vec2>, finger_position: Vec2) -> StickSample {
+pub(super) fn evaluate(bounds: Rect, current_origin: Option<Vec2>, finger_position: Vec2, aim: bool) -> StickSample {
     let radii = radii(bounds);
     let mut logical_origin = current_origin.unwrap_or_else(|| clamp_point(finger_position, bounds, 0.0));
     let raw_offset = finger_position - logical_origin;
-    if raw_offset.length() > radii.travel {
+    // Aim floats on touchdown but keeps that origin. Following overshoot would
+    // reverse a throw when the thumb returned to its starting point.
+    if !aim && raw_offset.length() > radii.travel {
         let direction = raw_offset.normalize_or_zero();
         logical_origin = clamp_point(finger_position - direction * radii.travel, bounds, 0.0);
     }
@@ -136,6 +138,8 @@ mod tests {
     struct FixtureCase {
         name: String,
         bounds: FixtureRect,
+        #[serde(default)]
+        aim: bool,
         steps: Vec<FixtureStep>,
     }
 
@@ -187,7 +191,7 @@ mod tests {
             let bounds = Rect::new(case.bounds.x, case.bounds.y, case.bounds.width, case.bounds.height);
             let mut origin = None;
             for (step_index, step) in case.steps.iter().enumerate() {
-                let sample = evaluate(bounds, origin, Vec2::new(step.touch.x, step.touch.y));
+                let sample = evaluate(bounds, origin, Vec2::new(step.touch.x, step.touch.y), case.aim);
                 origin = Some(sample.logical_origin);
                 let label = format!("{} step {step_index}", case.name);
                 assert_close(sample.axes.x, step.expect.axes[0], &format!("{label} axes.x"));
@@ -242,6 +246,6 @@ mod tests {
                 digest = digest.wrapping_mul(1_099_511_628_211);
             }
         }
-        assert_eq!(format!("{digest:016x}"), "e10de4363f5470b2");
+        assert_eq!(format!("{digest:016x}"), "02f9dded1f71b93b");
     }
 }

@@ -49,7 +49,9 @@ impl<G: Game> GameRunner<G> {
 
     /// Play on a touch screen of this shape, its on-screen controls up.
     pub(crate) fn use_touch_screen(&mut self, surface: &crate::touch::Surface) {
-        self.touch = crate::touch::TouchScreen::new(self.config.touch_controls.clone(), true, true);
+        if !self.touch.is_in_use() {
+            self.touch = crate::touch::TouchScreen::new(self.config.touch_controls.clone(), true, true);
+        }
         self.touch.sync_style(&self.settings);
         self.place_on_surface(surface, surface.size);
     }

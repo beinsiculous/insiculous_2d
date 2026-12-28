@@ -13,6 +13,10 @@ pub struct KeyboardState {
 }
 
 impl KeyboardState {
+    pub(crate) fn held_sources(&self) -> impl Iterator<Item = crate::input_mapping::InputSource> + '_ {
+        self.keys.held().map(crate::input_mapping::InputSource::Keyboard)
+    }
+
     /// Create a new keyboard state
     pub fn new() -> Self {
         Self::default()

@@ -10,7 +10,7 @@ pub use crate::{
     input_mapping::{GameAction, InputMapping, InputSource, AXIS_ACTIVATION_THRESHOLD},
     keyboard::KeyboardState,
     mouse::{MousePosition, MouseState},
-    player::{InputSettings, PlayerBindings, PlayerId, PlayerSource, SlotOrigin},
+    player::{InputSettings, PlayerBindings, PlayerId, PlayerSource, PressOwner, SlotOrigin},
     rebind::{
         default_player_template, is_reserved_action, is_reserved_source, PhysicalControl,
         RebindError, RebindOutcome, ResetConflict, ResetOutcome, SourceClass,

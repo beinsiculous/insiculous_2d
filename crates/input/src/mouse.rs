@@ -33,6 +33,10 @@ pub struct MouseState {
 }
 
 impl MouseState {
+    pub(crate) fn held_sources(&self) -> impl Iterator<Item = crate::input_mapping::InputSource> + '_ {
+        self.buttons.held().map(crate::input_mapping::InputSource::Mouse)
+    }
+
     /// Create a new mouse state
     pub fn new() -> Self {
         Self::default()

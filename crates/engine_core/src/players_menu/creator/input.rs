@@ -20,7 +20,9 @@ impl PlayersMenu {
     }
 
     /// The screens have just opened. Leaving them saves nothing unless somebody changes this.
-    pub(in crate::players_menu) fn begin_creating(&mut self, ctx: &GameContext, seat: Seat) {
+    pub(in crate::players_menu) fn begin_creating(&mut self, ctx: &mut GameContext, seat: Seat) {
+        // A title tap can open the creator one frame before its first update.
+        ctx.cover_screen();
         self.creator.is_pointing = ctx.touch.is_shown() && !self.gamepad_hint;
         self.creator.opened_as = self.draft.clone();
         self.ask(seat);
@@ -45,7 +47,6 @@ impl PlayersMenu {
     }
 
     pub(in crate::players_menu) fn update_creator(&mut self, ctx: &mut GameContext, command: Option<Command>) -> Outcome {
-        ctx.cover_screen();
         self.creator.hop = (self.creator.hop - ctx.delta_time).max(0.);
         let input = ctx.input;
         let is_typing = self.creator.step == Step::Letters;

@@ -6,7 +6,53 @@ use super::{InputSettings, PlayerId};
 use crate::input_handler::InputHandler;
 use crate::input_mapping::GameAction;
 
+/// The device responsible for a latched action, retained after its button comes up.
+#[derive(Default, Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PressOwner {
+    /// Keys, mouse or the built-in touchscreen.
+    #[default]
+    Local,
+    /// A removable gamepad identified by the input backend.
+    Gamepad(u32),
+    /// The remote controller in this player slot.
+    Guest,
+}
+
 impl InputSettings {
+    /// The latest press this frame, including a completed tap. If no press arrived,
+    /// report the device still holding the button across a mode change.
+    pub fn last_press_owner(&self, player: PlayerId, action: GameAction, input: &InputHandler) -> Option<PressOwner> {
+        use crate::input_mapping::InputSource;
+        let sources = self.player(player).map_or_else(Vec::new, |bindings| bindings.resolved_action_sources(action));
+        let owner = |source: &InputSource| match source {
+            InputSource::Gamepad(id, _) | InputSource::GamepadAxis(id, _, _) => PressOwner::Gamepad(*id),
+            _ => PressOwner::Local,
+        };
+        let mut latest = input.local_transitions().iter().rev()
+            .find(|(_, source, active)| *active && sources.contains(source))
+            .map(|(serial, source, _)| (*serial, owner(source)));
+        let mut held = sources.iter().find(|source| input.is_source_pressed(source)).map(owner);
+        let bit = crate::remote::remote_action_bit(action).unwrap_or(0);
+        for state in input.controllers_of(player) {
+            let device = if std::ptr::eq(input.on_screen_controls(), state) {
+                PressOwner::Local
+            } else {
+                PressOwner::Guest
+            };
+            if state.action_mask() & bit != 0 {
+                held = Some(device);
+            }
+            let mut previous = state.previous_mask();
+            for &(serial, next, _, _) in state.transitions() {
+                if next & !previous & bit != 0 && latest.is_none_or(|(step, _)| serial > step) {
+                    latest = Some((serial, device));
+                }
+                previous = next;
+            }
+        }
+        latest.map(|(_, owner)| owner).or(held)
+    }
+
     /// Whether any bound source (touch, remote, keyboard, mouse, or gamepad) for `action`
     /// was already active at the exact instant `player`'s aim stick first released this frame
     /// and stayed held through the end of the event batch.
@@ -123,6 +169,95 @@ impl InputSettings {
             }
         }
         self.is_active(player, action, input) || self.is_aim_hold_active(player, input)
+    }
+
+    /// An odd number of fresh button presses and the final completed flick after a device loss.
+    /// Held inputs are read separately. Guest seats must exclude the host's bindings.
+    pub fn replacement_presses(
+        &self,
+        player: PlayerId,
+        action: GameAction,
+        input: &InputHandler,
+        local: bool,
+    ) -> (bool, Option<(f32, f32)>) {
+        use crate::input_handler::InterruptedDevice;
+        let pad = self.player(player).and_then(|bindings| bindings.pad());
+        let boundary = input.interruption_serials.iter()
+            .filter(|(device, _)| match device {
+                InterruptedDevice::LocalFocus => local,
+                InterruptedDevice::Pad(id) => local && Some(*id) == pad,
+                InterruptedDevice::Seat(id) => *id == player,
+            })
+            .map(|(_, serial)| *serial).max().unwrap_or(0);
+        let mut pressed = false;
+        if let Some(bindings) = self.player(player).filter(|_| local) {
+            let sources = bindings.resolved_action_sources(action);
+            for (serial, source, active) in input.local_transitions() {
+                if *serial > boundary && *active && sources.contains(source) {
+                    pressed = !pressed;
+                }
+            }
+        }
+        let mut flick = None;
+        let bit = crate::remote::remote_action_bit(action).unwrap_or(0);
+        for state in input.controllers_of(player) {
+            let mut mask = state.previous_mask();
+            let mut deflection = None;
+            for &(serial, next, x, y) in state.transitions() {
+                if serial > boundary {
+                    if next & !mask & bit != 0 {
+                        pressed = !pressed;
+                    }
+                    if next & crate::remote::REMOTE_ACTION_AIM_HOLD != 0 {
+                        if (x, y) != (0.0, 0.0) {
+                            deflection = Some((x, y));
+                        }
+                    } else if mask & crate::remote::REMOTE_ACTION_AIM_HOLD != 0 {
+                        // A release snapshot can carry the final deflection before lift.
+                        flick = ((x, y) != (0.0, 0.0)).then_some((x, y)).or(deflection.take()).or(flick);
+                    }
+                }
+                mask = next;
+            }
+        }
+        (pressed, flick)
+    }
+
+    /// Queue touch and guest turns in event order. Treat a pad poll as one diagonal,
+    /// since drivers may deliver the two axes in either order.
+    pub fn direction_activation_serial(&self, player: PlayerId, action: GameAction, input: &InputHandler) -> Option<u32> {
+        use crate::input_mapping::InputSource;
+        let serial = self.first_activation_serial(player, action, input)?;
+        use crate::gamepad::{GamepadAxis::*, GamepadButton::*};
+        let group = |source: &InputSource| match source {
+            InputSource::Gamepad(id, DPadUp | DPadDown | DPadLeft | DPadRight) => Some((*id, 0)),
+            InputSource::GamepadAxis(id, LeftStickX | LeftStickY, _) => Some((*id, 1)),
+            InputSource::GamepadAxis(id, RightStickX | RightStickY, _) => Some((*id, 2)),
+            _ => None,
+        };
+        let transitions = input.local_transitions();
+        let current = transitions.iter().find(|(step, _, _)| *step == serial).and_then(|(_, source, _)| group(source));
+        let Some(device) = current else { return Some(serial) };
+        if device.1 != 0 {
+            // An axis reversal records both signs at the same serial. Drivers can also
+            // interleave unrelated button events between samples of the two axes.
+            let axis = |source: &InputSource| match source {
+                InputSource::GamepadAxis(_, axis, _) => Some(*axis),
+                _ => None,
+            };
+            let mut samples = transitions.iter().rev()
+                .filter(|(step, source, active)| *step <= serial && *active && group(source) == Some(device));
+            if let (Some((_, current, _)), Some((step, prior, _))) = (samples.next(), samples.next()) {
+                if axis(current) != axis(prior) {
+                    return Some(*step);
+                }
+            }
+            return Some(serial);
+        }
+        // A D-pad release separates turns even when the frame spans both taps.
+        Some(transitions.iter().rev().skip_while(|(step, _, _)| *step > serial)
+            .take_while(|(_, source, active)| *active && group(source) == Some(device))
+            .last().map_or(serial, |(step, _, _)| *step))
     }
 
     fn first_activation_serial(

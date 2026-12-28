@@ -89,7 +89,7 @@ pub use ecs::{StateMachine, EventBus, ResourceStorage};
 
 // Re-export input types (KeyCode/MouseButton re-exported through input crate, not directly from winit)
 pub use input::prelude::{
-    remote_action_bit, AxisDirection, GameAction, GamepadAxis, GamepadButton, InputSettings,
+    remote_action_bit, AxisDirection, GameAction, GamepadAxis, GamepadButton, InputSettings, PressOwner,
     KeyCode, MouseButton, PlayerId, PlayerBindings, PlayerSource, RemotePlayerManager, RemotePlayerState,
     DEFAULT_REMOTE_INPUT_TIMEOUT_SECONDS, REMOTE_ACTION_1, REMOTE_ACTION_2, REMOTE_ACTION_3,
     REMOTE_ACTION_4, REMOTE_ACTION_AIM_HOLD, REMOTE_ACTION_CANCEL, REMOTE_ACTION_CUSTOM, REMOTE_ACTION_KNOWN_MASK, REMOTE_ACTION_MENU,

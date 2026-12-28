@@ -62,20 +62,46 @@ impl PartySeats {
             .map_or(Vec2::ZERO, |guest| Vec2::from(guest.aim_at_first_activation(action, actions)))
     }
 
-    /// Final non-zero aim direction captured when the seat's aim stick released this frame.
-    pub fn release_aim(
+    /// A guest seat ignores the host's bindings, including during disconnects.
+    pub fn hold_interrupted(
         &self,
         player: PlayerId,
+        action: GameAction,
+        input: &InputHandler,
+        players: &InputSettings,
+    ) -> bool {
+        if self.is_local(player) {
+            return players.hold_interrupted(player, action, input);
+        }
+        let bits = input::REMOTE_ACTION_AIM_HOLD | input::remote_action_bit(action).unwrap_or(0);
+        input.remote_players().interrupted_actions(player) & bits != 0
+    }
+
+    /// Last analog sample of the gesture, even if a different input subsequently took over.
+    pub fn release_aim(&self, player: PlayerId, input: &InputHandler, players: &InputSettings) -> Option<Vec2> {
+        if self.is_local(player) {
+            players.release_aim(player, input)
+        } else {
+            input.remote_players().player(player)?.release_aim()
+        }.map(Vec2::from)
+    }
+
+    /// A fresh direction on lift. With no new sample, keep the last direction shown.
+    pub fn fresh_release_aim(
+        &self,
+        player: PlayerId,
+        actions: [GameAction; 4],
+        dead_zone: f32,
         input: &InputHandler,
         players: &InputSettings,
     ) -> Option<Vec2> {
         let pair = if self.is_local(player) {
-            players.release_aim(player, input)
+            players.fresh_release_aim(player, actions, dead_zone, input)
         } else {
             input
                 .remote_players()
                 .player(player)
-                .and_then(input::RemotePlayerState::release_aim)
+                .and_then(|guest| guest.fresh_release_aim(actions))
         };
         pair.map(Vec2::from)
     }

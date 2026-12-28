@@ -23,13 +23,19 @@ const ARROW_POINTS: f32 = 8.0;
 
 impl TouchScreen {
     /// Draw every control, the held ones lit.
-    pub(crate) fn draw(&self, ui: &mut UIContext) {
+    pub(crate) fn draw(&self, ui: &mut UIContext, strings: &crate::localization::Strings) {
         let point = self.units_per_point();
         for (control, held, stick_visual) in self.controls_with_holds() {
             match &control.kind {
                 ControlKind::Button { label, .. } => draw_button(ui, control.bounds, label, held != 0, point),
                 ControlKind::Pad { bits, reach } => draw_pad(ui, control, bits.map(|bit| held & bit != 0), *reach, point),
-                ControlKind::Stick { .. } => draw_stick(ui, control.bounds, stick_visual, point),
+                ControlKind::Stick { role } => {
+                    let label = match role {
+                        super::placement::StickRole::Move => strings.tr_or("touch.move", "Move"),
+                        super::placement::StickRole::Aim { .. } => strings.tr_or("touch.aim", "Aim"),
+                    };
+                    draw_stick(ui, control.bounds, stick_visual, point, label);
+                }
             }
         }
     }
@@ -46,7 +52,7 @@ fn draw_circle_plate(ui: &mut UIContext, center: Vec2, radius: f32, held: bool, 
     ui.rect_border(bounds, INK, BORDER_POINTS * point, radius);
 }
 
-fn draw_stick(ui: &mut UIContext, bounds: Rect, visual: Option<StickVisual>, point: f32) {
+fn draw_stick(ui: &mut UIContext, bounds: Rect, visual: Option<StickVisual>, point: f32, label: &str) {
     let radii = stick::radii(bounds);
     let (anchor, puck, lit) = match visual {
         Some(visual) => (visual.anchor, visual.puck, visual.lit),
@@ -60,6 +66,12 @@ fn draw_stick(ui: &mut UIContext, bounds: Rect, visual: Option<StickVisual>, poi
         ui.line(anchor, puck, INK, 2.0 * point);
     }
     draw_circle_plate(ui, puck, radii.puck, lit, point);
+    // Use the strip above the idle ring. A floating ring may occupy it during a drag.
+    if visual.is_none() && bounds.height * 0.5 - radii.ring >= 15.0 * point {
+        let size = 13.0 * point;
+        let fitted = size * (bounds.width / ui.measure_text_styled(label, size).x.max(1.0)).min(1.0);
+        ui.label_centered_styled(label, Vec2::new(anchor.x, bounds.y + size), INK, fitted);
+    }
 }
 
 fn draw_button(ui: &mut UIContext, bounds: Rect, label: &str, held: bool, point: f32) {
@@ -89,7 +101,7 @@ fn draw_pad(ui: &mut UIContext, control: &Control, held: [bool; 4], reach: PadRe
     let west = Vec2::new(-1.0, 0.0);
     let north = Vec2::new(0.0, -1.0);
     let arms: Vec<(Rect, bool, Vec2)> = match reach {
-        PadReach::Horizontal => vec![(cell(0.0, 0.0, 2.0, 1.0), left, west), (cell(1.0, 0.0, 2.0, 1.0), right, -west)],
+        PadReach::Horizontal | PadReach::Turn => vec![(cell(0.0, 0.0, 2.0, 1.0), left, west), (cell(1.0, 0.0, 2.0, 1.0), right, -west)],
         PadReach::Vertical => vec![(cell(0.0, 0.0, 1.0, 2.0), up, north), (cell(0.0, 1.0, 1.0, 2.0), down, -north)],
         PadReach::Four | PadReach::Eight => vec![
             (cell(0.0, 1.0, 3.0, 3.0), left, west),

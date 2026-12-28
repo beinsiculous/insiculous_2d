@@ -1,0 +1,11 @@
+[
+  {"across": -0.3, "climb": 35, "ordinary": 4, "expected": 4},
+  {"across": -0.3, "climb": 36, "ordinary": 4, "expected": 16388},
+  {"across": -0.15, "climb": 31, "ordinary": 4, "expected": 16388},
+  {"across": -0.09, "climb": 42, "ordinary": 4, "expected": 16384},
+  {"across": 0.0, "climb": 42, "ordinary": 8, "expected": 16384},
+  {"across": 0.15, "climb": 42, "ordinary": 8, "expected": 16384},
+  {"across": 0.23, "climb": 42, "ordinary": 8, "expected": 16392},
+  {"across": 0.25, "climb": 20, "ordinary": 8, "expected": 16392},
+  {"across": 0.25, "climb": 19, "ordinary": 8, "expected": 8}
+]

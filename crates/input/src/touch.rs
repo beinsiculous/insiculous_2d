@@ -45,6 +45,9 @@ pub struct TouchState {
     events: Vec<TouchEvent>,
     event_serials: Vec<u32>,
     was_reset: bool,
+    pub(crate) turned: bool,
+    pub(crate) interrupted: u32,
+    pub(crate) deferred_interruption: u32,
     controls: RemotePlayerState,
 }
 
@@ -91,6 +94,11 @@ impl TouchState {
         &self.controls
     }
 
+    /// True for one frame after the touch surface switches between portrait and landscape.
+    pub fn turned(&self) -> bool {
+        self.turned
+    }
+
     /// Whether `release_all` ran since the end of the previous frame.
     pub fn was_reset(&self) -> bool {
         self.was_reset
@@ -101,6 +109,7 @@ impl TouchState {
         self.contacts.clear();
         self.events.clear();
         self.event_serials.clear();
+        self.interrupted |= self.controls.action_mask();
         self.was_reset = true;
         self.controls = RemotePlayerState::default();
     }
@@ -121,7 +130,9 @@ impl TouchState {
     pub(crate) fn clear_frame_state(&mut self) {
         self.events.clear();
         self.event_serials.clear();
+        self.interrupted = std::mem::take(&mut self.deferred_interruption);
         self.was_reset = false;
+        self.turned = false;
         self.controls.clear_frame_state();
     }
 }

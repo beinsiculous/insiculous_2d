@@ -275,7 +275,9 @@ impl PauseMenu {
 
     fn advance_with_settings(&mut self, ctx: &mut GameContext) -> PauseAction {
         // Someone playing on a phone who switches away cannot hold the game with a key.
-        let left_the_screen = ctx.touch.is_shown() && ctx.input.focus_lost();
+        let turned_locally = ctx.input.touches().turned()
+            && !(0..input::MAX_REMOTE_SEATS).any(|seat| ctx.input.remote_players().seat_connected(input::PlayerId(seat as u8)));
+        let left_the_screen = ctx.touch.is_shown() && (ctx.input.focus_lost() || turned_locally);
         let local_menu_pressed =
             local_menu_just_pressed(ctx.players, ctx.input) || (left_the_screen && !self.active);
 

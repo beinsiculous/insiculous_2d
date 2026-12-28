@@ -436,3 +436,19 @@ fn combined_hold_release_aim_matches_between_local_and_remote_seats_for_diagonal
         Vec2::new(0.0, 1.0),
     );
 }
+
+#[test]
+fn a_guests_interruption_ignores_the_hosts_held_enter_key() {
+    let mut room = Room::new(4);
+    let player = PlayerId::P2;
+    room.frame(&[
+        InputEvent::RemoteSeatsChanged { seat_mask: 2 },
+        InputEvent::KeyPressed(KeyCode::Enter),
+        InputEvent::RemotePlayerUpdated { player, action_mask: input::REMOTE_ACTION_1, move_x: 0.0, move_y: 0.0 },
+    ], FRAME, true);
+    assert!(!room.seats.is_local(player));
+    room.frame(&[], 1.0, false);
+    assert!(room.seats.hold_interrupted(player, GameAction::Action1, &room.input, &room.players));
+    room.frame(&[], FRAME, false);
+    assert!(!room.seats.hold_interrupted(player, GameAction::Action1, &room.input, &room.players));
+}

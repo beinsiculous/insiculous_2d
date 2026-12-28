@@ -144,3 +144,17 @@ impl InputHandler {
         self.remote_players.player(player).into_iter().chain(on_screen)
     }
 }
+
+impl InputHandler {
+    /// A rotation invalidates all contacts and leaves local play waiting for the player.
+    pub fn turn_touch_surface(&mut self) {
+        self.touches.turned = true;
+        self.release_touches();
+    }
+
+    /// A modal takes ownership after the game has already consumed this frame's input.
+    pub fn retire_touches_after_update(&mut self) {
+        self.touches.deferred_interruption |= self.touches.controls().action_mask();
+        self.release_touches();
+    }
+}

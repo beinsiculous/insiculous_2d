@@ -554,3 +554,30 @@ fn centering_diagonal_hardware_stick_retains_diagonal_aim_in_either_axis_order()
         Some((0.0, 0.7)),
     );
 }
+
+#[test]
+fn a_replacement_flick_uses_the_final_vector_on_the_lift() {
+    let mut input = InputHandler::new();
+    let settings = InputSettings::default_two_player();
+    let guest = |action_mask, aim_x, aim_y| InputEvent::RemotePlayerAxesUpdated {
+        player: PlayerId::P2, action_mask, move_x: 0., move_y: 0., aim_x, aim_y,
+    };
+    frame(&mut input, &[
+        InputEvent::RemoteGripCancelled(PlayerId::P2),
+        guest(REMOTE_ACTION_AIM_HOLD, 1., 0.),
+        guest(0, 0., 1.),
+        guest(REMOTE_ACTION_AIM_HOLD, 0., 0.),
+        guest(0, 0., 0.),
+    ]);
+    assert_eq!(settings.replacement_presses(PlayerId::P2, GameAction::Action1, &input, false), (false, Some((0., 1.))));
+}
+
+#[test]
+fn a_guest_beyond_the_local_slots_owns_its_press() {
+    let mut input = InputHandler::new();
+    let settings = InputSettings::default_two_player();
+    frame(&mut input, &[InputEvent::RemotePlayerUpdated {
+        player: PlayerId(2), action_mask: crate::remote::REMOTE_ACTION_1, move_x: 0., move_y: 0.,
+    }]);
+    assert_eq!(settings.last_press_owner(PlayerId(2), GameAction::Action1, &input), Some(super::PressOwner::Guest));
+}

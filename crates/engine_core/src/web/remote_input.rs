@@ -108,6 +108,12 @@ pub fn clear_remote_player(seat: u8) {
     push_remote_event(InputEvent::RemotePlayerCleared(PlayerId(seat)));
 }
 
+/// Cancel a lost grip before applying the next snapshot of this guest's surviving controls.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+pub fn cancel_remote_grip(seat: u8) {
+    push_remote_event(InputEvent::RemoteGripCancelled(PlayerId(seat)));
+}
+
 /// Report which seats guests hold right now, bit `n` for seat `n`.
 ///
 /// The page calls it on every change to the room. Input alone cannot say who is here: a guest

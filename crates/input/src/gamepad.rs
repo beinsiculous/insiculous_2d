@@ -469,6 +469,11 @@ pub struct GamepadManager {
 }
 
 impl GamepadManager {
+    /// Includes a pad that reconnected before the end of this frame.
+    pub fn disconnected(&self, id: u32) -> bool {
+        self.disconnected_this_frame.contains_key(&id)
+    }
+
     /// Create a new gamepad manager
     pub fn new() -> Self {
         Self::default()

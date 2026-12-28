@@ -365,6 +365,81 @@
           }
         }
       ]
+    },
+    {
+      "name": "aim returns to neutral after overshoot",
+      "aim": true,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 132,
+        "height": 132
+      },
+      "steps": [
+        {
+          "touch": {
+            "x": 66,
+            "y": 66
+          },
+          "expect": {
+            "axes": [
+              0,
+              0
+            ],
+            "deflected": false,
+            "visual_anchor": [
+              66,
+              66
+            ],
+            "visual_puck": [
+              66,
+              66
+            ]
+          }
+        },
+        {
+          "touch": {
+            "x": 66,
+            "y": 26
+          },
+          "expect": {
+            "axes": [
+              0,
+              1
+            ],
+            "deflected": true,
+            "visual_anchor": [
+              66,
+              66
+            ],
+            "visual_puck": [
+              66,
+              38.94
+            ]
+          }
+        },
+        {
+          "touch": {
+            "x": 66,
+            "y": 66
+          },
+          "expect": {
+            "axes": [
+              0,
+              0
+            ],
+            "deflected": false,
+            "visual_anchor": [
+              66,
+              66
+            ],
+            "visual_puck": [
+              66,
+              66
+            ]
+          }
+        }
+      ]
     }
   ]
 }
