@@ -34,6 +34,8 @@ pub(super) struct View {
     pub letters: usize,
     /// The arrow keys move the way they point, and not along a list.
     pub is_grid: bool,
+    /// The game draws controls big enough for a finger. Without them a page shows its own.
+    pub has_pictures: bool,
 }
 
 #[derive(serde::Deserialize)]

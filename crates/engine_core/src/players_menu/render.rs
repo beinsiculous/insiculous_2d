@@ -308,6 +308,7 @@ impl PlayersMenu {
             focus: self.focus,
             message,
             name: naming.then(|| self.name.clone()),
+            has_pictures: self.has_codes,
             ..View::default()
         });
     }

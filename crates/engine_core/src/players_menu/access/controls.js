@@ -188,20 +188,26 @@ function editName(event) {
     if (!composing && !event.isComposing) enqueue({ Replace: nameField.value });
 }
 
-function create() {
+function create(hasPictures) {
     holdPicture();
     dialog = document.createElement('div');
     dialog.setAttribute('role', 'dialog');
     dialog.setAttribute('aria-modal', 'true');
     dialog.tabIndex = -1;
     dialog.setAttribute('aria-labelledby', 'arcade-player-heading');
-    Object.assign(dialog.style, { position: 'fixed', width: '0', height: '0', inset: '0 auto auto 0', outline: 'none' });
-    spoken = document.createElement('div');
-    // A page can show this list beside the canvas. The name keeps its style off the box for letters.
-    spoken.className = 'arcade-player-controls';
-    Object.assign(spoken.style, {
-        position: 'absolute', width: '1px', height: '1px', clipPath: 'inset(50%)', overflow: 'hidden',
-    });
+    const unseen = { width: '1px', height: '1px', clipPath: 'inset(50%)', overflow: 'hidden' };
+    if (hasPictures) {
+        // The box for letters lies over the canvas, so only the list beside it can be clipped. A page
+        // takes this name to mean that the game draws finger-sized controls and needs no list.
+        Object.assign(dialog.style, { position: 'fixed', width: '0', height: '0', inset: '0 auto auto 0', outline: 'none' });
+        spoken = document.createElement('div');
+        spoken.className = 'arcade-player-controls';
+        Object.assign(spoken.style, { position: 'absolute', ...unseen });
+        dialog.append(spoken);
+    } else {
+        Object.assign(dialog.style, { position: 'fixed', inset: '0 auto auto 0', ...unseen });
+        spoken = dialog;
+    }
     heading = document.createElement('h2');
     heading.id = 'arcade-player-heading';
     buttons = document.createElement('div');
@@ -220,7 +226,6 @@ function create() {
         nameField.addEventListener(type, editName);
     }
     spoken.append(heading, nameField, buttons, status);
-    dialog.append(spoken);
     canvas = document.getElementById('game-canvas');
     if (canvas) {
         canvas.after(dialog);
@@ -270,8 +275,8 @@ function create() {
 
 export function present_players(json) {
     const opening = !dialog;
-    if (opening) create();
     const view = JSON.parse(json);
+    if (opening) create(view.has_pictures);
     syncing = true;
     if (heading.textContent !== view.heading || buttons.children.length !== view.labels.length) {
         // A new seat can have the same number of rows as the previous one.

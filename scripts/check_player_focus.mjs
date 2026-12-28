@@ -36,6 +36,9 @@ try {
         // The engine hit-tests the canvas itself. A queued row here would redirect that click.
         assert.equal(await read(), undefined);
     }
+    // A page shows a list's own buttons where the drawn ones are too small for a finger.
+    assert.equal(await page.locator("[role=dialog] > div > button").count(), 2);
+    assert.equal(await page.locator(".arcade-player-controls").count(), 0);
     await show(0);
     await page.getByRole("button", { name: "Confirm" }).focus();
     await canvas.click();
@@ -146,10 +149,11 @@ try {
         window.matchMedia = query => query === "(pointer: coarse)" ? { matches: true } : coarse.call(window, query);
         window.pictures = change => window.controls.present_players(JSON.stringify({
             heading: "Your letters", labels: ["Your letters", "Next", "Color"], pressed: [null, null, false],
-            name: "A", focus: 0, message: "", field: [0.1, 0.5, 0.8, 0.2], letters: 3, is_grid: true, ...change,
+            name: "A", focus: 0, message: "", field: [0.1, 0.5, 0.8, 0.2], letters: 3, is_grid: true, has_pictures: true, ...change,
         }));
         window.pictures();
     });
+    assert.equal(await page.locator('[role=dialog] > .arcade-player-controls button').count(), 3);
     while (await read() !== undefined) { /* What opening queued is not under test. */ }
     const letters = page.getByRole("textbox");
     const box = await letters.boundingBox();

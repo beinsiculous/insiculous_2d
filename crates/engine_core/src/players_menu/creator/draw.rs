@@ -115,6 +115,7 @@ impl PlayersMenu {
             field: layout.of(Control::Field).map(|bounds| ctx.share_of_screen(bounds)),
             letters: crate::players::CODE_LIMIT,
             is_grid: true,
+            has_pictures: true,
         };
         ctx.player_access.present(view);
     }
