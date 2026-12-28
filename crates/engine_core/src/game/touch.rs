@@ -42,6 +42,7 @@ pub(super) fn screen_for(config: &GameConfig) -> TouchScreen {
 impl<G: Game> GameRunner<G> {
     /// Put the on-screen controls up or away when that is due, and place the picture anew.
     pub(super) fn settle_touch_screen(&mut self) {
+        self.touch.sync_style(&self.settings);
         // A phone's first frame may come before any resize, and Android reports its bars and
         // its notch after the window, with no event of its own.
         let misplaced = self.touch.is_in_use()

@@ -61,6 +61,9 @@ pub struct GameContext<'a> {
     /// Mutable so games can re-point pads at runtime (`assign_pad`); loaded
     /// from `GameConfig::input_settings_path` when set.
     pub players: &'a mut InputSettings,
+    /// Who holds each seat: the code to label a player with, the color to draw them in and the
+    /// look they chose, for local players and Party Room guests alike.
+    pub identities: &'a mut crate::players::SeatIdentities,
     /// Studio-wide and per-game user preferences (audio volumes, mute, bloom,
     /// screen shake, native window toggles, preferred locale, and custom rows).
     pub settings: &'a mut crate::user_settings::SettingsManager,
@@ -175,6 +178,7 @@ pub struct FrameRequests {
     pub(crate) ui_scale_for_engine_tail: Option<f32>,
     pub(crate) idle_throttle_ok: bool,
     pub(crate) modal_input_capture: bool,
+    pub(crate) covers_screen: bool,
 }
 
 impl FrameRequests {
@@ -206,6 +210,7 @@ impl FrameRequests {
         self.ui_scale_for_engine_tail = incoming.ui_scale_for_engine_tail;
         self.idle_throttle_ok = incoming.idle_throttle_ok;
         self.modal_input_capture = incoming.modal_input_capture;
+        self.covers_screen = incoming.covers_screen;
     }
 }
 
@@ -315,6 +320,35 @@ impl GameContext<'_> {
         result
     }
 
+    /// Take the whole screen for this frame's menu, the on-screen controls' room included. They are
+    /// put away until a frame that does not ask.
+    #[cfg(feature = "player-menu")]
+    pub(crate) fn cover_screen(&mut self) {
+        self.requests.covers_screen = true;
+    }
+
+    /// The whole screen a menu may cover, in current UI points: on a touch screen the picture and
+    /// everything around it, elsewhere the game's own area.
+    #[cfg(feature = "player-menu")]
+    pub(crate) fn screen_bounds(&self) -> common::Rect {
+        let scale = self.ui.pixels_per_point();
+        match self.touch.surface() {
+            Some(surface) => common::Rect::from_pos_size(surface.position() / scale, surface.size() / scale),
+            None => self.game_ui_bounds(),
+        }
+    }
+
+    /// Where `bounds`, in current UI points, lies in the window: its left, top, width and height
+    /// from 0 to 1. A page lays its own elements over what is drawn there.
+    #[cfg(feature = "player-menu")]
+    pub(crate) fn share_of_screen(&self, bounds: common::Rect) -> [f32; 4] {
+        let window = self.touch.surface().unwrap_or(common::Rect::from_pos_size(Vec2::ZERO, self.window_size));
+        let scale = self.ui.pixels_per_point();
+        let corner = (bounds.position() * scale - window.position()) / window.size();
+        let size = bounds.size() * scale / window.size();
+        [corner.x, corner.y, size.x, size.y]
+    }
+
     /// Publish the game UI bounds and clip the engine's post-update UI draws to them.
     /// Bounds are in the current UI points and are retained in physical pixels.
     /// Editor hosts set this before calling the inner game.
@@ -361,6 +395,7 @@ impl GameContext<'_> {
             #[cfg(feature = "player-menu")]
             player_access: self.player_access,
             players: self.players,
+            identities: self.identities,
             settings: self.settings,
             world: self.world,
             assets: self.assets,

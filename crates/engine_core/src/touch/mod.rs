@@ -17,6 +17,7 @@ mod draw;
 mod placement;
 mod presentation;
 mod screen;
+mod stick;
 
 pub(crate) use placement::{SafeInsets, Surface};
 pub(crate) use presentation::Presentation;
@@ -24,6 +25,36 @@ pub(crate) use screen::TouchScreen;
 
 use input::GameAction;
 use serde::{Deserialize, Serialize};
+
+/// Whether a game's directional touch controls show D-pads or floating analogue thumbsticks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TouchStyle {
+    #[default]
+    Dpads,
+    Sticks,
+}
+
+impl TouchStyle {
+    /// Serialized settings value for this style.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Dpads => "dpads",
+            Self::Sticks => "sticks",
+        }
+    }
+
+    /// Parse a saved settings value, falling back to `default` on unknown strings.
+    #[must_use]
+    pub fn from_setting(value: &str, default: Self) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "dpads" => Self::Dpads,
+            "sticks" => Self::Sticks,
+            _ => default,
+        }
+    }
+}
 
 /// Which controls a game shows, by the phone controller's layout names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,11 +84,23 @@ pub struct TouchButton {
 pub struct TouchControls {
     pub layout: TouchLayout,
     pub buttons: Vec<TouchButton>,
+    #[serde(default)]
+    pub style: TouchStyle,
+    #[serde(default)]
+    pub style_setting_key: Option<String>,
+    #[serde(default)]
+    pub aim_stick_engages_hold: bool,
 }
 
 impl TouchControls {
     pub fn new(layout: TouchLayout) -> Self {
-        Self { layout, buttons: Vec::new() }
+        Self {
+            layout,
+            buttons: Vec::new(),
+            style: TouchStyle::Dpads,
+            style_setting_key: None,
+            aim_stick_engages_hold: false,
+        }
     }
 
     /// Add a button for `action`, shown as `label`. Buttons stack in the order added,
@@ -66,24 +109,74 @@ impl TouchControls {
         self.buttons.push(TouchButton { action, label: label.into() });
         self
     }
+
+    /// Choose the default visual/input style (`Dpads` or `Sticks`).
+    pub fn with_style(mut self, style: TouchStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Bind the active style to a custom game setting key read from `SettingsManager`.
+    pub fn with_style_setting(mut self, key: impl Into<String>) -> Self {
+        self.style_setting_key = Some(key.into());
+        self
+    }
+
+    /// Latch `REMOTE_ACTION_AIM_HOLD` while the right aim stick is deflected past its dead zone,
+    /// releasing when that finger lifts.
+    pub fn with_aim_stick_hold(mut self, engages: bool) -> Self {
+        self.aim_stick_engages_hold = engages;
+        self
+    }
 }
 
 /// What a game needs to know about the touch screen, as `ctx.touch`.
 #[derive(Debug, Clone, Copy)]
 pub struct TouchView<'a> {
     controls: Option<&'a TouchControls>,
+    active_style: TouchStyle,
     menu_scale: f32,
+    #[cfg(feature = "player-menu")]
+    surface: Option<common::Rect>,
 }
 
 impl<'a> TouchView<'a> {
-    pub(crate) fn new(controls: Option<&'a TouchControls>, menu_scale: f32) -> Self {
-        Self { controls, menu_scale }
+    pub(crate) fn new(
+        controls: Option<&'a TouchControls>,
+        active_style: TouchStyle,
+        menu_scale: f32,
+    ) -> Self {
+        Self {
+            controls,
+            active_style,
+            menu_scale,
+            #[cfg(feature = "player-menu")]
+            surface: None,
+        }
+    }
+
+    /// The same view for a menu that may cover `surface`, given in design coordinates.
+    #[cfg(feature = "player-menu")]
+    pub(crate) fn over(self, surface: Option<common::Rect>) -> Self {
+        Self { surface, ..self }
+    }
+
+    /// The whole surface in design coordinates, when the picture is placed inside it.
+    #[cfg(feature = "player-menu")]
+    pub(crate) fn surface(&self) -> Option<common::Rect> {
+        self.surface
     }
 
     /// Whether the on-screen controls are up, so a prompt should name them and not keys.
     #[must_use]
     pub fn is_shown(&self) -> bool {
         self.controls.is_some()
+    }
+
+    /// The active touch control style when controls are shown.
+    #[must_use]
+    pub fn style(&self) -> Option<TouchStyle> {
+        self.controls.map(|_| self.active_style)
     }
 
     /// How much larger than drawn a menu must be to be read and tapped here: `1.0` unless

@@ -1,0 +1,22 @@
+[
+  {"typed": "EM", "code": "EM"},
+  {"typed": "em", "code": "EM"},
+  {"typed": "a", "code": "A"},
+  {"typed": "abc", "code": "ABC"},
+  {"typed": "abcd", "code": null},
+  {"typed": "", "code": null},
+  {"typed": "   ", "code": null},
+  {"typed": " em ", "code": "EM"},
+  {"typed": "a b", "code": null},
+  {"typed": "7", "code": "7"},
+  {"typed": "-'-", "code": "-'-"},
+  {"typed": "\u00e9", "code": "\u00c9"},
+  {"typed": "\u00df", "code": "SS"},
+  {"typed": "\u00dfa", "code": "SSA"},
+  {"typed": "\u00df\u00df", "code": null},
+  {"typed": "\u00ff", "code": null},
+  {"typed": "a.b", "code": null},
+  {"typed": "\u65e5", "code": null},
+  {"typed": "\ud83c\udf5e", "code": null},
+  {"typed": "e\u0301", "code": null}
+]

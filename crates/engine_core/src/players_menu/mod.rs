@@ -3,11 +3,17 @@
 pub(crate) mod access;
 mod catalog;
 mod controls;
+mod creator;
+mod dressed;
+mod listing;
 pub mod markers;
 pub mod names;
 mod render;
 mod tab;
 mod wardrobe;
+#[cfg(not(target_arch = "wasm32"))]
+pub use listing::WardrobeExportError;
+pub use listing::{ListedCell, ListedGear, ListedLayer, ListedLook, WardrobeListing};
 pub use tab::{route_page_tab, TabUse};
 pub use wardrobe::{SheetLook, Wardrobe, WardrobeUpdate};
 #[cfg(test)]
@@ -15,12 +21,10 @@ mod tests;
 use crate::{
     contexts::GameContext,
     menu_input::MenuInput,
-    players::{
-        EditError, Outfit, Players, ProfileId, Roster, SaveStatus, Seat, NAME_CHARACTERS,
-        NAME_LIMIT,
-    },
+    players::{EditError, Outfit, Players, ProfileId, Roster, SaveStatus, Seat, NAME_CHARACTERS, NAME_LIMIT},
 };
-pub use catalog::{matching_sheet, wear, Base, Catalog, Choice, Preview};
+pub use dressed::draw_dressed_cell;
+pub use catalog::{matching_sheet, wear, Base, Catalog, Choice, GearRules, Preview, Slot};
 use controls::Row;
 use input::{GamepadButton, PlayerId};
 use winit::keyboard::KeyCode;
@@ -29,6 +33,8 @@ use winit::keyboard::KeyCode;
 enum Screen {
     Main,
     Name(Option<ProfileId>),
+    /// Something is wrong with the saved players, said before a game with codes edits them.
+    Trouble,
     Confirm(Row),
     Notice,
     Saving,
@@ -41,6 +47,8 @@ pub enum Entry {
     Title,
     /// Only appearance changes for these human seats.
     Pause([bool; 2]),
+    /// Whoever among these human seats has no code or color yet, before a match starts.
+    FirstPlay([bool; 2]),
 }
 
 /// Result for the game to consume before its next simulation tick.
@@ -76,6 +84,9 @@ pub struct PlayersMenu {
     character: usize,
     error: Option<EditError>,
     status: SaveStatus,
+    /// Players have codes and colors, and make them before they play.
+    has_codes: bool,
+    creator: creator::Creator,
 }
 
 impl PlayersMenu {
@@ -102,6 +113,8 @@ impl PlayersMenu {
             character: 0,
             error: None,
             status,
+            has_codes: false,
+            creator: creator::Creator::default(),
         }
     }
 
@@ -126,7 +139,7 @@ impl PlayersMenu {
     pub fn local_seats(ctx: &GameContext, entry: Entry) -> [bool; 2] {
         let allowed = match entry {
             Entry::Title => [true; 2],
-            Entry::Pause(seats) => seats,
+            Entry::Pause(seats) | Entry::FirstPlay(seats) => seats,
         };
         [0, 1].map(|index| {
             let player = PlayerId(index as u8);
@@ -160,6 +173,13 @@ impl PlayersMenu {
             self.motion = false;
         }
         self.show(Screen::Main);
+        if self.has_codes && !matches!(entry, Entry::FirstPlay(_)) {
+            if matches!(entry, Entry::Title) && self.has_trouble() {
+                self.show(Screen::Trouble);
+            } else {
+                self.begin_creating(ctx, self.seat);
+            }
+        }
         ctx.request_modal_input_capture();
         true
     }
@@ -173,6 +193,7 @@ impl PlayersMenu {
 
     fn finish(&mut self, ctx: &mut GameContext, outcome: Outcome) -> Outcome {
         self.draft = None;
+        self.creator = creator::Creator::default();
         self.name.clear();
         ctx.player_access.close();
         outcome
@@ -191,7 +212,8 @@ impl PlayersMenu {
             self.show(Screen::Saving);
             return Outcome::Editing;
         }
-        if self.status == SaveStatus::Ready {
+        // Children should not have to read that all is well.
+        if self.status == SaveStatus::Ready || (self.has_codes && self.status == SaveStatus::Saved) {
             return self.finish(ctx, Outcome::Applied);
         }
         // Keep the result visible until acknowledged, including fast browser writes.
@@ -220,13 +242,16 @@ impl PlayersMenu {
         ctx.set_idle_throttle_ok(false);
         if self.screen == Screen::Saving {
             self.status = self.roster.poll();
-            if self.status != SaveStatus::Saving {
-                return self.saved(ctx);
+            if self.status == SaveStatus::Saving {
+                return Outcome::Editing;
             }
-            return Outcome::Editing;
+            if self.local != Self::local_seats(ctx, self.entry) {
+                return self.leave_notice(ctx);
+            }
+            return self.saved(ctx);
         }
         if self.screen == Screen::Notice && self.local != Self::local_seats(ctx, self.entry) {
-            return self.finish(ctx, Outcome::Applied);
+            return self.leave_notice(ctx);
         }
         if self.local != Self::local_seats(ctx, self.entry) {
             return self.finish(ctx, Outcome::Cancelled);
@@ -245,12 +270,15 @@ impl PlayersMenu {
                         || pad.is_button_pressed(GamepadButton::Start)
                 });
         }
+        let command = ctx.player_access.command();
+        if self.is_creating() {
+            return self.update_creator(ctx, command);
+        }
         let rows = self.rows();
         // Hit-test the list that was drawn, before navigation can scroll it.
         let clicked = ctx
             .at_menu_scale(|ctx| self.pointer(ctx, &rows))
             .filter(|_| self.armed);
-        let command = ctx.player_access.command();
         self.handle_input(ctx, &rows, clicked, command)
     }
 
@@ -303,7 +331,10 @@ impl PlayersMenu {
             } else if nav.down {
                 movement = 1;
             }
-            change = MenuInput::read_local_horizontal(input);
+            // Vertical navigation wins on co-edge frames so moving focus never steps the new row.
+            if movement == 0 {
+                change = MenuInput::read_local_horizontal(input);
+            }
             activate = self.armed && nav.confirm;
         }
         self.focus = cycle(self.focus, movement, rows.len());
@@ -436,26 +467,19 @@ impl PlayersMenu {
                 }
                 edit
             }
-            Row::Base | Row::Gear => {
+            Row::Base | Row::Gear(_) => {
                 let current = self.catalog.look(draft, self.seat);
-                let (base, gear) = self.catalog.indices(current);
-                let index = if row == Row::Base {
-                    cycle(base, step, self.catalog.bases.len())
+                let base = self.catalog.base_index(current);
+                let next = if let Row::Gear(index) = row {
+                    let place = self.catalog.places().nth(index).and_then(|(place, _)| place);
+                    let gear: Vec<_> = self.catalog.gear(base, place).map(|gear| gear.id).collect();
+                    let worn = gear.iter().position(|id| Some(*id) == current.piece_in(place));
+                    let position = cycle(worn.map_or(0, |index| index + 1), step, gear.len() + 1);
+                    let piece = position.checked_sub(1).map(|index| gear[index]);
+                    self.catalog.with_piece(current, place, piece)
                 } else {
-                    base
+                    self.catalog.with_base(current, cycle(base, step, self.catalog.bases.len()))
                 };
-                let base = &self.catalog.bases[index];
-                let accessory = if row == Row::Gear {
-                    cycle(gear, step, base.gear.len() + 1)
-                        .checked_sub(1)
-                        .map(|position| base.gear[position].id)
-                } else {
-                    base.gear
-                        .iter()
-                        .find(|item| Some(item.id) == current.accessory.as_deref())
-                        .map(|item| item.id)
-                };
-                let next = Outfit::new(base.choice.id, accessory);
                 if next == *current {
                     return Outcome::Editing;
                 }
@@ -487,6 +511,10 @@ impl PlayersMenu {
                             if let Err(error) = draft.remove_confirmed(id) {
                                 return self.refuse(error);
                             }
+                            if self.has_codes {
+                                self.ask(self.seat);
+                                return Outcome::Editing;
+                            }
                         }
                     }
                     Screen::Confirm(Row::Reload) => {
@@ -494,6 +522,9 @@ impl PlayersMenu {
                         self.draft = Some(self.players().clone());
                         if self.status == SaveStatus::Ready {
                             return self.finish(ctx, Outcome::Applied);
+                        }
+                        if self.has_codes {
+                            return self.saved(ctx);
                         }
                     }
                     Screen::Confirm(Row::Recover) => {
@@ -503,6 +534,9 @@ impl PlayersMenu {
                     _ => {}
                 }
                 self.show(Screen::Main);
+                if self.has_codes {
+                    self.begin_creating(ctx, self.seat);
+                }
                 Ok(())
             }
             Row::Retry => {
@@ -519,15 +553,24 @@ impl PlayersMenu {
                 }
                 Err(error) => Err(error),
             },
-            Row::Continue => return self.finish(ctx, Outcome::Applied),
-            Row::Cancel if self.screen == Screen::Notice => {
-                return self.finish(ctx, Outcome::Applied)
+            Row::Continue if self.screen == Screen::Trouble => {
+                self.show(Screen::Main);
+                self.begin_creating(ctx, self.seat);
+                return Outcome::Editing;
             }
+            Row::Continue => return self.finish(ctx, Outcome::Applied),
+            Row::Cancel if self.screen == Screen::Notice => return self.leave_notice(ctx),
             Row::Cancel => {
-                if self.screen == Screen::Main {
+                if matches!(self.screen, Screen::Main | Screen::Trouble) {
                     return self.finish(ctx, Outcome::Cancelled);
                 }
-                self.show(Screen::Main);
+                // A question about the save goes back to what offered it: the creator may not have begun.
+                self.show(match self.screen {
+                    Screen::Confirm(Row::Reload | Row::Recover) if self.has_codes => {
+                        if self.has_begun_creating() { Screen::Notice } else { Screen::Trouble }
+                    }
+                    _ => Screen::Main,
+                });
                 Ok(())
             }
         };

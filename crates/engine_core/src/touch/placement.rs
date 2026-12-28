@@ -7,9 +7,9 @@
 
 use common::Rect;
 use glam::Vec2;
-use input::{remote_action_bit, GameAction};
+use input::{remote_action_bit, GameAction, REMOTE_ACTION_AIM_HOLD};
 
-use super::{Presentation, TouchControls, TouchLayout};
+use super::{Presentation, TouchControls, TouchLayout, TouchStyle};
 
 const MARGIN: f32 = 8.0;
 const GAP: f32 = 8.0;
@@ -71,10 +71,19 @@ pub(super) enum PadReach {
     Eight,
 }
 
+/// Which logical stick a floating thumbstick control drives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StickRole {
+    Move,
+    Aim { engage_bit: u32 },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ControlKind {
     /// Directions, as `REMOTE_ACTION_*` bits in left, right, down, up order.
     Pad { bits: [u32; 4], reach: PadReach },
+    /// Floating analogue thumbstick.
+    Stick { role: StickRole },
     Button { bit: u32, label: String },
 }
 
@@ -90,6 +99,7 @@ impl Control {
     pub(super) fn held_by(&self, position: Vec2) -> u32 {
         let (bits, reach) = match &self.kind {
             ControlKind::Button { bit, .. } => return *bit,
+            ControlKind::Stick { .. } => return 0,
             ControlKind::Pad { bits, reach } => (bits, *reach),
         };
         let [left, right, down, up] = *bits;
@@ -130,7 +140,11 @@ pub(super) struct Placement {
 }
 
 /// Place the picture and, when `controls` are shown, the controls around it.
-pub(super) fn place(surface: &Surface, design: Vec2, controls: Option<&TouchControls>) -> Placement {
+pub(super) fn place(
+    surface: &Surface,
+    design: Vec2,
+    controls: Option<(&TouchControls, TouchStyle)>,
+) -> Placement {
     let ratio = surface.pixels_per_point.max(f32::EPSILON);
     let inset = |pixels: f32| pixels.max(0.0) / ratio;
     let insets = surface.insets;
@@ -145,8 +159,8 @@ pub(super) fn place(surface: &Surface, design: Vec2, controls: Option<&TouchCont
 
     let (room, placed) = match controls {
         None => (safe, Vec::new()),
-        Some(controls) => {
-            let clusters = Clusters::of(controls);
+        Some((controls, style)) => {
+            let clusters = Clusters::of(controls, style);
             let fitted = |room: Rect| (room.width / design.x).min(room.height / design.y);
             let columns = clusters.in_columns(safe, design);
             let strip = clusters.in_strip(safe);
@@ -174,17 +188,34 @@ struct Clusters {
 type Arrangement = (Rect, Vec<Control>);
 
 impl Clusters {
-    fn of(controls: &TouchControls) -> Self {
+    fn of(controls: &TouchControls, style: TouchStyle) -> Self {
         let bits = |actions: [GameAction; 4]| actions.map(|action| remote_action_bit(action).unwrap_or(0));
         let movement = bits([GameAction::MoveLeft, GameAction::MoveRight, GameAction::MoveDown, GameAction::MoveUp]);
-        let reach = match controls.layout {
-            TouchLayout::DpadAction => PadReach::Four,
-            TouchLayout::HorizontalPaddle | TouchLayout::RotateThrustFire => PadReach::Horizontal,
-            TouchLayout::VerticalPaddle => PadReach::Vertical,
-            TouchLayout::MoveAimAction => PadReach::Eight,
+        let use_sticks = style == TouchStyle::Sticks
+            && matches!(controls.layout, TouchLayout::MoveAimAction | TouchLayout::DpadAction);
+        let pad = if use_sticks {
+            ControlKind::Stick { role: StickRole::Move }
+        } else {
+            let reach = match controls.layout {
+                TouchLayout::DpadAction => PadReach::Four,
+                TouchLayout::HorizontalPaddle | TouchLayout::RotateThrustFire => PadReach::Horizontal,
+                TouchLayout::VerticalPaddle => PadReach::Vertical,
+                TouchLayout::MoveAimAction => PadReach::Eight,
+            };
+            ControlKind::Pad { bits: movement, reach }
         };
-        let aim = (controls.layout == TouchLayout::MoveAimAction)
-            .then(|| ControlKind::Pad { bits: bits([0, 1, 2, 3].map(GameAction::Custom)), reach: PadReach::Eight });
+        let aim = (controls.layout == TouchLayout::MoveAimAction).then(|| {
+            if use_sticks {
+                let engage_bit = if controls.aim_stick_engages_hold {
+                    REMOTE_ACTION_AIM_HOLD
+                } else {
+                    0
+                };
+                ControlKind::Stick { role: StickRole::Aim { engage_bit } }
+            } else {
+                ControlKind::Pad { bits: bits([0, 1, 2, 3].map(GameAction::Custom)), reach: PadReach::Eight }
+            }
+        });
         let buttons = controls
             .buttons
             .iter()
@@ -193,7 +224,7 @@ impl Clusters {
                 label: button.label.clone(),
             })
             .collect();
-        Self { pad: ControlKind::Pad { bits: movement, reach }, aim, buttons }
+        Self { pad, aim, buttons }
     }
 
     fn menu() -> ControlKind {

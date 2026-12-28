@@ -25,6 +25,17 @@ pub(super) struct View {
     pub focus: usize,
     pub message: String,
     pub name: Option<String>,
+    /// Which controls can be on, and whether they are. Empty when none can.
+    pub pressed: Vec<Option<bool>>,
+    /// Where the box for the name is drawn, as its left, top, width and height from 0 to 1 of the
+    /// canvas. The page lays the real one over it, so a tap there opens a phone's own keyboard.
+    pub field: Option<[f32; 4]>,
+    /// The most characters the box takes when they are letters of a code, and 0 for a name.
+    pub letters: usize,
+    /// The arrow keys move the way they point, and not along a list.
+    pub is_grid: bool,
+    /// The game draws controls big enough for a finger. Without them a page shows its own.
+    pub has_pictures: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -35,6 +46,11 @@ pub(super) enum Command {
     Back,
     Navigate(i8),
     Adjust(i8),
+    /// Across, then down.
+    Move(i8, i8),
+    /// How far down the canvas what can still be seen of it starts and ends, from 0 to 1, while a
+    /// phone's keyboard is up.
+    InView(f32, f32),
     Done,
 }
 

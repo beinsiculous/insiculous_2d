@@ -189,7 +189,7 @@ fn pause_exposes_only_active_humans_and_equipment_is_compatible() {
     ] {
         assert!(!rows.contains(&row));
     }
-    press(&mut harness, Row::Gear);
+    press(&mut harness, Row::Gear(0));
     press(&mut harness, Row::Base);
     let menu = &harness.game().0;
     assert_eq!(
@@ -197,7 +197,7 @@ fn pause_exposes_only_active_humans_and_equipment_is_compatible() {
         Outfit::new("toast", None)
     );
     press(&mut harness, Row::Base);
-    press(&mut harness, Row::Gear);
+    press(&mut harness, Row::Gear(0));
     press(&mut harness, Row::Apply);
     press(&mut harness, Row::Continue);
     assert_eq!(
@@ -212,7 +212,7 @@ fn pause_exposes_only_active_humans_and_equipment_is_compatible() {
 #[test]
 fn party_room_takeover_discards_unapplied_changes() {
     let mut harness = start(Entry::Title);
-    press(&mut harness, Row::Gear);
+    press(&mut harness, Row::Gear(0));
     harness.step(
         0.016,
         &[InputEvent::RemotePlayerUpdated {
@@ -338,7 +338,7 @@ fn missing_equipment_survives_a_cycle_with_one_option() {
     let missing = Outfit::new("apricot", Some("cloth"));
     let id = draft.create("Jo", missing.clone()).unwrap();
     draft.select(Seat::One, Some(id)).unwrap();
-    for row in [Row::Base, Row::Gear, Row::Apply, Row::Continue] {
+    for row in [Row::Base, Row::Gear(0), Row::Apply, Row::Continue] {
         press(&mut harness, row);
     }
     assert_eq!(
@@ -479,6 +479,61 @@ fn turning_a_tall_preview_fits_the_final_pose_and_keeps_the_selected_frame() {
         assert_eq!(*rotation, turn);
         assert_eq!(*texture_region, sheet.grid.uv_rect(9));
     }
+}
+
+#[test]
+fn a_dressed_cell_lays_each_piece_over_the_one_before_and_skips_one_without_that_cell() {
+    use glam::Vec2;
+    let mut sheet = SpriteSheet::placeholder();
+    sheet.grid = common::SheetGrid::new(4, 2);
+    let piece = |texture, rows| ecs::WornSprite::new(texture, common::SheetGrid::new(2, rows), Vec2::splat(20.), sheet.grid, Vec2::splat(100.), Vec2::ZERO);
+    let mut ui = ui::UIContext::new();
+    let mut another_wearers = piece(4, 4);
+    another_wearers.wearer_grid = common::SheetGrid::new(2, 4);
+    let worn: ecs::WornSprites = [piece(9, 4), piece(5, 2), another_wearers, piece(3, 4)].into_iter().collect();
+    crate::players_menu::draw_dressed_cell(&mut ui, ui::Rect::new(0., 0., 200., 200.), &sheet, &worn, 6, false);
+    let textures: Vec<_> = ui.draw_list().commands().iter().map(|command| match command {
+        ui::DrawCommand::Image { texture_id, .. } => *texture_id,
+        _ => panic!("only pictures are drawn"),
+    }).collect();
+    assert_eq!(textures, [0, 9, 3], "the second has four cells and the third is cut for another sheet, as in play");
+}
+
+#[test]
+fn a_dressed_preview_lays_the_same_cell_of_the_gear_over_him_and_mirrors_both() {
+    use glam::Vec2;
+    use ui::{DrawCommand, Rect, UIContext};
+
+    let mut sheet = SpriteSheet::placeholder();
+    sheet.grid = common::SheetGrid::new(4, 2);
+    sheet.clips.push(("snap".into(), ecs::sprite_components::AnimationClip::new([5, 6], 10.)));
+    let grid = common::SheetGrid::new(2, 4);
+    let worn = ecs::WornSprite::new(42, grid, Vec2::splat(20.), sheet.grid, Vec2::splat(100.), Vec2::new(-30., 10.));
+    let mut ui = UIContext::new();
+    let preview = Preview {
+        seat: Seat::One,
+        look: &Outfit::new("jam", None),
+        pose: POSE,
+        seconds: 0.,
+        frame_offset: 1,
+        bounds: Rect::new(0., 0., 210., 210.),
+    };
+    preview.draw_dressed(&mut ui, &sheet, Some(&worn), "snap", Vec2::splat(100.));
+    crate::players_menu::draw_dressed_cell(&mut ui, Rect::new(5., 5., 200., 200.), &sheet, Some(&worn), 6, true);
+    crate::players_menu::draw_dressed_cell(&mut ui, Rect::new(5., 5., 200., 200.), &sheet, None, 6, false);
+    let drawn: Vec<_> = ui.draw_list().commands().iter().map(|command| match command {
+        DrawCommand::Image { bounds, texture_id, texture_region, .. } => (Rect::from_pos_size((bounds.position() * 100.).round() / 100., bounds.size()), *texture_id, *texture_region),
+        _ => panic!("only pictures are drawn"),
+    }).collect();
+    let him = Rect::new(5., 5., 200., 200.);
+    let mirrored = |[left, top, width, height]: [f32; 4]| [left + width, top, -width, height];
+    assert_eq!(drawn, [
+        (him, 0, sheet.grid.uv_rect(6)),
+        (Rect::new(25., 65., 40., 40.), 42, grid.uv_rect(6)),
+        (him, 0, mirrored(sheet.grid.uv_rect(6))),
+        (Rect::new(145., 65., 40., 40.), 42, mirrored(grid.uv_rect(6))),
+        (him, 0, sheet.grid.uv_rect(6)),
+    ]);
 }
 
 #[test]

@@ -66,6 +66,8 @@ pub mod user_settings;
 pub mod room_cue;
 pub mod party_seats;
 pub mod save_store;
+#[cfg(not(target_arch = "wasm32"))]
+mod manifest_flag;
 pub mod scores;
 pub mod sound_emitters;
 pub mod sound_sources;

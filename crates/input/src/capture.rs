@@ -233,7 +233,7 @@ mod tests {
     use super::*;
     use crate::input_handler::InputEvent;
     use crate::player::PlayerId;
-    use crate::remote::REMOTE_ACTION_1;
+    use crate::remote::{REMOTE_ACTION_1, REMOTE_ACTION_AIM_HOLD};
 
     fn step(input: &mut InputHandler, events: &[InputEvent]) {
         input.end_frame();
@@ -259,6 +259,14 @@ mod tests {
                     action_mask: REMOTE_ACTION_1,
                     move_x: 1.0,
                     move_y: 0.0,
+                },
+                InputEvent::RemotePlayerAxesUpdated {
+                    player: PlayerId::P2,
+                    action_mask: REMOTE_ACTION_AIM_HOLD,
+                    move_x: 0.5,
+                    move_y: -0.5,
+                    aim_x: 0.8,
+                    aim_y: 0.2,
                 },
             ],
         );

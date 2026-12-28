@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "active": "brave-little-toaster",
+  "profiles": [
+    {
+      "id": "brave-little-toaster",
+      "code": "EM",
+      "color": "sky",
+      "looks": {
+        "toast-busters": {
+          "base": "grape",
+          "accessory": "gingham"
+        },
+        "tong": {
+          "base": "ice",
+          "accessory": null
+        }
+      }
+    },
+    {
+      "id": "quiet-green-pear",
+      "code": "JO",
+      "color": "pink",
+      "looks": {
+        "toast-busters": {
+          "base": "strawberry",
+          "accessory": null,
+          "neck": "gold",
+          "head": "crown"
+        }
+      }
+    },
+    {
+      "id": "new-tall-fern"
+    }
+  ]
+}

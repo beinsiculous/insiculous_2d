@@ -536,6 +536,11 @@ fn insert_dynamic_component(
                 component_type
             )));
         }
+        if !registry.is_persisted(component_type) {
+            return Err(SceneLoadError::ComponentError(format!(
+                "Component '{component_type}' is worked out while the game runs and is never saved, so a scene cannot hold it"
+            )));
+        }
         registry
             .insert_component(world, entity_id, component_type, data.clone())
             .map_err(|error| {

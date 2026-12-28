@@ -2,7 +2,7 @@
 //!
 //! The hosting page forwards decoded remote-controller packets into
 //! [`set_remote_player_input`] and [`clear_remote_player`], and who is in the room into
-//! [`set_remote_seats`]. Events buffer in a
+//! [`set_remote_seats`], and what each guest chose into [`set_seat_identity`]. Events buffer in a
 //! bounded thread-local queue until [`drain_remote_input`] transfers them into
 //! [`input::InputHandler`] at the start of the next frame.
 
@@ -10,7 +10,10 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use input::{InputEvent, InputHandler, PlayerId};
+#[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::wasm_bindgen;
+
+use crate::players::{PlayerIdentity, SeatIdentities};
 
 /// Cap on queued remote input events waiting for the next frame so a flooded
 /// host bridge cannot grow unboundedly while a tab is throttled or hidden.
@@ -24,10 +27,24 @@ thread_local! {
         const { RefCell::new(VecDeque::new()) };
     static PENDING_SEAT_CHANGES: RefCell<VecDeque<u32>> =
         const { RefCell::new(VecDeque::new()) };
+    /// The newest identity for each seat that has one waiting.
+    static PENDING_IDENTITIES: RefCell<[Option<PlayerIdentity>; input::MAX_REMOTE_SEATS]> =
+        const { RefCell::new([const { None }; input::MAX_REMOTE_SEATS]) };
+}
+
+fn host_page_exited() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        super::page_exited()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
+    }
 }
 
 fn push_remote_event(event: InputEvent) {
-    if super::page_exited() {
+    if host_page_exited() {
         return;
     }
     PENDING_REMOTE_EVENTS.with(|queue| {
@@ -41,6 +58,7 @@ fn push_remote_event(event: InputEvent) {
 }
 
 fn wake_host() {
+    #[cfg(target_arch = "wasm32")]
     if super::idle_active() {
         let _ = super::send_wake_up();
     }
@@ -52,7 +70,7 @@ fn wake_host() {
 /// (`REMOTE_ACTION_MOVE_*`) are digital-only (dpad/buttons) and must not be
 /// derived by thresholding `move_x`/`move_y`. `move_x` and `move_y` are
 /// sanitized and clamped to `-1.0..=1.0` inside `input`.
-#[wasm_bindgen]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 pub fn set_remote_player_input(seat: u8, action_mask: u32, move_x: f32, move_y: f32) {
     push_remote_event(InputEvent::RemotePlayerUpdated {
         player: PlayerId(seat),
@@ -62,8 +80,30 @@ pub fn set_remote_player_input(seat: u8, action_mask: u32, move_x: f32, move_y: 
     });
 }
 
+/// Inject a remote controller state snapshot including continuous analog aim axes (`+1.0` = right / up).
+///
+/// Exported beside [`set_remote_player_input`] so existing bundles and hosts continue to work.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+pub fn set_remote_player_axes(
+    seat: u8,
+    action_mask: u32,
+    move_x: f32,
+    move_y: f32,
+    aim_x: f32,
+    aim_y: f32,
+) {
+    push_remote_event(InputEvent::RemotePlayerAxesUpdated {
+        player: PlayerId(seat),
+        action_mask,
+        move_x,
+        move_y,
+        aim_x,
+        aim_y,
+    });
+}
+
 /// Immediately clear a remote controller seat on disconnect or kick.
-#[wasm_bindgen]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 pub fn clear_remote_player(seat: u8) {
     push_remote_event(InputEvent::RemotePlayerCleared(PlayerId(seat)));
 }
@@ -72,9 +112,9 @@ pub fn clear_remote_player(seat: u8) {
 ///
 /// The page calls it on every change to the room. Input alone cannot say who is here: a guest
 /// touching nothing sends nothing.
-#[wasm_bindgen]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 pub fn set_remote_seats(seat_mask: u32) {
-    if super::page_exited() {
+    if host_page_exited() {
         return;
     }
     PENDING_SEAT_CHANGES.with(|queue| {
@@ -84,7 +124,46 @@ pub fn set_remote_seats(seat_mask: u32) {
         }
         queue.push_back(seat_mask);
     });
+    // Both can change within one frame. What a guest who has just left was waiting to say would
+    // otherwise be said for whoever takes the seat next.
+    PENDING_IDENTITIES.with(|pending| {
+        for (seat, slot) in pending.borrow_mut().iter_mut().enumerate() {
+            if seat_mask & (1 << seat) == 0 {
+                *slot = None;
+            }
+        }
+    });
     wake_host();
+}
+
+/// Say who the guest in `seat` is: their code, color id and look. An empty string is a choice not made.
+///
+/// Call it after [`set_remote_seats`] has reported the guest: taking a seat forgets whoever had it.
+/// Call it again whenever the guest changes something, and as `set_seat_identity?.(…)`: bundles built
+/// before it lack the export.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+pub fn set_seat_identity(seat: u8, code: &str, color: &str, base: &str, accessory: &str) {
+    if host_page_exited() {
+        return;
+    }
+    let identity = PlayerIdentity::from_text(code, color, base, accessory);
+    PENDING_IDENTITIES.with(|pending| {
+        if let Some(slot) = pending.borrow_mut().get_mut(usize::from(seat)) {
+            *slot = Some(identity);
+        }
+    });
+    wake_host();
+}
+
+/// Seat the identities the page has sent. Runs once this frame's seat changes are in.
+pub(crate) fn drain_seat_identities(identities: &mut SeatIdentities) {
+    PENDING_IDENTITIES.with(|pending| {
+        for (seat, slot) in pending.borrow_mut().iter_mut().enumerate() {
+            if let Some(identity) = slot.take() {
+                identities.set_guest(PlayerId(seat as u8), identity);
+            }
+        }
+    });
 }
 
 /// Drain every queued browser remote-input event into `input` before frame processing.

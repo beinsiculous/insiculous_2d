@@ -170,6 +170,9 @@ fn test_global_registry_has_builtin_components() {
         // System-computed, never saved.
         ("GlobalTransform2D", false),
         ("PrefabOrigin", false),
+        // They name textures loaded this run, which the game puts back on.
+        ("WornSprite", false),
+        ("WornSprites", false),
     ];
 
     with_global_registry(|registry| {

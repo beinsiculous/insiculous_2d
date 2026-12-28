@@ -226,6 +226,9 @@ fn tree(view: &View, first_control: u64) -> TreeUpdate {
         let id = NodeId(first_control + index as u64);
         let mut button = Node::new(Role::Button);
         button.set_label(label.as_str());
+        if let Some(Some(is_on)) = view.pressed.get(index) {
+            button.set_toggled(if *is_on { Toggled::True } else { Toggled::False });
+        }
         button.add_action(Action::Focus);
         button.add_action(Action::Click);
         root.push_child(id);
@@ -439,6 +442,10 @@ impl Access {
 #[cfg(test)]
 #[path = "editor_tests.rs"]
 mod editor_tests;
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "requests.rs"]
+mod requests;
 
 #[cfg(test)]
 mod tests {

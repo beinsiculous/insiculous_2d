@@ -1,8 +1,13 @@
 // The canvas draws the focus ring. Browser controls expose the same rows to assistive technology.
-let dialog, heading, buttons, nameField, status;
+let dialog, spoken, heading, buttons, nameField, status;
 let commands = [];
 let syncing = false;
 let composing = false;
+let isGrid = false;
+// Where the drawn box for letters is, as fractions of the canvas, and the last share of the canvas
+// a phone's keyboard was said to leave in view.
+let field = null;
+let inView = '0,1';
 const background = [];
 let canvas, focused;
 
@@ -100,7 +105,74 @@ function keepFocus(event) {
     }
 }
 
-export function clear_player_input() { commands = []; }
+// The real box lies over the drawn one and shows nothing of itself. A finger has to land on it: a phone
+// opens its keyboard for nothing less, and iPhones zoom in on text smaller than 16px.
+function placeField() {
+    if (!nameField) return;
+    const style = nameField.style;
+    if (!field || !canvas) {
+        style.cssText = '';
+        // Moving an element drops its focus, so only when it has to.
+        if (nameField.parentElement !== spoken) heading.after(nameField);
+        return;
+    }
+    if (nameField.parentElement !== dialog) dialog.append(nameField);
+    const box = canvas.getBoundingClientRect();
+    Object.assign(style, {
+        position: 'fixed', left: '0px', top: '0px', margin: '0', padding: '0', border: '0', boxSizing: 'border-box',
+        width: `${field[2] * box.width}px`, height: `${field[3] * box.height}px`,
+        opacity: '0', fontSize: '24px', textAlign: 'center', textTransform: 'uppercase', zIndex: '1',
+    });
+    // An ancestor can be what "fixed" is measured from, so measure where the corner really is.
+    const origin = nameField.getBoundingClientRect();
+    style.left = `${box.left + field[0] * box.width - origin.left}px`;
+    style.top = `${box.top + field[1] * box.height - origin.top}px`;
+}
+
+function sayInView(top, bottom) {
+    const share = [top, bottom].map(edge => Number(edge.toFixed(3))).join();
+    if (share === inView) return false;
+    inView = share;
+    commands = commands.filter(command => command.InView === undefined);
+    enqueue({ InView: [top, bottom] });
+    return true;
+}
+
+// A phone's keyboard covers the page without resizing it. While somebody types, the game draws in
+// the part of its canvas that is still in view.
+function followKeyboard() {
+    placeField();
+    const view = window.visualViewport;
+    const isTyping = field && canvas && document.activeElement === nameField && matchMedia('(pointer: coarse)').matches;
+    if (!isTyping || !view || Math.abs(view.scale - 1) > 0.01) {
+        sayInView(0, 1);
+        return;
+    }
+    const box = canvas.getBoundingClientRect();
+    const share = y => Math.min(1, Math.max(0, (y - box.top) / box.height));
+    const top = share(view.offsetTop);
+    const bottom = share(view.offsetTop + view.height);
+    if (bottom - top >= 0.1) sayInView(top, bottom);
+}
+
+function watchKeyboard(watch) {
+    const change = watch ? 'addEventListener' : 'removeEventListener';
+    window.visualViewport?.[change]('resize', keyboardResized);
+    window.visualViewport?.[change]('scroll', followKeyboard);
+    window[change]('scroll', followKeyboard, { passive: true });
+    window[change]('resize', followKeyboard);
+}
+
+function keyboardResized() {
+    // Bring the top of the canvas up before measuring, so the most of it stays in view.
+    const view = window.visualViewport;
+    const isShort = view.height < document.documentElement.clientHeight - 80;
+    if (field && isShort && document.activeElement === nameField) canvas?.scrollIntoView({ block: 'start' });
+    followKeyboard();
+}
+
+// What is still in view is a fact about the phone, not something a player asked for.
+export function clear_player_input() { commands = commands.filter(command => command.InView !== undefined); }
 export function next_player_command() { return JSON.stringify(commands.shift()); }
 function enqueue(command) {
     if (syncing && command.Focus !== undefined) return;
@@ -116,17 +188,26 @@ function editName(event) {
     if (!composing && !event.isComposing) enqueue({ Replace: nameField.value });
 }
 
-function create() {
+function create(hasPictures) {
     holdPicture();
     dialog = document.createElement('div');
     dialog.setAttribute('role', 'dialog');
     dialog.setAttribute('aria-modal', 'true');
     dialog.tabIndex = -1;
     dialog.setAttribute('aria-labelledby', 'arcade-player-heading');
-    Object.assign(dialog.style, {
-        position: 'fixed', width: '1px', height: '1px', inset: '0 auto auto 0',
-        clipPath: 'inset(50%)', overflow: 'hidden',
-    });
+    const unseen = { width: '1px', height: '1px', clipPath: 'inset(50%)', overflow: 'hidden' };
+    if (hasPictures) {
+        // The box for letters lies over the canvas, so only the list beside it can be clipped. A page
+        // takes this name to mean that the game draws finger-sized controls and needs no list.
+        Object.assign(dialog.style, { position: 'fixed', width: '0', height: '0', inset: '0 auto auto 0', outline: 'none' });
+        spoken = document.createElement('div');
+        spoken.className = 'arcade-player-controls';
+        Object.assign(spoken.style, { position: 'absolute', ...unseen });
+        dialog.append(spoken);
+    } else {
+        Object.assign(dialog.style, { position: 'fixed', inset: '0 auto auto 0', ...unseen });
+        spoken = dialog;
+    }
     heading = document.createElement('h2');
     heading.id = 'arcade-player-heading';
     buttons = document.createElement('div');
@@ -135,14 +216,23 @@ function create() {
     status.id = 'player-menu-notice';
     nameField = document.createElement('input');
     nameField.autocomplete = 'off';
-    nameField.addEventListener('focus', () => enqueue({ Focus: 0 }));
+    nameField.spellcheck = false;
+    nameField.setAttribute('autocorrect', 'off');
+    nameField.enterKeyHint = 'next';
+    nameField.addEventListener('focus', () => { enqueue({ Focus: 0 }); followKeyboard(); });
+    nameField.addEventListener('blur', followKeyboard);
     nameField.setAttribute('aria-labelledby', heading.id);
     for (const type of ['compositionstart', 'compositionend', 'input']) {
         nameField.addEventListener(type, editName);
     }
-    dialog.append(heading, nameField, buttons, status);
+    spoken.append(heading, nameField, buttons, status);
     canvas = document.getElementById('game-canvas');
-    if (canvas) canvas.after(dialog);
+    if (canvas) {
+        canvas.after(dialog);
+        // The windowing library focuses the canvas on every press and lets the page scroll to it, which
+        // would move the drawn button out from under the finger before it lifts.
+        canvas.focus = () => HTMLElement.prototype.focus.call(canvas, { preventScroll: true });
+    }
     else document.body.append(dialog);
     // Leave the drawing surface available to the game's pointer hit testing.
     for (let branch = dialog; branch !== document.body; branch = branch.parentElement) {
@@ -153,6 +243,7 @@ function create() {
         }
     }
     document.addEventListener('focusin', keepFocus);
+    watchKeyboard(true);
     dialog.addEventListener('keydown', event => {
         if (event.isComposing) return;
         const editing = event.target === nameField;
@@ -170,10 +261,10 @@ function create() {
             case 'Tab': command = { Navigate: event.shiftKey ? -1 : 1 }; break;
             case 'Escape': command = 'Back'; break;
             case 'Enter': if (editing) command = 'Done'; break;
-            case 'ArrowUp': command = { Navigate: -1 }; break;
-            case 'ArrowDown': command = { Navigate: 1 }; break;
-            case 'ArrowLeft': if (!editing) command = { Adjust: -1 }; break;
-            case 'ArrowRight': if (!editing) command = { Adjust: 1 }; break;
+            case 'ArrowUp': command = isGrid ? { Move: [0, -1] } : { Navigate: -1 }; break;
+            case 'ArrowDown': command = isGrid ? { Move: [0, 1] } : { Navigate: 1 }; break;
+            case 'ArrowLeft': if (!editing) command = isGrid ? { Move: [-1, 0] } : { Adjust: -1 }; break;
+            case 'ArrowRight': if (!editing) command = isGrid ? { Move: [1, 0] } : { Adjust: 1 }; break;
         }
         if (command) {
             event.preventDefault();
@@ -184,8 +275,8 @@ function create() {
 
 export function present_players(json) {
     const opening = !dialog;
-    if (opening) create();
     const view = JSON.parse(json);
+    if (opening) create(view.has_pictures);
     syncing = true;
     if (heading.textContent !== view.heading || buttons.children.length !== view.labels.length) {
         // A new seat can have the same number of rows as the previous one.
@@ -194,7 +285,13 @@ export function present_players(json) {
         buttons.replaceChildren();
         heading.textContent = view.heading;
     }
+    isGrid = view.is_grid ?? false;
     nameField.hidden = view.name === null;
+    nameField.autocapitalize = view.letters ? 'characters' : 'off';
+    if (view.letters) nameField.maxLength = view.letters;
+    else nameField.removeAttribute('maxlength');
+    field = view.field ?? null;
+    placeField();
     if (nameField.hidden) composing = false;
     // An earlier edit can reach the engine while the IME is composing the next word.
     if (!composing && !commands.some(command => command.Replace !== undefined) && nameField.value !== (view.name ?? '')) {
@@ -223,20 +320,27 @@ export function present_players(json) {
         else button.removeAttribute('aria-describedby');
         button.hidden = index === 0 && view.name !== null;
         if (button.textContent !== label) button.textContent = label;
+        const pressed = view.pressed?.[index] ?? null;
+        if (pressed === null) button.removeAttribute('aria-pressed');
+        else button.setAttribute('aria-pressed', String(pressed));
     });
     focused = !nameField.hidden && view.focus === 0 ? nameField : buttons.children[view.focus] ?? dialog;
     focused.focus({preventScroll:true});
     syncing = false;
+    followKeyboard();
 }
 
 export function close_players() {
+    watchKeyboard(false);
     document.removeEventListener('focusin', keepFocus);
     for (const sibling of background.splice(0)) sibling.inert = false;
     dialog?.remove();
-    dialog = null;
-    nameField = null;
+    dialog = spoken = null;
+    nameField = field = null;
     composing = false;
-    clear_player_input();
+    commands = [];
+    inView = '0,1';
     canvas?.focus({preventScroll:true});
+    if (canvas) delete canvas.focus;
     canvas = focused = null;
 }

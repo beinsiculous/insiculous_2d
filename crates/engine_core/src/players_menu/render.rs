@@ -111,7 +111,7 @@ impl Layout {
     }
 }
 
-fn label(ui: &mut UIContext, text: &str, bounds: Rect, color: Color, size: f32, kind: Label) {
+pub(super) fn label(ui: &mut UIContext, text: &str, bounds: Rect, color: Color, size: f32, kind: Label) {
     let available = (bounds.width - 10.).max(0.);
     let (text, size) = super::names::fit_label(ui, text, available, size, kind);
     ui.label_in_bounds_styled(&text, bounds, TextAlign::Center, color, size, 0.);
@@ -126,9 +126,18 @@ impl PlayersMenu {
         if super::access::sharing_picture() {
             return None;
         }
+        // A profile's name can say who someone is, and is too long for a game's corner. They play
+        // under their code.
+        if self.roster.is_site() {
+            return None;
+        }
         self.players()
             .selected(seat?)
-            .map(|profile| profile.label())
+            .map(|profile| match self.has_codes {
+                // The code beside it already tells two players of one name apart.
+                true => profile.name().to_owned(),
+                false => profile.label(),
+            })
     }
 
     pub(super) fn pointer(&self, ctx: &GameContext, rows: &[Row]) -> Option<Hit> {
@@ -152,9 +161,11 @@ impl PlayersMenu {
     pub fn draw(
         &self,
         ctx: &mut GameContext,
-        draw_preview: impl FnOnce(&mut UIContext, Preview<'_>),
+        mut draw_preview: impl FnMut(&mut UIContext, Preview<'_>),
     ) {
-        if self.is_open() {
+        if self.is_creating() {
+            ctx.at_menu_scale(|ctx| self.draw_creator(ctx, &mut draw_preview));
+        } else if self.is_open() {
             ctx.at_menu_scale(|ctx| self.draw_panel(ctx, draw_preview));
         }
     }
@@ -169,7 +180,10 @@ impl PlayersMenu {
         let rows = self.rows();
         let layout = Layout::new(ctx.game_ui_bounds(), rows.len(), self.focus);
         let panel = layout.panel;
-        let title = ctx.strings.tr_or("players.title", "Players");
+        let title = match self.has_codes {
+            true => ctx.strings.tr_or("players.profileTitle", "Profile"),
+            false => ctx.strings.tr_or("players.title", "Players"),
+        };
         let identity = self.identity(ctx.strings);
         let message = self.message(ctx.strings, ctx.touch.is_shown());
         let naming = matches!(self.screen, Screen::Name(_));
@@ -227,14 +241,9 @@ impl PlayersMenu {
             16.,
             Label::Ordinary,
         );
-        let badge = if self.seat == crate::players::Seat::One {
-            "P1"
-        } else {
-            "P2"
-        };
         label(
             ui,
-            badge,
+            &self.seat_label(),
             Rect::new(preview.x, preview.y, preview.width, 32.),
             ACCENT,
             17.,
@@ -299,6 +308,8 @@ impl PlayersMenu {
             focus: self.focus,
             message,
             name: naming.then(|| self.name.clone()),
+            has_pictures: self.has_codes,
+            ..View::default()
         });
     }
 }

@@ -185,62 +185,6 @@ fn manifest_json_is_the_documented_array_in_registration_order() {
 }
 
 #[test]
-fn manifest_export_path_reads_the_value_after_the_flag() {
-    let args = ["--other", "--achievements-manifest", "out/a.json", "tail"]
-        .into_iter()
-        .map(OsString::from);
-    let path = manifest_export_path_from(args).expect("manifest_export_path_from succeeds");
-    assert_eq!(path, Some(PathBuf::from("out/a.json")));
-}
-
-#[test]
-fn manifest_export_path_reads_the_equals_form() {
-    let args = ["--achievements-manifest=out/a.json"]
-        .into_iter()
-        .map(OsString::from);
-    let path = manifest_export_path_from(args).expect("manifest_export_path_from succeeds");
-    assert_eq!(path, Some(PathBuf::from("out/a.json")));
-}
-
-#[test]
-fn manifest_export_path_is_none_without_the_flag() {
-    let empty_args = std::iter::empty::<OsString>();
-    assert_eq!(
-        manifest_export_path_from(empty_args).expect("manifest_export_path_from succeeds"),
-        None
-    );
-
-    let other_args = ["--other"].into_iter().map(OsString::from);
-    assert_eq!(
-        manifest_export_path_from(other_args).expect("manifest_export_path_from succeeds"),
-        None
-    );
-}
-
-#[test]
-fn manifest_export_path_refuses_a_flag_without_a_value() {
-    let no_value = ["--achievements-manifest"].into_iter().map(OsString::from);
-    assert!(matches!(
-        manifest_export_path_from(no_value),
-        Err(ManifestFlagError)
-    ));
-
-    let followed_by_flag = ["--achievements-manifest", "--verbose"]
-        .into_iter()
-        .map(OsString::from);
-    assert!(matches!(
-        manifest_export_path_from(followed_by_flag),
-        Err(ManifestFlagError)
-    ));
-
-    let empty_equals = ["--achievements-manifest="].into_iter().map(OsString::from);
-    assert!(matches!(
-        manifest_export_path_from(empty_equals),
-        Err(ManifestFlagError)
-    ));
-}
-
-#[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn write_manifest_creates_the_parent_directory() {
     let mut manager = AchievementManager::in_memory();

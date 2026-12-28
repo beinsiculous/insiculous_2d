@@ -50,6 +50,7 @@ impl<G: Game> GameRunner<G> {
     /// Play on a touch screen of this shape, its on-screen controls up.
     pub(crate) fn use_touch_screen(&mut self, surface: &crate::touch::Surface) {
         self.touch = crate::touch::TouchScreen::new(self.config.touch_controls.clone(), true, true);
+        self.touch.sync_style(&self.settings);
         self.place_on_surface(surface, surface.size);
     }
 
@@ -63,6 +64,7 @@ impl<G: Game> GameRunner<G> {
 
     /// The windowed frame's own step, which a headless one has no window to run.
     pub(crate) fn settle_touch_on(&mut self, surface: &crate::touch::Surface) {
+        self.touch.sync_style(&self.settings);
         if self.touch.settle(&self.input) {
             self.place_on_surface(surface, surface.size);
         }

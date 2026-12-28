@@ -7,7 +7,7 @@ pub use crate::{
     game_config::GameConfig,
     chaos_mode::ChaosMode,
     chaos_theme::ChaosTheme,
-    achievements::{Achievement, AchievementManager, AchievementError, ManifestFlagError},
+    achievements::{Achievement, AchievementManager, AchievementError},
     scores::{ScoreEntry, Scores, ScoresError, MAX_SCORES_PER_MODE},
     // Asset management
     assets::{AssetManager, AssetConfig, AssetError, ImageBackdrop},
@@ -34,7 +34,7 @@ pub use crate::{
     // Shared arcade scaffolding
     menu_input::MenuInput,
     menu_panel::{MenuMouse, MenuPanel, MenuStyle},
-    touch::{TouchControls, TouchLayout, TouchView},
+    touch::{TouchControls, TouchLayout, TouchStyle, TouchView},
     title_art::{draw_title_art, title_layout, TitleArt, TitleLayout, TitleMenu},
     pause::{PauseAction, PauseMenu, PauseMenuLabels},
     settings_menu::{
@@ -71,7 +71,7 @@ pub use ecs::sprite_components::{
     set_sprites_visible, AnimationClip, Name, SheetGrid, Sprite, SpriteAnimation,
 };
 pub use ecs::Tilemap;
-pub use ecs::SpriteTiling;
+pub use ecs::{SpriteTiling, WornSprite, WornSprites};
 // Animation state as data and the scene-authored spring grid: a game declares both without
 // depending on `ecs`, the way it does `Lifetime` and `SpriteAnimation`.
 pub use ecs::clip_state_machine::{
@@ -92,9 +92,9 @@ pub use input::prelude::{
     remote_action_bit, AxisDirection, GameAction, GamepadAxis, GamepadButton, InputSettings,
     KeyCode, MouseButton, PlayerId, PlayerBindings, PlayerSource, RemotePlayerManager, RemotePlayerState,
     DEFAULT_REMOTE_INPUT_TIMEOUT_SECONDS, REMOTE_ACTION_1, REMOTE_ACTION_2, REMOTE_ACTION_3,
-    REMOTE_ACTION_4, REMOTE_ACTION_CANCEL, REMOTE_ACTION_CUSTOM, REMOTE_ACTION_KNOWN_MASK, REMOTE_ACTION_MENU,
+    REMOTE_ACTION_4, REMOTE_ACTION_AIM_HOLD, REMOTE_ACTION_CANCEL, REMOTE_ACTION_CUSTOM, REMOTE_ACTION_KNOWN_MASK, REMOTE_ACTION_MENU,
     REMOTE_ACTION_MOVE_DOWN, REMOTE_ACTION_MOVE_LEFT, REMOTE_ACTION_MOVE_RIGHT,
-    REMOTE_ACTION_MOVE_UP, REMOTE_ACTION_SELECT, TouchPhase,
+    REMOTE_ACTION_MOVE_UP, REMOTE_ACTION_SELECT, TouchEvent, TouchPhase,
 };
 
 // Re-export renderer types

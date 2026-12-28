@@ -108,20 +108,36 @@ pub fn layout(area: Rect, actors: [Option<Vec2>; 2], reach: f32) -> [Option<Rect
 /// viewport transform as the actors. A host with fixed lanes can supply its
 /// own rectangles instead of calling [layout].
 pub fn draw(ui: &mut UIContext, plates: [Option<Rect>; 2]) {
+    draw_labels(ui, plates, [("P1", LETTERS), ("P2", LETTERS)]);
+}
+
+/// [`draw`] with the code and color each of the two local players goes by.
+pub fn draw_seats(ui: &mut UIContext, plates: [Option<Rect>; 2], identities: &crate::players::SeatIdentities) {
+    let players = [input::PlayerId::P1, input::PlayerId::P2];
+    let labels = players.map(|player| identities.label(player));
+    let colors = players.map(|player| identities.color(player).color());
+    draw_labels(ui, plates, [(&labels[0], colors[0]), (&labels[1], colors[1])]);
+}
+
+/// [`draw`] with each player's own label and color, shrunk to its plate when it is long.
+pub fn draw_labels(ui: &mut UIContext, plates: [Option<Rect>; 2], labels: [(&str, Color); 2]) {
     let density = ui.pixels_per_point();
-    for (label, plate) in ["P1", "P2"].into_iter().zip(plates) {
+    for ((label, color), plate) in labels.into_iter().zip(plates) {
         let Some(bounds) = plate else { continue };
         let scale = (bounds.height / SIZE.y).min(bounds.width / SIZE.x);
         if scale > 0. {
             ui.rect(bounds, BACKGROUND);
             // Fractional motion must not change how the small digits sample.
             let origin = (bounds.position() * density).round() / density;
+            let size = FONT_SIZE * scale;
+            let room = bounds.width - 2. * scale;
+            let size = size * (room / ui.measure_text_styled(label, size).x.max(1.)).min(1.);
             ui.label_in_bounds_styled(
                 label,
                 Rect::from_pos_size(origin, bounds.size()),
                 TextAlign::Center,
-                LETTERS,
-                FONT_SIZE * scale,
+                color,
+                size,
                 0.,
             );
         }

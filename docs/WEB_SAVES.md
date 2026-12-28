@@ -134,6 +134,16 @@ backups stay independent. A profile ID only means something inside its roster.
 {"version":1,"next_id":2,"profiles":[{"id":1,"name":"Jo","outfit":{"base":"grape","accessory":"gingham"}}],"seats":[1,null]}
 ```
 
+A profile may also have a `code` (1–3 characters) and a `color` (an id from `PlayerColor`), which a
+native game asks for before that player's first match. Files from before they existed load without them,
+and an engine from before them reads a file that has them as damaged. A game in a browser never writes
+them: there they belong to the website's profiles, below.
+
+An outfit may also have `body`, `neck` and `head`, one piece of gear each, for a game whose gear is worn
+in several places. An engine from before them reads a file that has them as damaged, too, and leaves it as it
+is. `accessory` is for a game with one piece at a time.
+A missing or null piece means bare there, or whatever that game's characters wear by default.
+
 A null seat is Guest. A null accessory means bare. The two seats cannot
 reference the same ID. The next ID increases across removals. Up to 16
 names of 1–16 characters use the shared picker repertoire. The game checks
@@ -156,6 +166,45 @@ For damaged data the user can confirm replacement only after an exact
 backup in the same slot name plus `.damaged`. Further incidents use suffixes
 `.damaged.2` through `.damaged.8`, reusing identical backups. If all eight
 are occupied by different data, BackupsFull leaves the original intact. Opening a game alone creates no profile or document.
+
+### The website's profiles (`beinsiculous.player`, version 1, read only)
+
+The site owns this document: it mirrors the profiles it keeps in its own settings, and rebuilds the
+mirror from them. The engine reads it through `engine_core::players::SiteProfiles::for_game(slug)` and
+never writes it. The key stands outside the `beinsiculous.games.` prefix, where a page drops writes that
+are not a game's own. The shape is `crates/engine_core/fixtures/player-identity-v1/player.json`.
+
+- `id` is the profile's three-word name. `active` names the one the site is switched to.
+- `code` is one to three characters of `NAME_CHARACTERS`, no space, uppercase. Uppercase it first and
+  check it after, since `ß` becomes two letters. `codes.json` beside the shape holds the cases.
+- `color` is one of `green`, `gold`, `sky`, `pink`, `violet`, `orange`, `mint` and `lemon`.
+- `looks` maps a slug to that game's outfit: `base`, `accessory`, and any of `body`, `neck` and `head`. A
+  profile with none has not played it yet.
+
+Any of the last three can be missing. A bad value is dropped alone. A damaged document, or one of
+another version, reads as no profiles.
+
+A game opens `Roster::for_player_profiles(slug)` to play as these profiles. They stand in for the roster
+above only when the page has called the bundle's `set_profile_saver(saver)`, which it does as soon as
+`init` resolves. Otherwise, and natively, the game gets its own roster, and in a browser it then asks
+nobody for a code or a color.
+
+`saver` takes one JSON request and returns a promise of one JSON answer. It must always resolve.
+
+```json
+{"profile":"brave-little-toaster","color":"sky","look":{"base":"grape","accessory":null}}
+{"profile":"brave-little-toaster"}
+{"error":"Another tab is saving. Try again."}
+```
+
+- A request holds `code`, `color` and `look` only where they changed. The look is for this game.
+- A null `profile` asks for a new one, and the answer names it. The game calls it that from then on.
+- An error means nothing was saved. The game plays on with the choice and offers Retry save.
+- A profile is named by the request, never taken as the active one: another tab may have switched.
+
+The active profile plays first. The site does not say who is second, so a second local player is asked
+at each visit. The game's own roster is never written here. Its players are offered as looks to start from.
+A profile's name stays out of the match, where the code stands for the player.
 
 ### Level unlock progress (`.progress`, version 1)
 
@@ -272,3 +321,31 @@ in registration order:
 - **Who reads it:** The site (`insiculous_web`) reads each game's manifest at build time.
   `/profile/` lists every achievement (locked and unlocked) with full titles and descriptions;
   `/games/` and the game pages take real names from the manifest.
+
+### The wardrobe
+
+`--wardrobe-manifest <path>` writes what the game's players can wear, from `Game::list_wardrobe`, the same
+list its own wardrobe loads. `scripts/build_wasm.sh` asks for it for every game that implements that. It can be given with `--achievements-manifest` in one run. Beside the file goes a
+`wardrobe/` folder with one PNG per look and per piece of gear: the whole cell of the first frame of the clip
+the game names, so the pictures line up. A character built from several cells, such as Bratdog, has them put
+together in one picture. Labels are in the fallback locale. A game that lists nothing, a
+missing sheet, a sheet laid out unlike the first look's and a repeated id each fail the export, and so does a
+game built without the `player-menu` feature.
+
+```json
+{"version":1,"looks":[{"id":"grape","label":"Grape","picture":"wardrobe/grape.png",
+  "gear":[{"id":"gingham","label":"Gingham","picture":"wardrobe/grape.gingham.png"}]}]}
+```
+
+A game whose gear is worn in several places lists them. `slots` names the places, in the order a menu shows
+them. Whatever that order is, lay pieces over the body as `body`, `neck`, then `head`. Each piece then says its `slot` and has a `layer`, a picture of the piece alone, to lay over the
+look's `body`, the character with nothing on. `usual` lists what a slot shows until a piece is worn there, such as a chicken's crest. `picture` is still each look or piece shown by itself. `clashes`
+lists pairs of ids that cannot be worn together. A reader that knows none of these still has a correct picture
+of every piece on its own.
+
+```json
+{"version":1,"slots":[{"id":"neck","label":"Lid"},{"id":"head","label":"Topping"}],
+  "looks":[{"id":"grape","label":"Grape","picture":"wardrobe/grape.png","body":"wardrobe/grape.only.body.png",
+    "gear":[{"id":"gold","label":"Gold lid","picture":"wardrobe/grape.gold.png","slot":"neck",
+      "layer":"wardrobe/grape.gold.layer.png"}]}]}
+```

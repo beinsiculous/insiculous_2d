@@ -113,6 +113,14 @@ impl<T: Copy + Eq + Hash> ButtonTracker<T> {
         self.just_pressed.clear();
         self.just_released.clear();
     }
+
+    /// Clear current-frame hold and edge state while keeping `previous` intact so
+    /// timeline queries can still see what was held at frame start after a disconnect.
+    pub fn clear_current_only(&mut self) {
+        self.pressed.clear();
+        self.just_pressed.clear();
+        self.just_released.clear();
+    }
 }
 
 #[cfg(test)]

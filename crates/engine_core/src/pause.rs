@@ -127,6 +127,8 @@ pub struct PauseMenu {
     settings: Option<SettingsMenu>,
     #[cfg(feature = "player-menu")]
     players_requested: bool,
+    #[cfg(feature = "player-menu")]
+    players_label: (&'static str, &'static str),
     locale_changed: bool,
 }
 
@@ -150,6 +152,8 @@ impl PauseMenu {
             settings: None,
             #[cfg(feature = "player-menu")]
             players_requested: false,
+            #[cfg(feature = "player-menu")]
+            players_label: ("players.title", "Players"),
             locale_changed: false,
         }
     }
@@ -170,8 +174,19 @@ impl PauseMenu {
             settings: Some(SettingsMenu::new(descriptor)),
             #[cfg(feature = "player-menu")]
             players_requested: false,
+            #[cfg(feature = "player-menu")]
+            players_label: ("players.title", "Players"),
             locale_changed: false,
         }
+    }
+
+    /// [`with_players`](Self::with_players) for a game whose players make a character before they
+    /// play: the row reads Profile.
+    #[cfg(feature = "player-menu")]
+    #[must_use]
+    pub fn with_profile(mut self) -> Self {
+        self.players_label = ("players.profileTitle", "Profile");
+        self.with_players()
     }
 
     /// Enable a local Players entry for [Self::update_with_settings] and
@@ -472,7 +487,9 @@ impl PauseMenu {
             let text = match item {
                 PauseItem::Resume => labels.items[0],
                 #[cfg(feature = "player-menu")]
-                PauseItem::Players => ctx.strings.tr_or("players.title", "Players"),
+                PauseItem::Players => ctx
+                    .strings
+                    .tr_or(self.players_label.0, self.players_label.1),
                 PauseItem::Settings => &settings_label,
                 PauseItem::Restart => labels.items[1],
                 PauseItem::QuitToTitle => labels.items[2],

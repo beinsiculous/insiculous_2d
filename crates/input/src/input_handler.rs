@@ -33,9 +33,10 @@
 //! For simple use cases, `update()` combines steps 2 and 4 into one call.
 
 mod pointer;
+mod queries;
 
 use crate::gamepad::GamepadManager;
-use crate::input_mapping::{InputSource, AXIS_ACTIVATION_THRESHOLD};
+use crate::input_mapping::InputSource;
 use crate::keyboard::{convert_physical_key, KeyboardState};
 use crate::mouse::MouseState;
 use crate::player::PlayerId;
@@ -98,6 +99,21 @@ pub enum InputEvent {
         /// Vertical analog axis in `-1.0..=1.0` (`+1.0` = up).
         move_y: f32,
     },
+    /// Remote controller updated a player's held actions, movement axes, and continuous aim axes.
+    RemotePlayerAxesUpdated {
+        /// Target player slot.
+        player: PlayerId,
+        /// Bitmask of held actions (`REMOTE_ACTION_*` constants).
+        action_mask: u32,
+        /// Horizontal analog movement axis in `-1.0..=1.0`.
+        move_x: f32,
+        /// Vertical analog movement axis in `-1.0..=1.0` (`+1.0` = up).
+        move_y: f32,
+        /// Horizontal analog aim axis in `-1.0..=1.0`.
+        aim_x: f32,
+        /// Vertical analog aim axis in `-1.0..=1.0` (`+1.0` = up).
+        aim_y: f32,
+    },
     /// Remote controller disconnected or left its seat; drops held state immediately.
     RemotePlayerCleared(PlayerId),
     /// The room's guests, one bit per seat: who is connected, whether or not they press anything.
@@ -135,6 +151,12 @@ pub struct InputHandler {
     /// What is taken off after the scale, for a picture that starts inside the
     /// surface instead of at its corner.
     pointer_offset: (f32, f32),
+    /// Monotonic counter stamped on each processed event within a frame so
+    /// cross-device handoffs can compare exact chronological order.
+    next_event_serial: u32,
+    /// Local input-source press/release transitions observed this frame as
+    /// `(serial, source, active_after)`.
+    local_transitions: Vec<(u32, InputSource, bool)>,
     /// Whether the window lost focus during this frame's event batch.
     focus_lost: bool,
 }
@@ -150,6 +172,8 @@ impl Default for InputHandler {
             event_queue: VecDeque::new(),
             pointer_scale: (1.0, 1.0),
             pointer_offset: (0.0, 0.0),
+            next_event_serial: 0,
+            local_transitions: Vec::new(),
             focus_lost: false,
         }
     }
@@ -159,72 +183,6 @@ impl InputHandler {
     /// Create a new input handler
     pub fn new() -> Self {
         Self::default()
-    }
-
-    // ================== Input Source Checks ==================
-
-    /// Check if an input source is currently pressed
-    pub fn is_source_pressed(&self, source: &InputSource) -> bool {
-        match source {
-            InputSource::Keyboard(key) => self.keyboard.is_key_pressed(*key),
-            InputSource::Mouse(button) => self.mouse.is_button_pressed(*button),
-            InputSource::Gamepad(id, button) => self
-                .gamepads
-                .get_gamepad(*id)
-                .is_some_and(|g| g.is_source_button_pressed(*button)),
-            InputSource::GamepadAxis(id, axis, direction) => self
-                .gamepads
-                .get_gamepad(*id)
-                .is_some_and(|g| g.axis_active(*axis, *direction, AXIS_ACTIVATION_THRESHOLD)),
-        }
-    }
-
-    /// Check if an input source was just pressed this frame
-    pub fn is_source_just_pressed(&self, source: &InputSource) -> bool {
-        match source {
-            InputSource::Keyboard(key) => self.keyboard.is_key_just_pressed(*key),
-            InputSource::Mouse(button) => self.mouse.is_button_just_pressed(*button),
-            InputSource::Gamepad(id, button) => self
-                .gamepads
-                .get_gamepad(*id)
-                .is_some_and(|g| g.is_source_button_just_pressed(*button)),
-            InputSource::GamepadAxis(id, axis, direction) => self
-                .gamepads
-                .get_gamepad(*id)
-                .is_some_and(|g| g.axis_just_activated(*axis, *direction, AXIS_ACTIVATION_THRESHOLD)),
-        }
-    }
-
-    /// Check if an input source was just released this frame
-    pub fn is_source_just_released(&self, source: &InputSource) -> bool {
-        match source {
-            InputSource::Keyboard(key) => self.keyboard.is_key_just_released(*key),
-            InputSource::Mouse(button) => self.mouse.is_button_just_released(*button),
-            InputSource::Gamepad(id, button) => self
-                .gamepads
-                .get_gamepad(*id)
-                .is_some_and(|g| g.is_source_button_just_released(*button)),
-            InputSource::GamepadAxis(id, axis, direction) => self
-                .gamepads
-                .get_gamepad(*id)
-                .is_some_and(|g| g.axis_just_deactivated(*axis, *direction, AXIS_ACTIVATION_THRESHOLD)),
-        }
-    }
-
-    /// Check if an input source was pressed at the end of the previous frame
-    pub fn was_source_pressed(&self, source: &InputSource) -> bool {
-        match source {
-            InputSource::Keyboard(key) => self.keyboard.was_key_pressed(*key),
-            InputSource::Mouse(button) => self.mouse.was_button_pressed(*button),
-            InputSource::Gamepad(id, button) => self
-                .gamepads
-                .get_gamepad(*id)
-                .is_some_and(|g| g.was_source_button_pressed(*button)),
-            InputSource::GamepadAxis(id, axis, direction) => self
-                .gamepads
-                .get_gamepad(*id)
-                .is_some_and(|g| g.axis_was_active(*axis, *direction, AXIS_ACTIVATION_THRESHOLD)),
-        }
     }
 
     // ================== Event Queue ==================
@@ -267,20 +225,69 @@ impl InputHandler {
         self.event_queue.iter()
     }
 
+    fn allocate_serial(&mut self) -> u32 {
+        self.next_event_serial = self.next_event_serial.saturating_add(1);
+        self.next_event_serial
+    }
+
+    pub(crate) fn local_transitions(&self) -> &[(u32, InputSource, bool)] {
+        &self.local_transitions
+    }
+
+    fn push_local_transition(&mut self, serial: u32, source: InputSource, active_after: bool) {
+        let index = self
+            .local_transitions
+            .partition_point(|&(existing_serial, _, _)| existing_serial <= serial);
+        self.local_transitions.insert(index, (serial, source, active_after));
+    }
+
+    pub(crate) fn is_source_active_at_serial(&self, source: &InputSource, target_serial: u32) -> bool {
+        let mut active = self.was_source_pressed_at_frame_start(source);
+        for &(serial, ref transition_source, next_active) in &self.local_transitions {
+            if serial > target_serial {
+                break;
+            }
+            if transition_source == source {
+                active = next_active;
+            }
+        }
+        active
+    }
+
+    fn record_source_transition(&mut self, serial: u32, source: InputSource, before: bool) {
+        let after = self.is_source_pressed(&source);
+        if after != before {
+            self.push_local_transition(serial, source, after);
+        }
+    }
+
     /// Process a single input event
     fn process_event(&mut self, event: InputEvent) {
+        let serial = self.allocate_serial();
         match event {
             InputEvent::KeyPressed(key) => {
+                let source = InputSource::Keyboard(key);
+                let before = self.is_source_pressed(&source);
                 self.keyboard.handle_key_press(key);
+                self.record_source_transition(serial, source, before);
             }
             InputEvent::KeyReleased(key) => {
+                let source = InputSource::Keyboard(key);
+                let before = self.is_source_pressed(&source);
                 self.keyboard.handle_key_release(key);
+                self.record_source_transition(serial, source, before);
             }
             InputEvent::MouseButtonPressed(button) => {
+                let source = InputSource::Mouse(button);
+                let before = self.is_source_pressed(&source);
                 self.mouse.handle_button_press(button);
+                self.record_source_transition(serial, source, before);
             }
             InputEvent::MouseButtonReleased(button) => {
+                let source = InputSource::Mouse(button);
+                let before = self.is_source_pressed(&source);
                 self.mouse.handle_button_release(button);
+                self.record_source_transition(serial, source, before);
             }
             InputEvent::MouseMoved(x, y) => {
                 self.mouse.update_position(x, y);
@@ -295,19 +302,42 @@ impl InputHandler {
                 self.mouse.update_wheel_delta(delta);
             }
             InputEvent::GamepadButtonPressed(id, button) => {
+                let source = InputSource::Gamepad(id, button);
+                let before = self.is_source_pressed(&source);
                 self.gamepads.get_or_register(id).handle_button_press(button);
+                self.record_source_transition(serial, source, before);
             }
             InputEvent::GamepadButtonReleased(id, button) => {
+                let source = InputSource::Gamepad(id, button);
+                let before = self.is_source_pressed(&source);
                 self.gamepads.get_or_register(id).handle_button_release(button);
+                self.record_source_transition(serial, source, before);
             }
             InputEvent::GamepadAxisUpdated(id, axis, value) => {
-                self.gamepads.get_or_register(id).update_axis(axis, value);
+                let pos_source = InputSource::GamepadAxis(id, axis, crate::gamepad::AxisDirection::Positive);
+                let neg_source = InputSource::GamepadAxis(id, axis, crate::gamepad::AxisDirection::Negative);
+                let pos_before = self.is_source_pressed(&pos_source);
+                let neg_before = self.is_source_pressed(&neg_source);
+                let trigger_button = match axis {
+                    crate::gamepad::GamepadAxis::LeftTrigger => Some(InputSource::Gamepad(id, crate::gamepad::GamepadButton::LeftTrigger)),
+                    crate::gamepad::GamepadAxis::RightTrigger => Some(InputSource::Gamepad(id, crate::gamepad::GamepadButton::RightTrigger)),
+                    _ => None,
+                };
+                let trigger_before = trigger_button.as_ref().map(|source| self.is_source_pressed(source));
+                self.gamepads.get_or_register(id).update_axis_at(serial, axis, value);
+                self.record_source_transition(serial, pos_source, pos_before);
+                self.record_source_transition(serial, neg_source, neg_before);
+                if let (Some(source), Some(before)) = (trigger_button, trigger_before) {
+                    self.record_source_transition(serial, source, before);
+                }
             }
             InputEvent::GamepadConnected(id) => {
                 self.gamepads.register_gamepad(id);
             }
             InputEvent::GamepadDisconnected(id) => {
-                self.gamepads.unregister_gamepad(id);
+                for released_source in self.gamepads.unregister_gamepad_at(id, serial) {
+                    self.push_local_transition(serial, released_source, false);
+                }
             }
             InputEvent::RemotePlayerUpdated {
                 player,
@@ -316,7 +346,18 @@ impl InputHandler {
                 move_y,
             } => {
                 self.remote_players
-                    .update_player(player, action_mask, move_x, move_y);
+                    .update_player_axes_at(serial, player, action_mask, (move_x, move_y), (0.0, 0.0));
+            }
+            InputEvent::RemotePlayerAxesUpdated {
+                player,
+                action_mask,
+                move_x,
+                move_y,
+                aim_x,
+                aim_y,
+            } => {
+                self.remote_players
+                    .update_player_axes_at(serial, player, action_mask, (move_x, move_y), (aim_x, aim_y));
             }
             InputEvent::RemoteSeatsChanged { seat_mask } => {
                 self.remote_players.set_connected_seats(seat_mask);
@@ -325,13 +366,14 @@ impl InputHandler {
                 self.remote_players.clear_player(player);
             }
             InputEvent::Touch(event) => {
-                self.touches.apply(event);
+                self.touches.apply_at(serial, event);
             }
             InputEvent::FocusLost => {
                 self.touches.release_all();
                 self.keyboard.clear_held();
                 self.mouse.clear_held();
                 self.gamepads.clear_held();
+                self.local_transitions.clear();
                 // Remote controllers stay live when the host window loses focus
                 // (for example, clicking chat during a screenshared party game);
                 // dropped connections clear via `RemotePlayerCleared` or timeout.
@@ -449,6 +491,8 @@ impl InputHandler {
         self.gamepads.clear_frame_state();
         self.remote_players.clear_frame_state();
         self.touches.clear_frame_state();
+        self.local_transitions.clear();
+        self.next_event_serial = 0;
         self.focus_lost = false;
     }
 
@@ -489,88 +533,14 @@ impl InputHandler {
             event_queue: VecDeque::new(),
             pointer_scale: self.pointer_scale,
             pointer_offset: self.pointer_offset,
+            next_event_serial: self.next_event_serial,
+            local_transitions: self
+                .local_transitions
+                .iter()
+                .filter(|(_, source, _)| !matches!(source, InputSource::Mouse(_)))
+                .cloned()
+                .collect(),
             focus_lost: self.focus_lost,
         }
-    }
-
-    // ================== Device Accessors ==================
-
-    /// Get a reference to the keyboard state
-    pub fn keyboard(&self) -> &KeyboardState {
-        &self.keyboard
-    }
-
-    /// Get a mutable reference to the keyboard state
-    pub fn keyboard_mut(&mut self) -> &mut KeyboardState {
-        &mut self.keyboard
-    }
-
-    /// Get a reference to the mouse state
-    pub fn mouse(&self) -> &MouseState {
-        &self.mouse
-    }
-
-    /// Get a mutable reference to the mouse state
-    pub fn mouse_mut(&mut self) -> &mut MouseState {
-        &mut self.mouse
-    }
-
-    /// Get a reference to the gamepad manager
-    pub fn gamepads(&self) -> &GamepadManager {
-        &self.gamepads
-    }
-
-    /// Get a reference to the remote player controller manager.
-    pub fn remote_players(&self) -> &RemotePlayerManager {
-        &self.remote_players
-    }
-
-    /// Get a mutable reference to the remote player controller manager.
-    pub fn remote_players_mut(&mut self) -> &mut RemotePlayerManager {
-        &mut self.remote_players
-    }
-
-    // ================== Convenience Queries ==================
-
-    /// Check if a specific key is currently pressed
-    pub fn is_key_pressed(&self, key: winit::keyboard::KeyCode) -> bool {
-        self.keyboard.is_key_pressed(key)
-    }
-
-    /// Check if a specific key was just pressed this frame
-    pub fn is_key_just_pressed(&self, key: winit::keyboard::KeyCode) -> bool {
-        self.keyboard.is_key_just_pressed(key)
-    }
-
-    /// Check if a specific key was just released this frame
-    pub fn is_key_just_released(&self, key: winit::keyboard::KeyCode) -> bool {
-        self.keyboard.is_key_just_released(key)
-    }
-
-    /// Check if a mouse button is currently pressed
-    pub fn is_mouse_button_pressed(&self, button: winit::event::MouseButton) -> bool {
-        self.mouse.is_button_pressed(button)
-    }
-
-    /// Check if a mouse button was just pressed this frame
-    pub fn is_mouse_button_just_pressed(&self, button: winit::event::MouseButton) -> bool {
-        self.mouse.is_button_just_pressed(button)
-    }
-
-    /// Get current mouse position
-    pub fn mouse_position(&self) -> crate::mouse::MousePosition {
-        self.mouse.position()
-    }
-
-    /// Get mouse movement delta accumulated this frame
-    pub fn mouse_movement_delta(&self) -> (f32, f32) {
-        self.mouse.movement_delta()
-    }
-
-    /// Get mouse wheel scroll delta accumulated this frame, in notches: a
-    /// mouse notch is 1.0; pixel deltas arrive as fractions of one at
-    /// `SCROLL_PIXELS_PER_NOTCH` px to the notch.
-    pub fn mouse_wheel_delta(&self) -> f32 {
-        self.mouse.wheel_delta()
     }
 }

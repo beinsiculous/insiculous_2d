@@ -57,7 +57,7 @@
 #
 # Output (mirrors production URLs so the hardcoded asset base works both
 # locally and deployed):
-#   games:      <crate_dir>/dist/games/<slug>/<version>/{game.js, game_bg.wasm, achievements.json, assets/...}
+#   games:      <crate_dir>/dist/games/<slug>/<version>/{game.js, game_bg.wasm, achievements.json, wardrobe.json and wardrobe/ when it has them, assets/...}
 #               <crate_dir>/dist/games/<slug>/index.html   (local test page — NOT deployed)
 #   editor:     <crate_dir>/dist/playground/<slug>/<version>/{game.js, game_bg.wasm, assets/...}
 #               <crate_dir>/dist/playground/<slug>/index.html (local test page — NOT deployed)
@@ -446,7 +446,13 @@ for name, paths in (("manifest.json", files), ("manifest.deferred.json", deferre
 # above is what makes a missing system library fail fast). The playground is a library
 # with no binary and no achievements, so the step is games-only.
 if [[ "$BUILD_KIND" == "games" ]]; then
-    (cd "$GAME_DIR" && cargo run --quiet -- --achievements-manifest "$OUT_DIR/achievements.json")
+    MANIFEST_ARGUMENTS=(--achievements-manifest "$OUT_DIR/achievements.json")
+    # What its players can wear, with pictures, for the site's player page. A game that has no
+    # listing yet gets no file, and the site leaves it out.
+    if grep -rqE 'fn list_wardrobe\b' "$GAME_DIR/src"; then
+        MANIFEST_ARGUMENTS+=(--wardrobe-manifest "$OUT_DIR/wardrobe.json")
+    fi
+    (cd "$GAME_DIR" && cargo run --quiet -- "${MANIFEST_ARGUMENTS[@]}")
     # An empty array is a game that registers nothing through Game::register_achievements — a
     # manifest the site would publish as "no achievements", so it fails here, not on the page.
     python3 -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1])) else 1)' "$OUT_DIR/achievements.json" \

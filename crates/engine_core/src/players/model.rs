@@ -2,6 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(any(target_arch = "wasm32", all(test, feature = "player-menu")))]
+use super::SiteProfile;
+use super::{Outfit, PlayerCode, PlayerColor, PlayerIdentity};
+
 /// Maximum number of named players in one game on this device.
 pub const PROFILE_LIMIT: usize = 16;
 /// Names use single-scalar glyphs from the common arcade fonts.
@@ -10,7 +14,7 @@ pub const NAME_LIMIT: usize = 16;
 pub const NAME_CHARACTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -'ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÕÖØÙÚÛÜÝßàáâãäåæçèéêëìíîïñòóôõöøùúûüýÿ";
 const ID_LENGTH: usize = 64;
 
-fn valid_key(key: &str) -> bool {
+pub(super) fn valid_key(key: &str) -> bool {
     (1..=ID_LENGTH).contains(&key.len())
         && key
             .bytes()
@@ -26,33 +30,15 @@ fn valid_name(name: &str) -> bool {
             .all(|character| NAME_CHARACTERS.contains(character))
 }
 
-/// An outfit is a pair of game-defined identifiers. No accessory means bare.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Outfit {
-    /// Stable base identifier, independent of its translated label.
-    pub base: String,
-    /// Optional compatible piece of gear.
-    pub accessory: Option<String>,
-}
-
-impl Outfit {
-    /// Build a look from catalog keys.
-    pub fn new(base: &str, accessory: Option<&str>) -> Self {
-        Self {
-            base: base.into(),
-            accessory: accessory.map(str::to_owned),
-        }
-    }
-
-    pub(crate) fn valid(&self) -> bool {
-        valid_key(&self.base) && self.accessory.as_deref().is_none_or(valid_key)
-    }
-}
-
 /// Stable within one roster, even across renames and removals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileId(u32);
+
+impl std::fmt::Display for ProfileId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
 
 /// A saved local player.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +47,28 @@ pub struct Profile {
     id: ProfileId,
     name: String,
     outfit: Outfit,
+    #[serde(
+        default,
+        deserialize_with = "read_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    code: Option<PlayerCode>,
+    #[serde(
+        default,
+        deserialize_with = "read_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    color: Option<PlayerColor>,
+}
+
+/// A code or color this build does not know is asked for again. It must not cost the whole roster.
+fn read_or_none<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 impl Profile {
@@ -74,7 +82,30 @@ impl Profile {
     }
     /// Stable number remains visible even when two names look identical.
     pub fn label(&self) -> String {
-        format!("{} ({})", self.name, self.id.0)
+        format!("{} ({})", self.name, self.id)
+    }
+    /// What they go by in play. A player saved by an earlier version has none.
+    pub fn code(&self) -> Option<&PlayerCode> {
+        self.code.as_ref()
+    }
+    /// The color they chose.
+    pub fn color(&self) -> Option<PlayerColor> {
+        self.color
+    }
+    /// Everything a seat shows of them.
+    pub fn identity(&self) -> PlayerIdentity {
+        PlayerIdentity {
+            code: self.code.clone(),
+            color: self.color,
+            outfit: self.has_look().then(|| self.outfit.clone()),
+        }
+    }
+    /// Whether they have chosen a look for this game. Only a website profile can lack one.
+    pub fn has_look(&self) -> bool {
+        !self.outfit.base.is_empty()
+    }
+    pub(super) fn take_site_name(&mut self, name: &str) {
+        self.name = name.to_owned();
     }
     /// Stored IDs, including items missing from the current catalog.
     pub fn outfit(&self) -> &Outfit {
@@ -91,11 +122,25 @@ pub enum Seat {
     Two,
 }
 
+impl Seat {
+    /// The other of the two.
+    pub fn other(self) -> Self {
+        match self {
+            Self::One => Self::Two,
+            Self::Two => Self::One,
+        }
+    }
+}
+
 /// Localizable reasons an edit was refused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EditError {
     /// The nickname is empty, too long or unsupported.
     Name,
+    /// The code is empty, too long or unsupported.
+    Code,
+    /// Both local players would have this code.
+    SharedCode,
     /// The roster or its ID space is full.
     Full,
     /// The selected ID no longer exists.
@@ -131,6 +176,36 @@ impl Default for Document {
 }
 
 impl Document {
+    /// A session's players, one for each website profile. Never written to a players file, whose
+    /// names are shorter.
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "player-menu")))]
+    pub(super) fn from_site(site: &[SiteProfile], active: Option<&str>) -> Self {
+        let profiles: Vec<_> = (1..)
+            .zip(site)
+            .map(|(number, profile)| Profile {
+                id: ProfileId(number),
+                name: profile.id.clone(),
+                outfit: profile
+                    .identity
+                    .outfit
+                    .clone()
+                    .unwrap_or_else(|| Outfit::new("", None)),
+                code: profile.identity.code.clone(),
+                color: profile.identity.color,
+            })
+            .collect();
+        let first = profiles
+            .iter()
+            .find(|profile| Some(profile.name.as_str()) == active)
+            .map(Profile::id);
+        Self {
+            version: 1,
+            next_id: profiles.len() as u32 + 1,
+            profiles,
+            seats: [first, None],
+        }
+    }
+
     pub(super) fn valid(&self) -> bool {
         self.version == 1
             && self.next_id > 0
@@ -182,9 +257,10 @@ impl Players {
     }
 
     pub(crate) fn chosen_look(&self, seat: Seat) -> Option<&Outfit> {
-        self.selected(seat)
-            .map(Profile::outfit)
-            .or(self.guest_looks[seat as usize].as_ref())
+        match self.selected(seat) {
+            Some(profile) => profile.has_look().then(|| profile.outfit()),
+            None => self.guest_looks[seat as usize].as_ref(),
+        }
     }
 
     /// Reject a missing or incompatible pair without rewriting the player's preference.
@@ -217,6 +293,8 @@ impl Players {
             id,
             name: name.into(),
             outfit,
+            code: None,
+            color: None,
         });
         Ok(id)
     }
@@ -229,6 +307,25 @@ impl Players {
         }
         self.profile_mut(id)?.name = name.into();
         Ok(())
+    }
+
+    /// Change the code, whoever else has it: only players in one match must differ.
+    pub fn set_code(&mut self, id: ProfileId, code: PlayerCode) -> Result<(), EditError> {
+        self.profile_mut(id)?.code = Some(code);
+        Ok(())
+    }
+
+    /// Change the color asked for.
+    pub fn set_color(&mut self, id: ProfileId, color: PlayerColor) -> Result<(), EditError> {
+        self.profile_mut(id)?.color = Some(color);
+        Ok(())
+    }
+
+    /// A profile the website has just made is called what the website called it.
+    pub(super) fn take_site_name(&mut self, id: ProfileId, name: &str) {
+        if let Ok(profile) = self.profile_mut(id) {
+            profile.take_site_name(name);
+        }
     }
 
     fn profile_mut(&mut self, id: ProfileId) -> Result<&mut Profile, EditError> {

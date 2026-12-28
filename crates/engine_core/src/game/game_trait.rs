@@ -67,6 +67,14 @@ pub trait Game: Sized + 'static {
     /// its own code on a locale switch, as before.
     fn register_achievements(&self, _achievements: &mut AchievementManager, _strings: &Strings) {}
 
+    /// Every look and piece of gear the game's players can wear, exported with no GPU by
+    /// `--wardrobe-manifest` so the site offers the same ones. Build it from the list the game's
+    /// own wardrobe loads.
+    #[cfg(feature = "player-menu")]
+    fn list_wardrobe(&self) -> crate::players_menu::WardrobeListing {
+        Default::default()
+    }
+
     /// Called once when the game starts, after the window and renderer are ready
     /// and before the first `update` or a key handler reaches the game (a resize
     /// may arrive earlier: `on_resize` must not assume `init` has run). Use this
@@ -122,7 +130,7 @@ pub trait Game: Sized + 'static {
                 if let Some(tiling) = ctx.world.get::<ecs::SpriteTiling>(entity_id) {
                     super::tiled_sprite::append_tiled_sprite(&renderer_sprite, tiling, ctx.sprites);
                 } else {
-                    ctx.sprites.add_sprite(&renderer_sprite);
+                    super::worn_sprite::append_sprite(ctx.world, entity_id, &renderer_sprite, ctx.sprites);
                 }
             }
         }

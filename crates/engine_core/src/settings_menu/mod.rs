@@ -311,7 +311,13 @@ impl SettingsMenu {
             }
         }
 
-        let horizontal = MenuInput::read_local_horizontal(ctx.input);
+        // Vertical navigation wins on co-edge frames so a rocked D-pad, diagonal key press,
+        // or intra-frame stick sweep never mutates the row focus just landed on.
+        let horizontal = if nav.up || nav.down {
+            0
+        } else {
+            MenuInput::read_local_horizontal(ctx.input)
+        };
         let locale_changed = if horizontal != 0 {
             self.step_row(rows[self.selected_row], horizontal, ctx)
         } else if nav.confirm {

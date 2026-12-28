@@ -33,7 +33,6 @@ pub use toast::{ToastStyle, DEFAULT_TOAST_DURATION};
 use toast::ToastQueue;
 
 use std::collections::HashMap;
-use std::ffi::OsString;
 use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
@@ -44,12 +43,6 @@ use serde::{Deserialize, Serialize};
 use ui::UIContext;
 
 pub type AchievementError = SaveError;
-
-/// `--achievements-manifest` was given without a usable path — the export was asked for and
-/// cannot happen, which must never fall through to opening the game.
-#[derive(Debug, thiserror::Error)]
-#[error("--achievements-manifest needs a file path")]
-pub struct ManifestFlagError;
 
 /// An achievement definition.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -291,46 +284,6 @@ impl AchievementManager {
         crate::save_store::write(path, &json)?;
         Ok(())
     }
-}
-
-/// The path after `--achievements-manifest` in `args`, in either form —
-/// `--achievements-manifest <path>` or `--achievements-manifest=<path>`: Ok(None) when the flag
-/// is absent, Ok(Some(path)) when it carries a value, and Err(ManifestFlagError)
-/// when it is the last token, the next token starts with `--`, or the `=` form is empty — an
-/// export that was asked for and cannot happen must never fall through to opening the game.
-/// The space form refuses a value starting with `--` because that is how a forgotten path
-/// looks; a path that really starts with `--` takes the `=` form. Arguments arrive as
-/// `OsString` so a non-UTF-8 argument on a native launch is never a panic: the flag is matched
-/// through a lossy view and the path keeps its bytes. Pure, so the parse is tested without
-/// touching the real command line.
-pub fn manifest_export_path_from(
-    args: impl Iterator<Item = OsString>,
-) -> Result<Option<PathBuf>, ManifestFlagError> {
-    let mut args = args;
-    while let Some(arg) = args.next() {
-        let text = arg.to_string_lossy();
-        if text == "--achievements-manifest" {
-            let next_arg = args.next();
-            match next_arg {
-                Some(value) if !value.to_string_lossy().starts_with("--") => {
-                    return Ok(Some(PathBuf::from(value)))
-                }
-                _ => return Err(ManifestFlagError),
-            }
-        } else if let Some(value) = text.strip_prefix("--achievements-manifest=") {
-            if value.is_empty() {
-                return Err(ManifestFlagError);
-            }
-            return Ok(Some(PathBuf::from(value)));
-        }
-    }
-    Ok(None)
-}
-
-/// Parse `--achievements-manifest` from command-line arguments.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn manifest_export_path() -> Result<Option<PathBuf>, ManifestFlagError> {
-    manifest_export_path_from(std::env::args_os().skip(1))
 }
 
 impl Default for AchievementManager {

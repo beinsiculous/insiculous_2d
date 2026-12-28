@@ -14,9 +14,13 @@
 //! feature, for its integration tests (`tests/`) and downstream crates'
 //! test builds — never for a shipped game.
 
+#[cfg(all(feature = "player-menu", not(target_arch = "wasm32")))]
+mod player_screens;
 mod settings_walk;
 mod touch;
 
+#[cfg(all(feature = "player-menu", not(target_arch = "wasm32")))]
+pub use player_screens::{zap_and_boo, SavedPlayers};
 pub use settings_walk::with_settings_saved_in;
 pub use touch::{row_centre, PhoneScreen, TouchMatch};
 
