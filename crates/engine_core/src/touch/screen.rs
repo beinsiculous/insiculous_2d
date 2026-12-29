@@ -12,6 +12,7 @@ use glam::Vec2;
 use input::{InputHandler, InputSettings, PlayerId, PlayerSource, TouchEvent, TouchPhase};
 
 use super::placement::{place, Control, ControlKind, Placement, SafeInsets, StickRole, Surface};
+use super::swipe::Swipe;
 use super::stick::{self, StickVisual};
 use super::{Presentation, TouchControls, TouchStyle, TouchView};
 use crate::user_settings::SettingsManager;
@@ -23,6 +24,7 @@ const POINTS_PER_NOTCH: f32 = 37.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Hold {
+    Swipe(Swipe),
     /// A control by index, and the actions it holds under this finger now.
     Control { index: usize, mask: u32, landing_y: f32 },
     /// A single-owner floating thumbstick.
@@ -75,6 +77,7 @@ pub(crate) struct TouchScreen {
     fingers: Vec<Finger>,
     /// A menu has the whole surface, so the controls are away and every finger points.
     covered: bool,
+    board_swipes: bool,
 }
 
 impl TouchScreen {
@@ -82,7 +85,7 @@ impl TouchScreen {
     /// from the start; `yields_to_keys` is off where there is nothing but the screen.
     pub(crate) fn new(controls: Option<TouchControls>, touch_first: bool, yields_to_keys: bool) -> Self {
         let up = touch_first && controls.is_some();
-        let default_style = controls.as_ref().map_or(TouchStyle::Dpads, |controls| controls.style);
+        let default_style = controls.as_ref().map_or(TouchStyle::Dpads, |controls| controls.style.for_layout(controls.layout));
         Self {
             controls,
             in_use: up,
@@ -107,7 +110,7 @@ impl TouchScreen {
                 TouchStyle::from_setting(&raw, controls.style)
             }
             None => controls.style,
-        };
+        }.for_layout(controls.layout);
         self.wanted_style = desired;
         if self.placement.is_none() {
             self.active_style = desired;
@@ -145,6 +148,15 @@ impl TouchScreen {
     fn surface(&self) -> Option<Rect> {
         let presentation = self.presentation()?;
         Some(presentation.to_design(Rect::from_pos_size(Vec2::ZERO, presentation.surface())))
+    }
+
+    pub(crate) fn set_board_swipes(&mut self, enabled: bool, input: &mut InputHandler) {
+        if enabled != self.board_swipes && self.active_style == TouchStyle::Swipes {
+            // No gesture or pending tap may cross between menus and a live board.
+            self.fingers.clear();
+            input.retire_touches_after_update();
+        }
+        self.board_swipes = enabled;
     }
 
     /// Give a menu the whole surface, or take it back. Whatever a finger held on the controls it
@@ -224,6 +236,24 @@ impl TouchScreen {
     fn apply(&mut self, serial: u32, event: TouchEvent, input: &mut InputHandler, design: Vec2) {
         let units_per_point = self.placement.as_ref().map_or(1.0, |placement| placement.units_per_point);
         let known = self.fingers.iter().position(|finger| finger.id == event.id);
+        if let (TouchPhase::Moved | TouchPhase::Ended, Some(index)) = (event.phase, known) {
+            if let Hold::Swipe(mut swipe) = self.fingers[index].hold {
+                let blocked = self.fingers.iter().any(|finger| {
+                    finger.id != event.id && matches!(finger.hold, Hold::Swipe(other) if other.mask != 0)
+                });
+                if blocked {
+                    swipe = Swipe::new(event.position);
+                } else {
+                    swipe.sample(event.position, units_per_point);
+                }
+                self.fingers[index].hold = Hold::Swipe(swipe);
+                if event.phase == TouchPhase::Ended {
+                    self.push_held_at(input, serial);
+                    self.fingers.remove(index);
+                }
+                return;
+            }
+        }
         match (event.phase, known) {
             (TouchPhase::Started, _) => {
                 self.fingers.retain(|finger| finger.id != event.id);
@@ -280,7 +310,7 @@ impl TouchScreen {
                             *last = event.position;
                         }
                     }
-                    Hold::Nothing => {}
+                    Hold::Swipe(_) | Hold::Nothing => {}
                 }
             }
             (TouchPhase::Ended, Some(index)) => {
@@ -338,6 +368,9 @@ impl TouchScreen {
         let controls = self.placement.as_ref().map_or(&[][..], |placement| &placement.controls);
         let control = controls.iter().position(|control| control.bounds.contains(position));
         if let Some(index) = control.filter(|_| !self.covered) {
+            if controls[index].kind == ControlKind::Swipe {
+                return Hold::Swipe(Swipe::new(position));
+            }
             if let ControlKind::Stick { role } = controls[index].kind {
                 let already_owned = self
                     .fingers
@@ -365,6 +398,9 @@ impl TouchScreen {
         if pointer_down || !area.contains(position) {
             return Hold::Nothing;
         }
+        if !self.covered && self.board_swipes && self.shown && self.active_style == TouchStyle::Swipes {
+            return Hold::Swipe(Swipe::new(position));
+        }
         Hold::Pointer { landed: position, last: position, travel: None }
     }
 
@@ -377,6 +413,7 @@ impl TouchScreen {
         let mut aim_y = 0.0;
         for finger in &self.fingers {
             match finger.hold {
+                Hold::Swipe(swipe) => mask |= swipe.mask,
                 Hold::Control { mask: held, .. } => mask |= held,
                 Hold::Stick { role: StickRole::Move, axes, .. } => {
                     move_x = axes.x;
@@ -406,6 +443,7 @@ impl TouchScreen {
         let controls = placement.map_or(&[][..], |placement| &placement.controls);
         controls.iter().enumerate().map(|(index, control)| {
             let held = self.fingers.iter().fold(0, |held, finger| match finger.hold {
+                Hold::Swipe(swipe) if control.kind == ControlKind::Swipe => held | swipe.mask,
                 Hold::Control { index: of, mask, .. } if of == index => held | mask,
                 Hold::Control { index: of, mask, .. } if mask & input::REMOTE_ACTION_CUSTOM[3] != 0
                     && matches!(controls[of].kind, ControlKind::Pad { reach: super::placement::PadReach::Turn, .. })
@@ -521,7 +559,7 @@ impl TouchScreen {
         placement.controls.iter().find_map(|control| {
             let matches_role = matches!(
                 (is_aim, &control.kind),
-                (false, ControlKind::Stick { role: StickRole::Move })
+                (false, ControlKind::Swipe | ControlKind::Stick { role: StickRole::Move })
                     | (true, ControlKind::Stick { role: StickRole::Aim { .. } })
             );
             matches_role.then(|| {

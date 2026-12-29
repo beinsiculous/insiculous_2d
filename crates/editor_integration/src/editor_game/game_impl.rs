@@ -49,6 +49,10 @@ impl<G: Game> Game for EditorGame<G> {
         editor::STATUS_BAR_HEIGHT * self.resolved_ui_scale
     }
 
+    fn board_swipes(&self) -> bool {
+        self.inner.board_swipes()
+    }
+
     fn prefers_logical_window_size(&self) -> bool {
         true
     }

@@ -18,6 +18,7 @@ mod placement;
 mod presentation;
 mod screen;
 mod stick;
+mod swipe;
 
 pub(crate) use placement::{SafeInsets, Surface};
 pub(crate) use presentation::Presentation;
@@ -26,22 +27,32 @@ pub(crate) use screen::TouchScreen;
 use input::GameAction;
 use serde::{Deserialize, Serialize};
 
-/// Whether a game's directional touch controls show D-pads or floating analogue thumbsticks.
+/// Whether a game's directional touch controls use D-pads, floating thumbsticks or cardinal swipes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TouchStyle {
     #[default]
     Dpads,
     Sticks,
+    Swipes,
 }
 
 impl TouchStyle {
+    fn for_layout(self, layout: TouchLayout) -> Self {
+        match (self, layout) {
+            (Self::Swipes, TouchLayout::DpadAction)
+            | (Self::Sticks, TouchLayout::DpadAction | TouchLayout::MoveAimAction) => self,
+            _ => Self::Dpads,
+        }
+    }
+
     /// Serialized settings value for this style.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Dpads => "dpads",
             Self::Sticks => "sticks",
+            Self::Swipes => "swipes",
         }
     }
 
@@ -51,6 +62,7 @@ impl TouchStyle {
         match value.trim().to_ascii_lowercase().as_str() {
             "dpads" => Self::Dpads,
             "sticks" => Self::Sticks,
+            "swipes" => Self::Swipes,
             _ => default,
         }
     }

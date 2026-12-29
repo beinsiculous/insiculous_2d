@@ -38,6 +38,10 @@ fn panel(ctx: &GameContext) -> MenuPanel {
 }
 
 impl Game for TouchGame {
+    fn board_swipes(&self) -> bool {
+        self.screen == Screen::Playing
+    }
+
     fn on_resize(&mut self, _width: u32, _height: u32) {
         self.resizes += 1;
     }
@@ -589,3 +593,6 @@ fn focus_loss_followed_by_same_frame_touch_start_does_not_resurrect_old_stick() 
     );
     assert!(aim.1 > 0.5 && aim.0.abs() < 0.01, "expected upward aim from new finger, got {aim:?}");
 }
+
+#[path = "swipe_tests.rs"]
+mod swipe_tests;

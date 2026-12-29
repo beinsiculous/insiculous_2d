@@ -83,6 +83,7 @@ pub(super) enum StickRole {
 pub(super) enum ControlKind {
     /// Directions, as `REMOTE_ACTION_*` bits in left, right, down, up order.
     Pad { bits: [u32; 4], reach: PadReach },
+    Swipe,
     /// Floating analogue thumbstick.
     Stick { role: StickRole },
     Button { bit: u32, label: String },
@@ -117,7 +118,7 @@ impl Control {
     pub(super) fn held_by(&self, position: Vec2) -> u32 {
         let (bits, reach) = match &self.kind {
             ControlKind::Button { bit, .. } => return *bit,
-            ControlKind::Stick { .. } => return 0,
+            ControlKind::Stick { .. } | ControlKind::Swipe => return 0,
             ControlKind::Pad { bits, reach } => (bits, *reach),
         };
         let [left, right, down, up] = *bits;
@@ -211,7 +212,9 @@ impl Clusters {
         let movement = bits([GameAction::MoveLeft, GameAction::MoveRight, GameAction::MoveDown, GameAction::MoveUp]);
         let use_sticks = style == TouchStyle::Sticks
             && matches!(controls.layout, TouchLayout::MoveAimAction | TouchLayout::DpadAction);
-        let pad = if use_sticks {
+        let pad = if style == TouchStyle::Swipes && controls.layout == TouchLayout::DpadAction {
+            ControlKind::Swipe
+        } else if use_sticks {
             ControlKind::Stick { role: StickRole::Move }
         } else {
             let reach = match controls.layout {

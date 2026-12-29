@@ -15,6 +15,12 @@ use super::render;
 ///
 /// Only `update` is required - all other methods have default implementations.
 pub trait Game: Sized + 'static {
+    /// While playing, let a swipe layout steer on the picture as well as its control.
+    /// Leave this off on screens that need taps, drags or scrolling.
+    fn board_swipes(&self) -> bool {
+        false
+    }
+
     /// Called only when the developer requests a scene summary.
     #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
     fn editor_inspection(&self) -> Option<crate::EditorInspection> {

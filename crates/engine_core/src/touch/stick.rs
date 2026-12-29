@@ -246,6 +246,6 @@ mod tests {
                 digest = digest.wrapping_mul(1_099_511_628_211);
             }
         }
-        assert_eq!(format!("{digest:016x}"), "02f9dded1f71b93b");
+        assert_eq!(format!("{digest:016x}"), "e3f3862085fcd23a");
     }
 }

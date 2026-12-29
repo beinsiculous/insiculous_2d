@@ -40,7 +40,7 @@ fn on_any_screen_controls_are_big_enough_apart_and_clear_of_the_picture() {
         SafeInsets { left: 20.0, top: 10.0, right: 20.0, bottom: 14.0 },
     ];
     for controls in every_layout() {
-        for style in [TouchStyle::Dpads, TouchStyle::Sticks] {
+        for style in [TouchStyle::Dpads, TouchStyle::Sticks, TouchStyle::Swipes] {
             for (width, height) in sizes {
                 for inset in insets {
                     for design in [Vec2::new(800.0, 600.0), Vec2::new(720.0, 768.0)] {
@@ -61,7 +61,7 @@ fn on_any_screen_controls_are_big_enough_apart_and_clear_of_the_picture() {
                             // A pad is a target per direction, a third of its side each.
                             let target = match control.kind {
                                 ControlKind::Pad { .. } | ControlKind::Stick { .. } => points / 3.0,
-                                ControlKind::Button { .. } => points,
+                                ControlKind::Button { .. } | ControlKind::Swipe => points,
                             };
                             assert!(target.min_element() >= LEAST_TARGET, "{context}: {:?} is {points}", control.kind);
                             assert!(!overlap(control.bounds, picture), "{context}: {:?} covers the picture", control.kind);

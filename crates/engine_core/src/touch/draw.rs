@@ -27,6 +27,16 @@ impl TouchScreen {
         let point = self.units_per_point();
         for (control, held, stick_visual) in self.controls_with_holds() {
             match &control.kind {
+                ControlKind::Swipe => {
+                    let label = match held {
+                        input::REMOTE_ACTION_MOVE_UP => "Up",
+                        input::REMOTE_ACTION_MOVE_DOWN => "Down",
+                        input::REMOTE_ACTION_MOVE_LEFT => "Left",
+                        input::REMOTE_ACTION_MOVE_RIGHT => "Right",
+                        _ => "Swipe",
+                    };
+                    draw_button(ui, control.bounds, label, held != 0, point);
+                }
                 ControlKind::Button { label, .. } => draw_button(ui, control.bounds, label, held != 0, point),
                 ControlKind::Pad { bits, reach } => draw_pad(ui, control, bits.map(|bit| held & bit != 0), *reach, point),
                 ControlKind::Stick { role } => {

@@ -583,6 +583,7 @@ impl<G: Game> GameRunner<G> {
         self.game.update(&mut ctx);
         let outcome = ctx.into_outcome();
         self.absorb(outcome);
+        self.touch.set_board_swipes(self.game.board_swipes() && !self.requests.modal_input_capture, &mut self.input);
         self.touch.cover(self.requests.covers_screen, &mut self.input);
 
         // Engine-side frame tail: particles, lines, scene-defined UI,
